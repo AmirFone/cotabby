@@ -345,6 +345,25 @@ final class SynchronousLanguageModel {
             latest = core.scores(for: context.key)
             passMilliseconds.append(Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000)
         }
+        // AT_KEY=1 scores what the model had when the key was pressed: the exact passes made for
+        // earlier letters of this word and none for this one. AHEAD=<n> then also makes, after the
+        // key, exact passes for the <n> likeliest words with these letters (AHEAD_ROUNDS at most),
+        // which is work done between keys for the letters still to come.
+        if Self.scoresAtKey {
+            let atKey = latest
+            if let current = latest {
+                moments += 1
+                if !current.piecesWorthRefining(prefix: context.prefix.lowercased()).isEmpty { momentsStillToRefine += 1 }
+            }
+            var passes = 0
+            while let current = latest, passes < Self.aheadRounds,
+                  let refined = core.refine(current, forPrefix: context.prefix.lowercased(), among: Self.ahead) {
+                latest = refined
+                passes += 1
+            }
+            aheadPasses += passes
+            return atKey
+        }
         // NO_REFINE=1 scores the first estimate alone, to measure what the exact pass adds.
         // The app asks again after each refinement until nothing is left to refine; so does this.
         var rounds = 0
@@ -365,6 +384,12 @@ final class SynchronousLanguageModel {
     private static let maximumRounds = ProcessInfo.processInfo.environment["REFINE_ROUNDS"].flatMap(Int.init) ?? 4
 
     private(set) var refineMilliseconds: [Double] = []
+    private static let scoresAtKey = ProcessInfo.processInfo.environment["AT_KEY"] != nil
+    private static let ahead = ProcessInfo.processInfo.environment["AHEAD"].flatMap(Int.init) ?? 8
+    private static let aheadRounds = ProcessInfo.processInfo.environment["AHEAD_ROUNDS"].flatMap(Int.init) ?? 1
+    private(set) var moments = 0
+    private(set) var momentsStillToRefine = 0
+    private(set) var aheadPasses = 0
     private static let skipsRefinement = ProcessInfo.processInfo.environment["NO_REFINE"] != nil
 }
 
@@ -489,6 +514,11 @@ extension PredictionHarness {
         if let passes = languageModel?.passMilliseconds.sorted(), !passes.isEmpty {
             print(String(format: "language model: %d passes, median %.1f ms, 90%% within %.1f ms, slowest %.1f ms",
                          passes.count, passes[passes.count / 2], passes[passes.count * 9 / 10], passes[passes.count - 1]))
+        }
+        if let model = languageModel, model.moments > 0 {
+            print(String(format: "at the key: %d moments, %.1f%% still had an exact pass to wait for, %.2f passes between keys per moment",
+                         model.moments, 100 * Double(model.momentsStillToRefine) / Double(model.moments),
+                         Double(model.aheadPasses) / Double(model.moments)))
         }
         if let refinements = languageModel?.refineMilliseconds.sorted(), !refinements.isEmpty {
             print(String(format: "exact passes: %d (%.2f per word), median %.1f ms, 90%% within %.1f ms",

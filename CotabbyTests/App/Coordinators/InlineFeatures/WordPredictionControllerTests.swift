@@ -643,29 +643,22 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(Array(harness.panel.words.prefix(2)), ["go", "be"])
     }
 
-    func test_languageModelStillWorkingAfterAnAnswer_keepsTheStripWaiting() {
-        // #given a model whose first answer leaves an exact pass still to come
-        let answer = LanguageModelFixture.scores(textBefore: "I want to ", ["be": 0.6, "go": 0.2, "get": 0.05])
-        var isSettled = false
-        let harness = makeHarness(
-            precedingText: "I want to ",
-            languageModel: { _ in answer },
-            isLanguageModelPending: { _ in !isSettled }
-        )
+    func test_languageModelNumbersChangingUnderAStripOnScreen_leaveItsOrderAlone() {
+        // #given a strip on screen in the model's order
+        var answer = LanguageModelFixture.scores(textBefore: "I want to ", ["be": 0.6, "go": 0.2, "get": 0.05])
+        let harness = makeHarness(precedingText: "I want to ", languageModel: { _ in answer })
+        harness.note("I want to ")
+        XCTAssertEqual(harness.panel.words.first, "be")
+        let drawsBefore = harness.panel.timesShown
+
+        // #when the model's exact numbers land, which nobody is called back for, and the field
+        // is read again with the same text
+        answer = LanguageModelFixture.scores(textBefore: "I want to ", ["go": 0.6, "be": 0.2, "get": 0.05])
         harness.note("I want to ")
 
-        // #when the first answer arrives
-        harness.controller.redrawWithLanguageModel()
-
-        // #then the strip is not drawn in an order that is about to change
-        XCTAssertTrue(harness.panel.isHidden)
-
-        // #when the exact pass arrives
-        isSettled = true
-        harness.controller.redrawWithLanguageModel()
-
-        // #then it is drawn once
+        // #then the words the writer is looking at have not moved
         XCTAssertEqual(harness.panel.words.first, "be")
+        XCTAssertEqual(harness.panel.timesShown, drawsBefore)
     }
 
     func test_returnWhileTheStripWaitsForTheLanguageModel_dropsThatStrip() {

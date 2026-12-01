@@ -621,6 +621,7 @@ final class CotabbyAppEnvironment {
                 suggestionCoordinator?.isSpellingPendingForLastKey ?? false
             },
             isLanguageModelPending: { wordLanguageModel.isAnswerPending(forTextBefore: $0) },
+            languageModelWait: wordLanguageModel.waitLimit,
             isAnotherPanelUp: { [weak suggestionCoordinator] in
                 suggestionCoordinator?.isInlinePanelOwningKeys ?? false
             },

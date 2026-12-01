@@ -199,9 +199,9 @@ nonisolated final class WordLanguageModelCore {
     /// All the pieces are read in one pass (`LlamaTokenModel.scoresAfterEach`), which costs about
     /// what one of them used to. A model that cannot branch reads them one at a time instead: each
     /// is added to the text, read, and taken out of the memory again.
-    func refine(_ scores: LanguageModelScores, forPrefix prefix: String) -> LanguageModelScores? {
+    func refine(_ scores: LanguageModelScores, forPrefix prefix: String, among candidates: Int = 8) -> LanguageModelScores? {
         guard canBranch || canRollBack, memoryKey == scores.key else { return nil }
-        let pieces = scores.piecesWorthRefining(prefix: prefix, limit: canBranch ? LlamaTokenModel.branchCapacity : 3)
+        let pieces = scores.piecesWorthRefining(prefix: prefix, among: candidates, limit: canBranch ? LlamaTokenModel.branchCapacity : 3)
         guard !pieces.isEmpty else { return nil }
         var probabilities = scores.probabilities
         var refined = scores.refinedPieces

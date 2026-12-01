@@ -112,7 +112,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// True while the language model is working on its answer for this text (see `showOrAwait`).
     private let isLanguageModelPending: (String) -> Bool
     /// The longest the strip waits for that answer before showing the table's order instead.
-    private let languageModelWait: TimeInterval
+    private let languageModelWait: () -> TimeInterval
     /// True while the spelling bar or the sentence card is on screen: the strip is never drawn
     /// under either, also not from a key (see `predictAhead`).
     private let isAnotherPanelUp: () -> Bool
@@ -205,7 +205,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         isSpellingPending: @escaping () -> Bool = { false },
         learnDelay: TimeInterval = 0.8,
         isLanguageModelPending: @escaping (String) -> Bool = { _ in false },
-        languageModelWait: TimeInterval = 0.05,
+        languageModelWait: @escaping @autoclosure () -> TimeInterval = LanguageModelWait.shortest,
         isAnotherPanelUp: @escaping () -> Bool = { false },
         idle: InlinePanelIdleTimer? = nil,
         heldKeyQuiet: TimeInterval = 0.15
@@ -412,7 +412,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         awaited = (next, text)
         let timeout = DispatchWorkItem { [weak self] in self?.showAwaited() }
         awaitTimeout = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + languageModelWait, execute: timeout)
+        DispatchQueue.main.asyncAfter(deadline: .now() + languageModelWait(), execute: timeout)
     }
 
     /// Draws the strip that was held back, predicted again so it has the model's order if the
@@ -445,11 +445,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     }
 
     func redrawWithLanguageModel() {
-        if let held = awaited {
-            // Predicting asks the model for whatever the new answer makes worth one more pass. If
-            // it did, the order is still about to change and the strip goes on waiting; the
-            // timeout set when the wait began is the longest that can last.
-            if awaitTimeout != nil, predict(held.text) != nil, isLanguageModelPending(held.text) { return }
+        if awaited != nil {
             showAwaited()
             return
         }

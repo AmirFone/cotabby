@@ -156,6 +156,40 @@ final class WordLanguageModelLiveTests: XCTestCase {
         }
     }
 
+    func test_exactPass_changesTheNumbersInHandWithoutCallingAnyoneBack() throws {
+        // #given an answer for a word in progress, whose letters single out words worth a pass
+        let service = try makeService()
+        let text = "After the long run my shin"
+        guard let first = answer(service, for: text) else { return XCTFail("no answer") }
+        try XCTSkipIf(first.piecesWorthRefining(prefix: "shin").isEmpty, "nothing to refine for these letters")
+        var callbacks = 0
+        service.onReady = { callbacks += 1 }
+
+        // #when the exact pass (asked for by the call that returned the answer) has had time to
+        // run. Nothing is asked in the meantime: every question could start another pass.
+        XCTAssertFalse(service.isAnswerPending(forTextBefore: text), "the strip must not wait for the exact pass")
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+
+        // #then no redraw was asked for, and the next question gets the exact numbers
+        XCTAssertEqual(callbacks, 0)
+        XCTAssertFalse(try XCTUnwrap(service.scores(forTextBefore: text)).refinedPieces.isEmpty)
+    }
+
+    func test_typicalPass_isKnownAfterAFewAnswers_andSetsTheWait() throws {
+        let service = try makeService()
+        XCTAssertNil(service.typicalPassMilliseconds)
+        XCTAssertEqual(service.waitLimit, LanguageModelWait.shortest)
+
+        for text in ["I would like ", "I would like to ", "I would like to go ", "I would like to go home "] {
+            XCTAssertNotNil(answer(service, for: text))
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+
+        let typical = try XCTUnwrap(service.typicalPassMilliseconds)
+        XCTAssertLessThan(typical, 2_000, "the pass that loaded the model must not be the typical one")
+        XCTAssertEqual(service.waitLimit, LanguageModelWait.limit(typicalPassMilliseconds: typical))
+    }
+
     func test_refinement_leavesTheServiceAnsweringWhateverTheModelCanDo() throws {
         // #given an answer, and letters that single out words sharing a first piece
         let service = try makeService()

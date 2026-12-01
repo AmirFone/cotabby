@@ -24,9 +24,10 @@ final class WordLanguageModelService {
     /// Called on the main thread with how long one pass of the model took, in milliseconds. The
     /// opt-in training record keeps the slowest per word: on a Mac short of memory a pass that
     /// takes 12 ms elsewhere takes many times that, and nothing in a recorded day used to say so.
-    var onPassTimed: ((Int) -> Void)? {
-        didSet { worker.onPassTimed = onPassTimed }
-    }
+    var onPassTimed: ((Int) -> Void)?
+    /// The last few passes' durations in milliseconds, newest last, for `typicalPassMilliseconds`.
+    private var recentPasses: [Int] = []
+    private static let passesRemembered = 9
 
     private let worker: Worker
     private var latest: LanguageModelScores?
@@ -61,6 +62,26 @@ final class WordLanguageModelService {
     init(modelURL: URL?, wordListURLs: [URL], recentWriting: RecentWriting? = nil) {
         worker = Worker(modelURL: modelURL, wordListURLs: wordListURLs)
         self.recentWriting = recentWriting
+        worker.onPassTimed = { [weak self] milliseconds in self?.notePass(milliseconds) }
+    }
+
+    private func notePass(_ milliseconds: Int) {
+        recentPasses.append(milliseconds)
+        if recentPasses.count > Self.passesRemembered { recentPasses.removeFirst() }
+        onPassTimed?(milliseconds)
+    }
+
+    /// How long one pass of the model takes on this Mac at the moment: the middle of the last few,
+    /// so the pass that loaded the model, or one that re-read a long text, does not count for
+    /// more than itself. Nil until three have been timed.
+    var typicalPassMilliseconds: Int? {
+        guard recentPasses.count >= 3 else { return nil }
+        return recentPasses.sorted()[recentPasses.count / 2]
+    }
+
+    /// The longest the strip should hold a draw for this model's answer (`LanguageModelWait`).
+    var waitLimit: TimeInterval {
+        LanguageModelWait.limit(typicalPassMilliseconds: typicalPassMilliseconds)
     }
 
     /// The text the model is asked about for a field holding `text` before the caret.
@@ -183,18 +204,18 @@ final class WordLanguageModelService {
         return LanguageModelContext.make(textBefore: text.dropLast(typed.count) + finished + " ")?.key
     }
 
-    /// True when an answer for this text has been asked for and is on its way: the strip holds its
-    /// redraw for a moment instead of showing an order it is about to replace.
+    /// True when the answer for this text's word has been asked for and is on its way: the strip
+    /// holds its draw for a moment instead of showing the table's order and replacing it.
     ///
-    /// That is the first answer for a new word, and also the exact pass for the letters typed so
-    /// far. The exact pass used to be left out: the strip was drawn from the first estimate and
-    /// drawn again some ten milliseconds later with two words swapped, which is the kind of
-    /// change a writer sees without being able to say what moved. It is one pass of the model now
-    /// (`WordLanguageModelCore.refine`), so waiting for it costs less than a frame of the display.
+    /// Only the first answer for a word counts. The exact pass for the letters typed since is
+    /// never waited for and never redraws a strip (`acceptRefinement`). 0.4.9 waited for it, on
+    /// the strength of a Mac where a pass takes 11 ms. On a Mac where it takes 34 ms the strip
+    /// came 40 ms later on every letter (median 52 ms after the key, from 12), and what the wait
+    /// bought, measured on the test documents, was the first word right 69.0% of the time
+    /// against 68.8% without it.
     func isAnswerPending(forTextBefore text: String) -> Bool {
         guard isAnswering, let context = LanguageModelContext.make(textBefore: textRead(forTextBefore: text)) else { return false }
-        guard latest?.key == context.key else { return true }
-        return refinementAsked == RefinementRequest(key: context.key, prefix: context.prefix.lowercased())
+        return latest?.key != context.key
     }
 
     private func request(_ key: LanguageModelContext.Key) {
@@ -214,27 +235,26 @@ final class WordLanguageModelService {
         onReady?()
     }
 
-    /// An exact pass came back. `onReady` fires even when it had nothing to give (the model had
-    /// moved on to another text): a strip may be held back for exactly this, and it should be
-    /// drawn now and not when its wait runs out.
+    /// An exact pass came back. Its numbers replace the ones in hand and nobody is told: the
+    /// strip on screen keeps the order it was drawn in, and the next key's strip is drawn from
+    /// these. A strip that re-ordered itself a moment after it appeared is what this avoids; a
+    /// recorded week had the first word change with no key in one word in six.
     private func acceptRefinement(_ scores: LanguageModelScores?, for request: RefinementRequest) {
         if refinementAsked == request { refinementAsked = nil }
-        guard scores != nil else {
+        guard let scores else {
             refinementDeclined = request
-            onReady?()
             return
         }
-        accept(scores, wasRefinement: true)
+        // The writer has started another word since: these numbers are for a text nobody reads.
+        guard latest?.key == scores.key else { return }
+        latest = scores
     }
 
-    private func accept(_ scores: LanguageModelScores?, wasRefinement: Bool = false) {
-        // A refinement with nothing to refine is not a failure of the model.
-        if !wasRefinement { isAnswering = scores != nil }
+    private func accept(_ scores: LanguageModelScores?) {
+        isAnswering = scores != nil
         guard let scores else { return }
-        // A refinement that arrives after the writer started another word is of no use.
-        if !scores.refinedPieces.isEmpty, let latest, latest.key != scores.key { return }
         // The same answer the look-ahead already gave the strip: nothing new to draw.
-        if !wasRefinement, let latest, latest.key == scores.key, awaited == scores.key { return }
+        if let latest, latest.key == scores.key, awaited == scores.key { return }
         latest = scores
         onReady?()
     }
@@ -251,10 +271,16 @@ final class WordLanguageModelService {
     /// The queue side. It keeps at most one answer, one refinement and one look-ahead waiting.
     ///
     /// Only the newest answer request is worth working on: by the time an older one could finish,
-    /// the writer has typed on and nobody will read it. A refinement never takes an answer's place
-    /// (the answer is what the next word's strip is waiting for), and a new answer request drops a
-    /// waiting refinement, which belonged to the word before. A look-ahead is a guess about the
-    /// word after this one, so it runs last, when nothing the strip is showing now is waiting.
+    /// the writer has typed on and nobody will read it. Nothing takes an answer's place (it is
+    /// what the strip is waiting for), and a new answer request drops a waiting refinement and
+    /// look-ahead, which belonged to the word before.
+    ///
+    /// The look-ahead runs before the refinement. It used to run last, as "a guess about the word
+    /// after this one". But it is what puts the next word's strip up the moment the space is
+    /// pressed, and when it has not finished by then the strip waits a whole pass or shows the
+    /// table's order first. The refinement sharpens an order that is not redrawn before the next
+    /// key anyway. On a Mac where a pass takes 35 ms there is not always time for both between
+    /// two keys, and then the look-ahead is the one to have.
     private final class Worker: @unchecked Sendable {
         private let modelURL: URL?
         private let wordListURLs: [URL]
@@ -297,14 +323,14 @@ final class WordLanguageModelService {
             while true {
                 lock.lock()
                 let answer = wantedAnswer
-                let refinement = answer == nil ? wantedRefinement : nil
-                let lookAhead = answer == nil && refinement == nil ? wantedLookAhead : nil
+                let lookAhead = answer == nil ? wantedLookAhead : nil
+                let refinement = answer == nil && lookAhead == nil ? wantedRefinement : nil
                 if answer != nil {
                     wantedAnswer = nil
-                } else if refinement != nil {
-                    wantedRefinement = nil
-                } else {
+                } else if lookAhead != nil {
                     wantedLookAhead = nil
+                } else {
+                    wantedRefinement = nil
                 }
                 if answer == nil, refinement == nil, lookAhead == nil { isRunning = false }
                 lock.unlock()
