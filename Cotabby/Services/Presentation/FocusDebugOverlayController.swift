@@ -204,6 +204,7 @@ final class FocusDebugOverlayController {
         // Above activation indicator and ghost text so it is always visible during debugging.
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        ScreenSharePrivacy.shared.protect(panel)
         return panel
     }
 

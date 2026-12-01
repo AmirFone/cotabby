@@ -94,6 +94,7 @@ final class OverlayController: SuggestionOverlayControlling {
         panel.animationBehavior = .none
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        ScreenSharePrivacy.shared.protect(panel)
         return panel
     }()
 

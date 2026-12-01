@@ -34,6 +34,7 @@ final class ActivationIndicatorController {
         panel.animationBehavior = .none
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        ScreenSharePrivacy.shared.protect(panel)
         panel.contentView = contentView
         return panel
     }()

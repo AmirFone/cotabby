@@ -164,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         CotabbyLogger.app.info("All services started")
         e2eKeyDriver = E2EKeyDriver.startIfRequested()
         e2eKeyDriver?.onShowSettings = { [weak self] in self?.settingsCoordinator.showSettings() }
+        runScreenShareCheckIfRequested()
 
         // A manual cold launch must remain recoverable after the user hides the only status item.
         // Login-item launches stay silent so hiding the icon does not make Settings appear after
@@ -232,6 +233,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// In the common case (no autocomplete mid-flight) this returns in milliseconds. If a
     /// generation is genuinely stuck, we accept the small risk of the original ggml crash over
     /// the larger UX bug of a broken permission flow.
+    /// Under `-cotabby-screen-share-check`: runs the same test as Settings → Appearance → Check Now
+    /// once the app is up and prints the answer, so a build can be checked from a script
+    /// (`open -a "Cotabby Dev" --stdout <file> --args -cotabby-screen-share-check`).
+    private func runScreenShareCheckIfRequested() {
+        guard ProcessInfo.processInfo.arguments.contains("-cotabby-screen-share-check") else { return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            let outcome = await ScreenShareVisibilityCheck.run()
+            let line = "screen-share-check: \(outcome.summary)"
+            CotabbyLogger.app.notice("\(line)")
+            print(line)
+            fflush(stdout)
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         // Lines of the training record still on their way to the file are written before the app goes.
         TrainingLog.backgroundDisk.sync {}

@@ -27,6 +27,7 @@ enum SettingsItem: String, CaseIterable, Identifiable {
     case streamWhileGenerating
     case fadeInSuggestions
     case showFieldIndicator
+    case hideFromScreenSharing
     case showWordCount
     case showMenuBarIcon
     case showKeyHint
@@ -119,6 +120,7 @@ enum SettingsItem: String, CaseIterable, Identifiable {
         case .streamWhileGenerating: return "Stream Suggestions While Generating"
         case .fadeInSuggestions: return "Fade In Suggestions"
         case .showFieldIndicator: return "Show Field Indicator"
+        case .hideFromScreenSharing: return "Hide From Screen Sharing"
         case .showWordCount: return "Show Word Count in Menu Bar"
         case .showMenuBarIcon: return "Show Cotabby in Menu Bar"
         case .showKeyHint: return "Show Accept-Key Hint"
@@ -200,6 +202,7 @@ enum SettingsItem: String, CaseIterable, Identifiable {
         case .streamWhileGenerating: return "text.append"
         case .fadeInSuggestions: return "sparkles"
         case .showFieldIndicator: return "dot.viewfinder"
+        case .hideFromScreenSharing: return "eye.slash"
         case .showWordCount: return "number"
         case .showMenuBarIcon: return "menubar.rectangle"
         case .showKeyHint: return "keyboard"
@@ -269,7 +272,7 @@ enum SettingsItem: String, CaseIterable, Identifiable {
         case .enableGlobally, .fastMode, .openAtLogin, .includeClipboardContext, .includeAppContext,
              .allowMultiLine, .inlineMacros, .onboarding, .resetAllSettings:
             return .general
-        case .suggestionDisplay, .streamWhileGenerating, .fadeInSuggestions, .showFieldIndicator,
+        case .suggestionDisplay, .streamWhileGenerating, .fadeInSuggestions, .showFieldIndicator, .hideFromScreenSharing,
              .showWordCount, .showMenuBarIcon, .showKeyHint, .ghostTextColor,
              .ghostTextOpacity, .ghostTextSize:
             return .appearance
@@ -320,6 +323,7 @@ enum SettingsItem: String, CaseIterable, Identifiable {
         case .streamWhileGenerating: return "Reveal ghost text token by token as the model writes."
         case .fadeInSuggestions: return "Fade new suggestions in smoothly instead of all at once."
         case .showFieldIndicator: return "Show a small icon when a field is ready for suggestions."
+        case .hideFromScreenSharing: return "Keep the word strip and spelling bar out of screen sharing and recordings."
         case .showWordCount: return "Count accepted words next to the menu bar icon."
         case .showMenuBarIcon: return "Hide menu bar clutter while Cotabby keeps running."
         case .showKeyHint: return "Show the accept-key badge beside the ghost text."
@@ -437,6 +441,9 @@ enum SettingsItem: String, CaseIterable, Identifiable {
         case .showFieldIndicator:
             return ["indicator", "icon", "field", "ready", "dot", "marker", "badge",
                     "show", "hide"]
+        case .hideFromScreenSharing:
+            return ["screen share", "screen sharing", "sharing", "meeting", "recording", "screenshot",
+                    "capture", "invisible", "private", "privacy", "hide", "presenting", "zoom", "teams"]
         case .showWordCount:
             return ["word count", "words", "menu bar", "menubar", "stats", "counter",
                     "statistics", "show count"]

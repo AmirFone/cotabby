@@ -86,6 +86,8 @@ struct AppearancePaneView: View {
                 }
                 .settingsItem(.showFieldIndicator)
 
+                ScreenSharePrivacyRows()
+
                 Toggle(isOn: menuBarWordCountVisibleBinding) {
                     SettingsRowLabel(
                         title: "Show Word Count in Menu Bar",
