@@ -133,25 +133,32 @@ struct CandidateListView: View {
     /// as a hint, not a question. Each slot names the key that picks it.
     ///
     /// The selected slot is exactly the word Tab types (the controller selects one only when Tab
-    /// will take it), so it is marked as focused: a pane of frosted glass over it (`FrostPane`) and
-    /// a `tab` keycap in place of the arrow glyph. Where Tab stays the app's (a search box, a
+    /// will take it), so it is marked as focused: it sits in a darker pocket of the strip's frosted
+    /// glass (`SelectedFrost`), with a `tab` keycap in place of the arrow glyph. Where Tab stays the app's (a search box, a
     /// code editor) no slot is selected and every slot shows its Option chord: the strip then says
     /// plainly that Tab is not for it. A light chip and a nine-point arrow, as before, left the
     /// writer unsure, and a Tab that went to the app moved focus or sent the message.
     private func wordStrip(_ words: [String]) -> some View {
-        HStack(spacing: size.space(2)) {
+        // The gap between the strip's edge and a slot. The selected slot's corners are the strip's
+        // less this gap, so the two curves run parallel (concentric), as nested rounded shapes do
+        // in macOS's own controls; one radius for both made the inner corner look pinched.
+        let inset = size.space(2)
+        let outerRadius = size.space(PopupTheme.cornerRadius)
+        return HStack(spacing: size.space(2)) {
             ForEach(words.indices, id: \.self) { index in
                 WordStripSlotView(
                     text: words[index],
                     keyHint: index == model.selectedIndex ? "" : "\u{2325}\(index + 1)",
                     isSelected: index == model.selectedIndex,
+                    cornerRadius: max(outerRadius - inset, 2),
                     size: size
                 )
                 .contentShape(Rectangle())
                 .onTapGesture { onSelect(index) }
             }
         }
-        .padding(size.space(2))
+        .padding(inset)
+        .background(TintedFrost(cornerRadius: outerRadius))
     }
 
     /// One pass over a sentence's unsure words: the sentence on top with the word under review marked,
@@ -289,6 +296,8 @@ private struct WordStripSlotView: View {
     let text: String
     let keyHint: String
     let isSelected: Bool
+    /// Concentric with the strip's corners (see `wordStrip`).
+    let cornerRadius: CGFloat
     let size: PanelSize
     /// The glass of the chrome this slot sits in, set by `PopupHUDChrome`. `@Environment` reads a
     /// value handed down the view tree, so the slot does not read the setting a second time. On
@@ -318,35 +327,48 @@ private struct WordStripSlotView: View {
         .padding(.horizontal, size.space(8))
         .padding(.vertical, size.space(3))
         // In the tree whether or not it shows, so selecting a slot does not change the tree's shape.
-        .background(FrostPane(cornerRadius: size.space(6)).opacity(isSelected ? 1 : 0))
+        .background(SelectedFrost(cornerRadius: cornerRadius).opacity(isSelected ? 1 : 0))
     }
 }
 
-/// A pane of frosted glass laid over the word Tab types: the strip's mark for "this one", made of
-/// the cues real frosted glass has, with no color at all. A milky haze (the frost scatters light),
-/// a fine grain (the etched surface), a lit top edge and a shaded bottom edge (a pane with
-/// thickness), and a soft shadow under it (it stands off the glass below).
+/// The word strip's own glass: black tinted frost, after the black stained glass of a block game,
+/// laid over the panel's glass. A dark smoke that deepens toward the base, and a fine grain over
+/// all of it, so the strip reads as one etched pane that sits in the background of the page: dark,
+/// still see-through, nothing on it colored.
 ///
-/// Why frost and not a color: the strip is on screen nearly all the time and is meant to sit in
-/// the background. An accent ring, and then a navy glow, still pulled the eye to the strip on
-/// every word; a frosted pane on smoked glass is found when looked for and otherwise reads as part
-/// of the glass. White overlays only, so it reads on the smoked strip, which is always dark
-/// (`CandidateListPanelController.place`).
-private struct FrostPane: View {
+/// Why: the strip is on screen nearly all the time. A light card, an accent ring and then a navy
+/// glow each pulled the eye to it on every word. Smoked, frosted glass is found when looked for
+/// and otherwise recedes, while light text on it keeps its contrast over any page.
+private struct TintedFrost: View {
     let cornerRadius: CGFloat
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         shape
-            .fill(Color.white.opacity(0.09))
-            .overlay(FrostGrain.image.resizable(resizingMode: .tile).opacity(0.5).clipShape(shape))
-            .overlay(shape.fill(LinearGradient(
-                colors: [Color.white.opacity(0.13), Color.white.opacity(0.02)], startPoint: .top, endPoint: .bottom
-            )))
+            .fill(LinearGradient(
+                colors: [Color.black.opacity(0.28), Color.black.opacity(0.40)], startPoint: .top, endPoint: .bottom
+            ))
+            .overlay(FrostGrain.image.resizable(resizingMode: .tile).opacity(0.35).clipShape(shape))
+            .allowsHitTesting(false)
+    }
+}
+
+/// The word Tab types sits in a deeper pocket of the same glass: a little darker than the strip,
+/// with the grain a little stronger, a faint lit lower edge and a shaded upper one, as a recess
+/// cut into the pane looks. Darker, not lighter: a bright patch was the thing that kept drawing
+/// the eye. Its corners are the strip's less the gap between them (`wordStrip`), so the curves
+/// run parallel.
+private struct SelectedFrost: View {
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        shape
+            .fill(Color.black.opacity(0.32))
+            .overlay(FrostGrain.image.resizable(resizingMode: .tile).opacity(0.55).clipShape(shape))
             .overlay(shape.strokeBorder(LinearGradient(
-                colors: [Color.white.opacity(0.32), Color.white.opacity(0.06)], startPoint: .top, endPoint: .bottom
+                colors: [Color.black.opacity(0.35), Color.white.opacity(0.10)], startPoint: .top, endPoint: .bottom
             ), lineWidth: 0.75))
-            .shadow(color: Color.black.opacity(0.35), radius: 2, y: 1)
             .allowsHitTesting(false)
     }
 }
@@ -378,7 +400,7 @@ private enum FrostGrain {
 }
 
 /// The `tab` key on the word Tab types: a word, not the arrow glyph, which was small enough to
-/// miss. Frosted like the pane it sits on, so the two read as one mark.
+/// miss. Dark glass with a faint rim, like the pocket it sits in, so the two read as one mark.
 private struct FrostKeycap: View {
     let size: PanelSize
 
@@ -389,8 +411,8 @@ private struct FrostKeycap: View {
             .foregroundStyle(Color.primary.opacity(0.9))
             .padding(.horizontal, size.space(4))
             .padding(.vertical, size.space(1))
-            .background(shape.fill(Color.white.opacity(0.14)))
-            .overlay(shape.strokeBorder(Color.white.opacity(0.26), lineWidth: 0.5))
+            .background(shape.fill(Color.black.opacity(0.30)))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
             .fixedSize()
     }
 }
