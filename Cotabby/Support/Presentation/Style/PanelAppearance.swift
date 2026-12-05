@@ -216,14 +216,25 @@ nonisolated enum PanelGlass: String, CaseIterable, Identifiable, Sendable {
 /// `light` pair in light mode, black at the `dark` pair in dark mode. Denser toward the base, the
 /// way a real slab shows more of its own color where you look through more of it.
 extension PanelGlass {
-    /// How much of this glass's veil is drawn on the frosted popups (`PopupFrost`). Clear keeps a
-    /// quarter: the frosted blur already keeps the page from competing with the words, and glass
-    /// has to show what is behind it (12 to 14 percent black instead of 48 to 56 in dark mode).
-    /// Solid keeps all of its veil, which is the point of choosing it; Standard has no veil and
-    /// keeps its light tint.
+    /// How much of this glass's veil is drawn on the frosted popups (`PopupFrost`). Clear keeps
+    /// none: the system's frosted material is already dark enough to carry the light text, and on
+    /// a real screen any veil on top of it was what made the glass read as opaque. Solid keeps all
+    /// of its veil, which is the point of choosing it; Standard has no veil and keeps its light tint.
     var frostedVeilShare: Double {
         switch self {
-        case .clear: 0.25
+        case .clear: 0
+        case .standard, .solid: 1
+        }
+    }
+
+    /// How strongly the system's frosted material is drawn, from 0 to 1. Below 1 the page behind
+    /// comes through unfrosted for the rest, so the panel reads as glass you look through rather
+    /// than a dark card. Clear draws it at 0.65: compared side by side with 1, 0.8 and 0.5, it is
+    /// where the page shows plainly while the words stay easy to read over a white page (at 0.5
+    /// the slab turns light gray there, and the text behind starts to compete with the words).
+    var frostedMaterialOpacity: Double {
+        switch self {
+        case .clear: 0.65
         case .standard, .solid: 1
         }
     }

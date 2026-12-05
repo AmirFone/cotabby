@@ -360,6 +360,20 @@ final class PanelAppearanceTests: XCTestCase {
     /// The system label color is black or white at this opacity.
     private static let labelOpacity = 0.85
 
+    func test_frostedPopups_clearGlassShowsTheMostPage_solidKeepsItsWholeGround() {
+        // #given each glass a writer can choose
+
+        // #when the frosted popups draw it
+        let clear = PanelGlass.clear, standard = PanelGlass.standard, solid = PanelGlass.solid
+
+        // #then Clear lays no veil and draws the material at part strength, the others in full
+        XCTAssertEqual(clear.frostedVeilShare, 0)
+        XCTAssertGreaterThan(clear.frostedMaterialOpacity, 0.5)
+        XCTAssertLessThan(clear.frostedMaterialOpacity, standard.frostedMaterialOpacity)
+        XCTAssertEqual(solid.frostedMaterialOpacity, 1)
+        XCTAssertEqual(solid.frostedVeilShare, 1)
+    }
+
     /// A private defaults domain that is thrown away with the test, so nothing here reads or writes
     /// the settings of the app on this Mac.
     private func makeDefaults() throws -> UserDefaults {

@@ -269,7 +269,8 @@ struct PopupHUDChrome: ViewModifier {
     @AppStorage(PanelGlass.defaultsKey) private var storedGlass: String?
 
     /// The writer's glass. Every popup is the same frosted material on every macOS version now
-    /// (`PopupFrost`), so the choice is how much veil it keeps (`frostedVeilShare`).
+    /// (`PopupFrost`), so the choice is how much veil it keeps (`frostedVeilShare`) and how
+    /// strongly the material itself is drawn (`frostedMaterialOpacity`).
     private var glass: PanelGlass {
         PanelGlass(storedValue: storedGlass)
     }
@@ -284,7 +285,7 @@ struct PopupHUDChrome: ViewModifier {
         let content = content.environment(\.popupGlass, glass).environment(\.colorScheme, .dark)
         slab(content, in: shape, glass: glass, stockBody: PopupTheme.materialTint)
             .background(
-                PopupMaterialBackdrop(cornerRadius: cornerRadius)
+                PopupMaterialBackdrop(cornerRadius: cornerRadius, opacity: glass.frostedMaterialOpacity)
                     // The backdrop builds its corner mask once, when it is created. The radius
                     // is part of its identity so that a new radius (the writer picked another
                     // panel size) makes SwiftUI build a new backdrop with a new mask.
@@ -411,9 +412,12 @@ enum PopupFrost {
 /// asks the window server to blur what is behind the window itself, which is the host app.
 ///
 /// SwiftUI creates one of these per panel when the panel's view tree is first built and keeps it for
-/// the life of the panel. It holds no state, which is why `updateNSView` has nothing to do.
+/// the life of the panel.
 private struct PopupMaterialBackdrop: NSViewRepresentable {
     let cornerRadius: CGFloat
+    /// `PanelGlass.frostedMaterialOpacity`. Set as the view's `alphaValue`, which the window server
+    /// honors for behind-window blur: the frosted layer is mixed with the unfrosted page under it.
+    let opacity: Double
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
@@ -431,10 +435,15 @@ private struct PopupMaterialBackdrop: NSViewRepresentable {
         // rounded corners are given to AppKit directly as a mask image rather than left to a SwiftUI
         // clip. The cap insets keep the corners fixed while the middle stretches to any panel size.
         view.maskImage = Self.maskImage(cornerRadius: cornerRadius)
+        view.alphaValue = opacity
         return view
     }
 
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+    /// The only thing that can change on a live backdrop is the writer's glass, read again by
+    /// `PopupHUDChrome` whenever the setting changes.
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        if nsView.alphaValue != opacity { nsView.alphaValue = opacity }
+    }
 
     private static func maskImage(cornerRadius: CGFloat) -> NSImage {
         let edge = cornerRadius * 2 + 1

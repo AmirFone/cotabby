@@ -55,7 +55,9 @@ final class MyWordsRenderingTests: XCTestCase {
         ], isContextRefined: true)
         bar.selectedIndex = 1
         let choices = CandidateListViewModel()
-        choices.content = .choices(header: "Did you mean", rows: [.init(text: "their", confidence: 0.7), .init(text: "there", confidence: 0.3)])
+        choices.content = .choices(
+            header: "Did you mean", rows: [.init(text: "their", confidence: 0.7), .init(text: "there", confidence: 0.3)]
+        )
         choices.selectedIndex = 0
         for (name, model) in [("bar", bar), ("choices", choices)] {
             let pageText = Text(String(repeating: "The quarterly report is ready for review and the notes are attached. ", count: 3))
@@ -64,11 +66,26 @@ final class MyWordsRenderingTests: XCTestCase {
                        appearance: .aqua, page: .white, to: folder.appendingPathComponent("\(name)-on-white-page.png"))
         }
 
+        // Each popup alone on a transparent page, to lay over pictures of real pages.
+        let alone = CandidateListViewModel()
+        alone.content = .words(["need", "needed", "needs", "never", "next"])
+        alone.selectedIndex = 0
+        // The blur is the window server's and cannot be drawn here, so it is left out; drawn over a
+        // white and a black page, the two pictures give each pixel's color and opacity.
+        for (page, color) in [("white", NSColor.white), ("black", NSColor.black)] {
+            try render(CandidateListView(model: alone, onSelect: { _ in }), appearance: .darkAqua, page: color,
+                       withoutBlur: true, to: folder.appendingPathComponent("strip-alone-\(page).png"))
+            try render(CandidateListView(model: bar, onSelect: { _ in }), appearance: .darkAqua, page: color,
+                       withoutBlur: true, to: folder.appendingPathComponent("bar-alone-\(page).png"))
+        }
+
         // #then the files exist to be looked at
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("offer-light.png").path))
     }
 
-    private func render(_ view: some View, appearance: NSAppearance.Name, page: NSColor? = nil, to url: URL) throws {
+    private func render(
+        _ view: some View, appearance: NSAppearance.Name, page: NSColor? = nil, withoutBlur: Bool = false, to url: URL
+    ) throws {
         let host = NSHostingView(rootView: view)
         host.appearance = NSAppearance(named: appearance)
         host.frame = CGRect(origin: .zero, size: host.fittingSize)
@@ -77,9 +94,15 @@ final class MyWordsRenderingTests: XCTestCase {
         window.backgroundColor = page ?? (appearance == .darkAqua ? .black : .white)
         window.contentView = host
         host.layoutSubtreeIfNeeded()
+        if withoutBlur { hideBlur(in: host) }
         host.display()
         let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: bitmap)
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: url)
+    }
+
+    private func hideBlur(in view: NSView) {
+        if view is NSVisualEffectView { view.isHidden = true }
+        view.subviews.forEach(hideBlur)
     }
 }
