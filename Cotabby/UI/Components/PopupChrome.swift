@@ -254,6 +254,14 @@ enum PopupTheme {
 /// layout pass as before. The panels appear within a frame of a keystroke and have to stay that way.
 struct PopupHUDChrome: ViewModifier {
     var cornerRadius: CGFloat = PopupTheme.cornerRadius
+    /// How much of the glass's body (its veil or shade) is drawn, from 0 to 1. Below 1 only for
+    /// the word strip, which sits in the background of the page and has to show more of it.
+    var veilScale: Double = 1
+    /// Frosted: the system's behind-window blur (`PopupMaterialBackdrop`, the HUD material) on every
+    /// macOS version, instead of Liquid Glass on macOS 26. Liquid Glass's clear variant blurs the
+    /// page only lightly, so text behind a see-through strip stayed sharp enough to compete with
+    /// the words on it; the HUD material frosts it into soft shapes. For the word strip.
+    var frosted = false
 
     /// The writer's glass, as stored. `@AppStorage` reads one UserDefaults key and redraws the view
     /// when the key changes, so a panel that is already built picks up a new choice the next time it
@@ -277,7 +285,7 @@ struct PopupHUDChrome: ViewModifier {
         // The chrome is the one place that knows the glass; the text inside asks for it through the
         // environment (`PopupTextHalo`, the word slots) instead of each reading the setting again.
         let content = content.environment(\.popupGlass, glass)
-        if #available(macOS 26.0, *) {
+        if #available(macOS 26.0, *), !frosted {
             // One effect per panel, so no `GlassEffectContainer` (that exists to merge several
             // effects) and no `interactive()` (that adds pointer-driven animation).
             slab(content, in: shape, glass: glass, stockBody: PopupTheme.glassShade)
@@ -307,7 +315,7 @@ struct PopupHUDChrome: ViewModifier {
         let highlight = glass.highlightStrength
         return content
             .background(PopupTheme.gloss.opacity(highlight), in: shape)
-            .background(body, in: shape)
+            .background(body.opacity(veilScale), in: shape)
             // The edges are decoration over the content's border; keep them out of hit testing so a
             // click near the rim still reaches the slot under it.
             .overlay(PopupGlassEdges(shape: shape, highlight: highlight).allowsHitTesting(false))
@@ -398,8 +406,8 @@ private struct PopupMaterialBackdrop: NSViewRepresentable {
 
 extension View {
     /// Wraps the view in the shared glass popup chrome. `cornerRadius` defaults to `PopupTheme`.
-    func popupHUDChrome(cornerRadius: CGFloat = PopupTheme.cornerRadius) -> some View {
-        modifier(PopupHUDChrome(cornerRadius: cornerRadius))
+    func popupHUDChrome(cornerRadius: CGFloat = PopupTheme.cornerRadius, veilScale: Double = 1, frosted: Bool = false) -> some View {
+        modifier(PopupHUDChrome(cornerRadius: cornerRadius, veilScale: veilScale, frosted: frosted))
     }
 
     /// Puts the raised glass key behind the view when it is the selected one. The key stays in the

@@ -37,8 +37,14 @@ final class MyWordsRenderingTests: XCTestCase {
             // The strip is always drawn dark (`CandidateListPanelController.wordStripAppearance`);
             // what changes is the page under it.
             for (page, color) in [("on-white-page", NSColor.white), ("on-dark-page", NSColor(white: 0.12, alpha: 1))] {
-                try render(CandidateListView(model: strip, onSelect: { _ in }).popupHUDChrome().padding(20),
-                           appearance: .darkAqua, page: color, to: folder.appendingPathComponent("\(name)-\(page).png"))
+                // A page of text under the strip, so the picture shows how much of it comes through.
+                let ink = page == "on-white-page" ? Color.black : Color.white
+                let pageText = Text(String(repeating: "The quarterly report is ready for review and the notes are attached. ", count: 3))
+                    .font(.system(size: 13)).foregroundStyle(ink).frame(width: 640, alignment: .leading)
+                try render(ZStack {
+                    pageText
+                    CandidateListView(model: strip, onSelect: { _ in })
+                }.padding(20), appearance: .darkAqua, page: color, to: folder.appendingPathComponent("\(name)-\(page).png"))
             }
         }
 
