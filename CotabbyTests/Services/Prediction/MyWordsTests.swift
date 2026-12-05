@@ -235,6 +235,20 @@ final class MyWordsTests: XCTestCase {
         XCTAssertFalse(unlisted.contains { $0.lowercased == "kubectl" })
     }
 
+    func test_languageModelContext_afterAnUnderscore_readsAWordBeingTyped() {
+        XCTAssertEqual(LanguageModelContext.make(textBefore: "what is my_na")?.prefix, "na")
+        XCTAssertNotNil(LanguageModelContext.make(textBefore: "what is my_"))
+    }
+
+    func test_spelling_stillLeavesSnakeCaseIdentifiersWhole() {
+        // #given an identifier joined by underscores, as in code
+        let token: Substring = "snake_case"
+
+        // #then the spelling engine does not split it into words to check
+        XCTAssertNil(CurrentWordExtractor.joinedWords(in: token))
+        XCTAssertTrue(CurrentWordExtractor.endsInJoinedWords("my_na"))
+    }
+
     func test_noWords_tellTheModelNothing() {
         XCTAssertEqual(makeWords().modelLine, "")
     }

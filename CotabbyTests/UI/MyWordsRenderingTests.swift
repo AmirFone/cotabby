@@ -34,9 +34,11 @@ final class MyWordsRenderingTests: XCTestCase {
             let strip = CandidateListViewModel()
             strip.content = .words(["need", "needed", "needs", "never", "next"])
             strip.selectedIndex = selected
-            for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            // The strip is always drawn dark (`CandidateListPanelController.wordStripAppearance`);
+            // what changes is the page under it.
+            for (page, color) in [("on-white-page", NSColor.white), ("on-dark-page", NSColor(white: 0.12, alpha: 1))] {
                 try render(CandidateListView(model: strip, onSelect: { _ in }).popupHUDChrome().padding(20),
-                           appearance: appearance, to: folder.appendingPathComponent("\(name)-\(look).png"))
+                           appearance: .darkAqua, page: color, to: folder.appendingPathComponent("\(name)-\(page).png"))
             }
         }
 
@@ -44,13 +46,13 @@ final class MyWordsRenderingTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("offer-light.png").path))
     }
 
-    private func render(_ view: some View, appearance: NSAppearance.Name, to url: URL) throws {
+    private func render(_ view: some View, appearance: NSAppearance.Name, page: NSColor? = nil, to url: URL) throws {
         let host = NSHostingView(rootView: view)
         host.appearance = NSAppearance(named: appearance)
         host.frame = CGRect(origin: .zero, size: host.fittingSize)
         let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: appearance)
-        window.backgroundColor = appearance == .darkAqua ? .black : .white
+        window.backgroundColor = page ?? (appearance == .darkAqua ? .black : .white)
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         host.display()

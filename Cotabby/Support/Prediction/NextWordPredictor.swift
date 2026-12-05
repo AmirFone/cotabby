@@ -527,7 +527,7 @@ nonisolated enum NextWordPredictor {
             // Foreign only when no part is English: `e-mail` and `co-founder` have a part no list
             // has, and a writer in another language rarely joins an English word to their own twice
             // in four words. A word with no joining mark is its own single part, as before.
-            return !lowered.split(whereSeparator: CurrentWordExtractor.joiningMarks.contains).contains { part in
+            return !lowered.split(whereSeparator: CurrentWordExtractor.stripJoiningMarks.contains).contains { part in
                 let part = String(part)
                 return model.contains(part) || isKnownWord(part) || KnownMisspellings.fix(for: part) != nil
             }
@@ -616,7 +616,7 @@ nonisolated enum NextWordPredictor {
     /// after a dash that follows a number (`5–`), which is a range.
     private static func opensTheNextWord(_ mark: Character, in text: String) -> Bool {
         if CurrentWordExtractor.longDashes.contains(mark) { return text.dropLast().last?.isLetter == true }
-        return (mark == "/" || mark == "-") && CurrentWordExtractor.endsInJoinedWords(text)
+        return "/-_".contains(mark) && CurrentWordExtractor.endsInJoinedWords(text)
     }
 
     /// Where the sentence the caret is in begins: after the last `.`, `!`, `?` or line break that

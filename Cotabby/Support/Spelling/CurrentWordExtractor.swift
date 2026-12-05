@@ -64,6 +64,11 @@ enum CurrentWordExtractor {
     /// The marks that join words with no space between them.
     static let joiningMarks: Set<Character> = [".", "/", "-"]
 
+    /// The marks that join words for the word strip: the same, and the underscore, so `my_na`
+    /// completes `name` as `my-na` does. Not for spelling: a slip inside `snake_case` is usually
+    /// an identifier in code, and the spelling engine leaves those alone.
+    static let stripJoiningMarks: Set<Character> = joiningMarks.union(["_"])
+
     /// The long dashes. They are typed between two clauses, with spaces or without (`done—then`),
     /// and macOS writes one for two hyphens in a row. A word begun against one is the first word
     /// of the next clause, not the second half of a compound.
@@ -90,7 +95,7 @@ enum CurrentWordExtractor {
     /// The word strip asks this to decide whether a word begun against a mark is prose.
     static func endsInJoinedWords(_ text: String) -> Bool {
         let token = text[(text.lastIndex(where: \.isWhitespace).map { text.index(after: $0) } ?? text.startIndex)...]
-        return joinedWords(in: token, allowingOpenEnd: true) != nil
+        return joinedWords(in: token, allowingOpenEnd: true, marks: stripJoiningMarks) != nil
     }
 
     /// The words of a token made of plain words joined by single dots, slashes or hyphens
@@ -100,8 +105,10 @@ enum CurrentWordExtractor {
     ///
     /// - Parameter allowingOpenEnd: accept a token that ends in its mark (`read/`), giving an empty
     ///   last word, for the caller that wants to suggest what comes next.
-    static func joinedWords(in token: Substring, allowingOpenEnd: Bool = false) -> [Substring]? {
-        let words = token.split(omittingEmptySubsequences: false) { joiningMarks.contains($0) }
+    static func joinedWords(
+        in token: Substring, allowingOpenEnd: Bool = false, marks: Set<Character> = joiningMarks
+    ) -> [Substring]? {
+        let words = token.split(omittingEmptySubsequences: false) { marks.contains($0) }
         guard words.count >= 2, token.filter({ $0 == "/" }).count <= 1, words[0].lowercased() != "www" else { return nil }
         for (index, word) in words.enumerated() {
             let isOpenEnd = allowingOpenEnd && index == words.count - 1

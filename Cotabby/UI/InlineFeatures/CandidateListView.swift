@@ -133,8 +133,8 @@ struct CandidateListView: View {
     /// as a hint, not a question. Each slot names the key that picks it.
     ///
     /// The selected slot is exactly the word Tab types (the controller selects one only when Tab
-    /// will take it), so it is marked the way macOS marks keyboard focus: an accent-colored ring,
-    /// and a `tab` keycap in place of the arrow glyph. Where Tab stays the app's (a search box, a
+    /// will take it), so it is marked as focused: a pane of frosted glass over it (`FrostPane`) and
+    /// a `tab` keycap in place of the arrow glyph. Where Tab stays the app's (a search box, a
     /// code editor) no slot is selected and every slot shows its Option chord: the strip then says
     /// plainly that Tab is not for it. A light chip and a nine-point arrow, as before, left the
     /// writer unsure, and a Tab that went to the app moved focus or sent the message.
@@ -299,10 +299,12 @@ private struct WordStripSlotView: View {
         HStack(spacing: size.space(4)) {
             Text(text)
                 .font(.system(size: size.text(13), weight: isSelected || glass.boldsPrimaryText ? .semibold : .regular))
-                .foregroundStyle(isSelected ? PopupTheme.keyText : PopupTheme.primaryText)
+                // Label-colored, so it follows the surface (white on the strip's smoked glass). The
+                // words Tab does not type are a step quieter, so the frosted one leads the eye.
+                .foregroundStyle(Color.primary.opacity(isSelected ? 1 : 0.8))
                 .lineLimit(1)
             if isSelected {
-                TabKeycap(size: size)
+                FrostKeycap(size: size)
             } else if !keyHint.isEmpty {
                 Text(keyHint)
                     .font(.system(size: size.text(9), weight: .medium))
@@ -312,32 +314,83 @@ private struct WordStripSlotView: View {
         // A slot keeps its natural width: the word is never shortened and a chord never wraps to
         // make room for the keycap. The panel takes its size from this view, so it grows instead.
         .fixedSize()
-        .popupTextHalo(onKey: isSelected)
+        .popupTextHalo()
         .padding(.horizontal, size.space(8))
         .padding(.vertical, size.space(3))
-        .popupSelectionChip(isSelected, cornerRadius: size.space(6))
-        .overlay(
-            RoundedRectangle(cornerRadius: size.space(6), style: .continuous)
-                .strokeBorder(Color.accentColor, lineWidth: 2)
-                .opacity(isSelected ? 1 : 0)
-        )
+        // In the tree whether or not it shows, so selecting a slot does not change the tree's shape.
+        .background(FrostPane(cornerRadius: size.space(6)).opacity(isSelected ? 1 : 0))
     }
 }
 
-/// The `tab` key drawn on the word Tab types: a word, not the arrow glyph, which was small enough
-/// to miss. Kept in the tree's shape of a plain label so the slot's width barely changes.
-private struct TabKeycap: View {
+/// A pane of frosted glass laid over the word Tab types: the strip's mark for "this one", made of
+/// the cues real frosted glass has, with no color at all. A milky haze (the frost scatters light),
+/// a fine grain (the etched surface), a lit top edge and a shaded bottom edge (a pane with
+/// thickness), and a soft shadow under it (it stands off the glass below).
+///
+/// Why frost and not a color: the strip is on screen nearly all the time and is meant to sit in
+/// the background. An accent ring, and then a navy glow, still pulled the eye to the strip on
+/// every word; a frosted pane on smoked glass is found when looked for and otherwise reads as part
+/// of the glass. White overlays only, so it reads on the smoked strip, which is always dark
+/// (`CandidateListPanelController.place`).
+private struct FrostPane: View {
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        shape
+            .fill(Color.white.opacity(0.09))
+            .overlay(FrostGrain.image.resizable(resizingMode: .tile).opacity(0.5).clipShape(shape))
+            .overlay(shape.fill(LinearGradient(
+                colors: [Color.white.opacity(0.13), Color.white.opacity(0.02)], startPoint: .top, endPoint: .bottom
+            )))
+            .overlay(shape.strokeBorder(LinearGradient(
+                colors: [Color.white.opacity(0.32), Color.white.opacity(0.06)], startPoint: .top, endPoint: .bottom
+            ), lineWidth: 0.75))
+            .shadow(color: Color.black.opacity(0.35), radius: 2, y: 1)
+            .allowsHitTesting(false)
+    }
+}
+
+/// The grain of frosted glass: a small tile of faint white specks, made once and repeated, so the
+/// pane costs one image however often the strip redraws.
+private enum FrostGrain {
+    static let image: Image = {
+        let side = 48
+        var generator = SystemRandomNumberGenerator()
+        let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: side * 4, bitsPerPixel: 32
+        )
+        if let pixels = bitmap?.bitmapData {
+            for index in 0..<(side * side) {
+                // Premultiplied white at a random low alpha: specks, never a pattern.
+                let alpha = UInt8.random(in: 0...38, using: &generator)
+                pixels[index * 4] = alpha
+                pixels[index * 4 + 1] = alpha
+                pixels[index * 4 + 2] = alpha
+                pixels[index * 4 + 3] = alpha
+            }
+        }
+        let image = NSImage(size: NSSize(width: side / 2, height: side / 2))
+        if let bitmap { image.addRepresentation(bitmap) }
+        return Image(nsImage: image)
+    }()
+}
+
+/// The `tab` key on the word Tab types: a word, not the arrow glyph, which was small enough to
+/// miss. Frosted like the pane it sits on, so the two read as one mark.
+private struct FrostKeycap: View {
     let size: PanelSize
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size.space(4), style: .continuous)
         Text("tab")
             .font(.system(size: size.text(10), weight: .semibold, design: .rounded))
-            .foregroundStyle(Color.white)
+            .foregroundStyle(Color.primary.opacity(0.9))
             .padding(.horizontal, size.space(4))
             .padding(.vertical, size.space(1))
-            .background(
-                RoundedRectangle(cornerRadius: size.space(4), style: .continuous).fill(Color.accentColor)
-            )
+            .background(shape.fill(Color.white.opacity(0.14)))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.26), lineWidth: 0.5))
             .fixedSize()
     }
 }

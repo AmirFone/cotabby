@@ -90,6 +90,18 @@ final class CandidateListPanelController: CandidateListPanelPresenting {
         installClickMonitorsIfNeeded()
     }
 
+    /// The word strip is always smoked glass with light text, whatever the system appearance: it is
+    /// on screen most of the time and should sit in the background of the page, not stand on it
+    /// as a light card. The spelling bar and the sentence cards are interruptions that ask for a
+    /// decision, and keep following the system. Set only when it changes, since this runs per key.
+    static let wordStripAppearance = NSAppearance(named: .darkAqua)
+
+    private func applyAppearance() {
+        let wanted: NSAppearance? = if case .words = model.content { Self.wordStripAppearance } else { nil }
+        guard panel.appearance?.name != wanted?.name else { return }
+        panel.appearance = wanted
+    }
+
     func setSelectedIndex(_ index: Int) {
         model.selectedIndex = index
     }
@@ -167,6 +179,7 @@ final class CandidateListPanelController: CandidateListPanelPresenting {
     /// writer's next key. Deferring by one turn puts the fix first; the panel still appears within
     /// the same frame.
     private func place(near caretRect: CGRect, preferBelow: Bool = false) {
+        applyAppearance()
         let isFlushScheduled = pendingPlacement != nil
         pendingPlacement = Placement(caretRect: caretRect, preferBelow: preferBelow)
         isVisible = true

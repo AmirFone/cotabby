@@ -582,6 +582,34 @@ final class NextWordPredictorTests: XCTestCase {
         XCTAssertEqual(prediction?.words.first, "be")
     }
 
+    func test_wordBegunRightAfterAnUnderscore_isCompleted_asAfterAHyphen() {
+        // #given `my_g`, a name joined by an underscore, with letters typed after it
+        let underscore = NextWordPredictor.predict(textBefore: "I want to_g", sources: sources())
+        let hyphen = NextWordPredictor.predict(textBefore: "I want to-g", sources: sources())
+
+        // #then it is completed just as after a hyphen
+        XCTAssertEqual(underscore?.prefix, "g")
+        XCTAssertEqual(underscore?.words, hyphen?.words)
+        XCTAssertFalse(underscore?.words.isEmpty ?? true)
+    }
+
+    func test_rightAfterAnUnderscore_theNextWordIsSuggested() {
+        // #given an underscore just typed after a word
+        let prediction = NextWordPredictor.predict(textBefore: "I want_", sources: sources())
+
+        // #then the next word is offered, as after a hyphen
+        XCTAssertEqual(prediction?.words.first, NextWordPredictor.predict(textBefore: "I want-", sources: sources())?.words.first)
+        XCTAssertEqual(prediction?.prefix, "")
+    }
+
+    func test_twoSnakeCaseNames_doNotReadAsAnotherLanguage() {
+        // #given two names joined by underscores among English words
+        let text = "set my_name and your_name to "
+
+        // #then the strip is not silenced as if the writer had switched language
+        XCTAssertFalse(NextWordPredictor.isOtherLanguage(text, model: model, isKnownWord: { ["name", "your", "my"].contains($0) }))
+    }
+
     private func sourcesKnowing(_ words: Set<String>, languageModel: LanguageModelScores? = nil) -> NextWordPredictor.Sources {
         var known = sources(completions: [], languageModel: languageModel)
         known.generalCount = { words.contains($0) ? 1 : 0 }

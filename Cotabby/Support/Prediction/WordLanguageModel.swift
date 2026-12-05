@@ -77,7 +77,7 @@ nonisolated struct LanguageModelContext: Equatable, Sendable {
             if CurrentWordExtractor.longDashes.contains(before) {
                 guard !prefix.isEmpty || body.dropLast().last?.isLetter == true else { return nil }
             } else {
-                let opensWord = prefix.isEmpty ? "/-".contains(before) : "\"(“‘-./".contains(before)
+                let opensWord = prefix.isEmpty ? "/-_".contains(before) : "\"(“‘-./_".contains(before)
                 guard opensWord else { return nil }
                 if prefix.isEmpty || "./".contains(before) {
                     guard CurrentWordExtractor.endsInJoinedWords(textBefore) else { return nil }
