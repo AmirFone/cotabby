@@ -29,6 +29,17 @@ final class MyWordsRenderingTests: XCTestCase {
                        appearance: appearance, to: folder.appendingPathComponent("section-\(name).png"))
         }
 
+        // The word strip, with Tab on the first word and with Tab left to the app.
+        for (name, selected) in [("strip-tab", 0), ("strip-notab", -1)] {
+            let strip = CandidateListViewModel()
+            strip.content = .words(["need", "needed", "needs", "never", "next"])
+            strip.selectedIndex = selected
+            for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                try render(CandidateListView(model: strip, onSelect: { _ in }).popupHUDChrome().padding(20),
+                           appearance: appearance, to: folder.appendingPathComponent("\(name)-\(look).png"))
+            }
+        }
+
         // #then the files exist to be looked at
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("offer-light.png").path))
     }

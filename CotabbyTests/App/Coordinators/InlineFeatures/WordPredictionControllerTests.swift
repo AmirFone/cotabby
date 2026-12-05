@@ -86,6 +86,46 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.inserter.insertedChunks, ["to "])
     }
 
+    /// The promise the ring on the strip makes (`CandidateListView.wordStrip`): a ringed word is
+    /// exactly what Tab types, and Tab is taken from the app; with no ring, Tab is the app's.
+    /// Checked in every kind of field the strip decides by, and after the arrows moved the ring.
+    func test_ringedWord_isExactlyWhatTabTypes_andNoRingMeansTabIsTheApps() {
+        struct Case {
+            let name: String
+            let role: String
+            let bundle: String
+            let arrowRight: Bool
+        }
+        let cases = [
+            Case(name: "message box", role: "AXTextArea", bundle: "com.example.chat", arrowRight: false),
+            Case(name: "message box, arrowed", role: "AXTextArea", bundle: "com.example.chat", arrowRight: true),
+            Case(name: "search box", role: "AXSearchField", bundle: "com.example.chat", arrowRight: false),
+            Case(name: "single-line field", role: "AXTextField", bundle: "com.example.chat", arrowRight: false),
+            Case(name: "search box, arrowed", role: "AXSearchField", bundle: "com.example.chat", arrowRight: true),
+            Case(name: "code editor", role: "AXTextArea", bundle: "com.microsoft.VSCode", arrowRight: false)
+        ]
+        for testCase in cases {
+            // #given a strip in this kind of field
+            let harness = makeHarness(precedingText: "I want to ")
+            harness.focus.role = testCase.role
+            harness.focus.bundleIdentifier = testCase.bundle
+            harness.focus.setPrecedingText("I want to ")
+            harness.note("I want to ")
+            if testCase.arrowRight { _ = harness.controller.observe(Self.key(124)) }
+            let ringed = harness.panel.selectedIndex.map { harness.panel.words[$0] }
+
+            // #when Tab is pressed
+            let claimed = harness.controller.observe(Self.key(48))
+            let decision = harness.controller.decideCaptureKey(InputMonitorKeyEvent(keyCode: 48))
+            flushMainQueue()
+
+            // #then a ring and a taken Tab go together, and Tab typed the ringed word
+            XCTAssertEqual(claimed, ringed != nil, testCase.name)
+            XCTAssertEqual(decision, ringed != nil ? .consume : .notHandled, testCase.name)
+            XCTAssertEqual(harness.inserter.insertedChunks, ringed.map { [$0 + " "] } ?? [], testCase.name)
+        }
+    }
+
     func test_inACodeEditor_tabIndents() {
         let harness = makeHarness(precedingText: "I want ")
         harness.focus.bundleIdentifier = "com.microsoft.VSCode"

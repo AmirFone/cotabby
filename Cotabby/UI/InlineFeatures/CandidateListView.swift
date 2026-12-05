@@ -131,12 +131,19 @@ struct CandidateListView: View {
 
     /// Lighter than the spelling bar on purpose: it is on screen most of the time, so it should read
     /// as a hint, not a question. Each slot names the key that picks it.
+    ///
+    /// The selected slot is exactly the word Tab types (the controller selects one only when Tab
+    /// will take it), so it is marked the way macOS marks keyboard focus: an accent-colored ring,
+    /// and a `tab` keycap in place of the arrow glyph. Where Tab stays the app's (a search box, a
+    /// code editor) no slot is selected and every slot shows its Option chord: the strip then says
+    /// plainly that Tab is not for it. A light chip and a nine-point arrow, as before, left the
+    /// writer unsure, and a Tab that went to the app moved focus or sent the message.
     private func wordStrip(_ words: [String]) -> some View {
         HStack(spacing: size.space(2)) {
             ForEach(words.indices, id: \.self) { index in
                 WordStripSlotView(
                     text: words[index],
-                    keyHint: index == model.selectedIndex ? "\u{21E5}" : "\u{2325}\(index + 1)",
+                    keyHint: index == model.selectedIndex ? "" : "\u{2325}\(index + 1)",
                     isSelected: index == model.selectedIndex,
                     size: size
                 )
@@ -294,16 +301,44 @@ private struct WordStripSlotView: View {
                 .font(.system(size: size.text(13), weight: isSelected || glass.boldsPrimaryText ? .semibold : .regular))
                 .foregroundStyle(isSelected ? PopupTheme.keyText : PopupTheme.primaryText)
                 .lineLimit(1)
-            if !keyHint.isEmpty {
+            if isSelected {
+                TabKeycap(size: size)
+            } else if !keyHint.isEmpty {
                 Text(keyHint)
                     .font(.system(size: size.text(9), weight: .medium))
-                    .foregroundStyle(isSelected ? PopupTheme.keySecondaryText : PopupTheme.secondaryText)
+                    .foregroundStyle(PopupTheme.secondaryText)
             }
         }
+        // A slot keeps its natural width: the word is never shortened and a chord never wraps to
+        // make room for the keycap. The panel takes its size from this view, so it grows instead.
+        .fixedSize()
         .popupTextHalo(onKey: isSelected)
         .padding(.horizontal, size.space(8))
         .padding(.vertical, size.space(3))
         .popupSelectionChip(isSelected, cornerRadius: size.space(6))
+        .overlay(
+            RoundedRectangle(cornerRadius: size.space(6), style: .continuous)
+                .strokeBorder(Color.accentColor, lineWidth: 2)
+                .opacity(isSelected ? 1 : 0)
+        )
+    }
+}
+
+/// The `tab` key drawn on the word Tab types: a word, not the arrow glyph, which was small enough
+/// to miss. Kept in the tree's shape of a plain label so the slot's width barely changes.
+private struct TabKeycap: View {
+    let size: PanelSize
+
+    var body: some View {
+        Text("tab")
+            .font(.system(size: size.text(10), weight: .semibold, design: .rounded))
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, size.space(4))
+            .padding(.vertical, size.space(1))
+            .background(
+                RoundedRectangle(cornerRadius: size.space(4), style: .continuous).fill(Color.accentColor)
+            )
+            .fixedSize()
     }
 }
 

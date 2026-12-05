@@ -60,6 +60,55 @@ final class MyWordsTests: XCTestCase {
         XCTAssertEqual(line, "My words: necessary, Kubernetes.\n")
     }
 
+    func test_storedList_isNamedToTheModel_fromTheFirstKey() {
+        // #given a list saved by an earlier run
+        let suiteName = "cotabby.test.mywords.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        MyWords(defaults: defaults).add("rhythm")
+
+        // #when the app starts again
+        let restarted = MyWords(defaults: defaults)
+
+        // #then the model is told about it straight away
+        XCTAssertEqual(restarted.modelLine, "My words: rhythm.\n")
+    }
+
+    func test_onlyTheNewestWords_areNamedToTheModel() {
+        // #given more words than the model is told about
+        let words = makeWords()
+        let letters = Array("abcdefghijklmnopqrstuvwxyz")
+        let many: [String] = (0..<(MyWords.wordsNamedToModel + 5)).map { index in
+            let first = String(letters[index / 26])
+            let second = String(letters[index % 26])
+            return "word" + first + second
+        }
+        many.forEach(words.add)
+
+        // #when the line is read
+        let named = words.modelLine.dropFirst("My words: ".count).dropLast(2).components(separatedBy: ", ")
+
+        // #then it holds the newest ones, no more
+        XCTAssertEqual(named.count, MyWords.wordsNamedToModel)
+        XCTAssertEqual(named.last, words.words.last)
+    }
+
+    func test_threeCorrections_bringUpTheOffer_andAnAddedWordIsNotOfferedAgain() {
+        // #given the offer panel over an empty list
+        let words = makeWords()
+        let offer = MyWordsOfferPanelController(myWords: words)
+        addTeardownBlock { offer.hide() }
+
+        // #when the writer corrects the same word three times
+        offer.noteCorrection(to: "necessary", caretRect: nil)
+        let afterTwo = { offer.noteCorrection(to: "necessary", caretRect: nil); return offer.isVisible }()
+        offer.noteCorrection(to: "necessary", caretRect: nil)
+
+        // #then the offer is up after the third, not before
+        XCTAssertFalse(afterTwo)
+        XCTAssertTrue(offer.isVisible)
+    }
+
     func test_noWords_tellTheModelNothing() {
         XCTAssertEqual(makeWords().modelLine, "")
     }

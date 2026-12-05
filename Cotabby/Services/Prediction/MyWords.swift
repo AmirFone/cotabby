@@ -41,7 +41,12 @@ final class MyWords: ObservableObject {
     static let shortestWord = 3
 
     /// Oldest first, as the writer spells them.
-    @Published private(set) var words: [String]
+    @Published private(set) var words: [String] {
+        didSet { modelLine = Self.line(for: Array(words.suffix(Self.wordsNamedToModel))) }
+    }
+    /// The line for this writer's newest words. Kept, not built on demand: the language model's
+    /// service asks for it on every key, and the list changes a few times a week.
+    private(set) var modelLine = ""
     private var corrections: [String: Int]
     private var declined: Set<String>
     private let defaults: UserDefaults
@@ -51,6 +56,8 @@ final class MyWords: ObservableObject {
         words = defaults.stringArray(forKey: Self.wordsKey) ?? []
         corrections = defaults.dictionary(forKey: Self.correctionsKey) as? [String: Int] ?? [:]
         declined = Set(defaults.stringArray(forKey: Self.declinedKey) ?? [])
+        // `didSet` does not run for the value set in `init`.
+        modelLine = Self.line(for: Array(words.suffix(Self.wordsNamedToModel)))
     }
 
     /// Main-actor stores deallocated inside app-hosted tests need a nonisolated deinit; see
@@ -61,11 +68,6 @@ final class MyWords: ObservableObject {
     /// Empty without words, so a writer with none has the model read exactly what it read before.
     nonisolated static func line(for words: [String]) -> String {
         words.isEmpty ? "" : "My words: " + words.joined(separator: ", ") + ".\n"
-    }
-
-    /// The line for this writer's newest words.
-    var modelLine: String {
-        Self.line(for: Array(words.suffix(Self.wordsNamedToModel)))
     }
 
     func contains(_ word: String) -> Bool {

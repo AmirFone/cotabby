@@ -7,14 +7,37 @@ import XCTest
 /// The dictionary is the one in the app bundle the tests run inside.
 @MainActor
 final class WordLanguageModelLiveTests: XCTestCase {
-    private func makeService() throws -> WordLanguageModelService {
+    private func makeService(myWords: MyWords? = nil) throws -> WordLanguageModelService {
         let environment = ProcessInfo.processInfo.environment
         guard let model = environment["WORD_LM_FILE"] else {
             throw XCTSkip("Set TEST_RUNNER_WORD_LM_FILE to run against a real model")
         }
         let wordLists = WordLanguageModelService.bundledWordListURLs()
         XCTAssertEqual(wordLists.count, 3, "the dictionary, the supplement and the software terms should all be in the bundle")
-        return WordLanguageModelService(modelURL: URL(fileURLWithPath: model), wordListURLs: wordLists)
+        return WordLanguageModelService(modelURL: URL(fileURLWithPath: model), wordListURLs: wordLists, myWords: myWords)
+    }
+
+    func test_myWords_areReadFirst_andMakeTheirWordsLikelier() throws {
+        // #given the writer's list with one word on it, and a service without it
+        let suiteName = "cotabby.test.live.mywords.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        let words = MyWords(defaults: defaults)
+        words.add("rhythm")
+        let withList = try makeService(myWords: words)
+        let without = try makeService()
+        let text = "The band kept a steady "
+
+        // #when both answer for the same text
+        let named = try XCTUnwrap(answer(withList, for: text))
+        let plain = try XCTUnwrap(answer(without, for: text))
+
+        // #then the list starts what the model read, and its word came out likelier for it
+        XCTAssertTrue(named.key.text.hasPrefix("My words: rhythm.\n"))
+        XCTAssertFalse(plain.key.text.hasPrefix("My words"))
+        let likelier = try XCTUnwrap(named.logProbability(of: "rhythm"))
+        let usual = try XCTUnwrap(plain.logProbability(of: "rhythm"))
+        XCTAssertGreaterThan(likelier, usual)
     }
 
     /// Asks until the service has an answer for `text`, the way the strip does: ask, get nil, be
