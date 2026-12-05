@@ -410,13 +410,176 @@ final class NextWordPredictorTests: XCTestCase {
 
     func test_firstWordOfALineAfterAnInvisibleJoiner_isCompleted() {
         // #given a field that separates lines with a word joiner, read the way Cotabby reads it
-        let text = InvisibleTextBreaks.readable("Thanks!\u{2060}I want to g")
+        let text = InvisibleTextBreaks.readable("Thanks!\u{2060}I want to g", joinersEndLines: true)
 
         // #when predicting
         let prediction = NextWordPredictor.predict(textBefore: text, sources: sources())
 
         // #then the line reads as its own words, and the strip completes them
         XCTAssertEqual(prediction?.words.first, "go")
+    }
+
+    func test_typedWordAtTheStartOfASentence_isOfferedBackWithTheCapitalTyped() {
+        // #given a capitalized word typed in full at the start of a sentence
+        let model = LanguageModelFixture.scores(textBefore: "Done. Go", ["go": 0.5, "going": 0.1])
+
+        // #when predicting
+        let words = NextWordPredictor.predict(
+            textBefore: "Done. Go", sources: sourcesKnowing(["go", "going"], languageModel: model)
+        )?.words
+
+        // #then it is listed as typed, capital and all
+        XCTAssertEqual(words?.first, "Go")
+    }
+
+    func test_typedWordWithACurlyApostrophe_isOfferedBackOnce() {
+        // #given `don’t` typed with the curly apostrophe macOS substitutes
+        let text = "I don’t"
+        let model = LanguageModelFixture.scores(textBefore: text, ["don't": 0.5, "dont": 0.01])
+
+        // #when predicting
+        let words = NextWordPredictor.predict(textBefore: text, sources: sourcesKnowing(["don't"], languageModel: model))?.words
+
+        // #then the word is listed once
+        XCTAssertEqual(words?.filter { $0.lowercased().replacingOccurrences(of: "’", with: "'") == "don't" }.count, 1)
+    }
+
+    func test_offensiveWordTypedInFull_isNeverOfferedBack() {
+        // #given a swear word a dictionary holds, typed in full
+        let known = sourcesKnowing(["shit", "ship"])
+
+        // #when asked
+        let offered = NextWordPredictor.isOfferedBack("shit", sources: known)
+
+        // #then it is not shown back
+        XCTAssertFalse(offered)
+    }
+
+    func test_typedWord_isListedOnce_whenTheTableTheModelAndTheDictionaryAllHaveIt() {
+        // #given "go" known to the table, the model and the dictionary at once
+        let text = "I want to go"
+        let model = LanguageModelFixture.scores(textBefore: text, ["go": 0.5, "good": 0.1, "going": 0.2])
+        var known = NextWordPredictor.Sources(
+            model: self.model, completions: { prefix, limit in Array(["go", "going", "good"].filter { $0.hasPrefix(prefix) }.prefix(limit)) },
+            personal: { _ in nil }, languageModel: { _ in model }
+        )
+        known.generalCount = { ["go", "good", "going"].contains($0) ? 1 : 0 }
+
+        // #when predicting
+        let words = NextWordPredictor.predict(textBefore: text, sources: known)?.words ?? []
+
+        // #then it appears exactly once
+        XCTAssertEqual(words.filter { $0 == "go" }.count, 1)
+        XCTAssertEqual(Set(words).count, words.count)
+    }
+
+    func test_muchLikelierLongerWord_stillLeads_overTheTypedWord() {
+        // #given the typed word less than twice as likely as the longer word it starts
+        let text = "We are go"
+        let model = LanguageModelFixture.scores(textBefore: text, ["go": 0.4, "going": 0.3])
+
+        // #when predicting
+        let words = NextWordPredictor.predict(textBefore: text, sources: sourcesKnowing(["go", "going"], languageModel: model))?.words
+
+        // #then the longer word leads and the typed word comes right after it
+        XCTAssertEqual(Array(words?.prefix(2) ?? []), ["going", "go"])
+    }
+
+    func test_singleLetterWordTypedInFull_isOfferedBack() {
+        // #given `I` typed alone at the start of a sentence
+        let model = LanguageModelFixture.scores(textBefore: "Done. I", ["i": 0.5, "it": 0.2, "in": 0.1])
+
+        // #when predicting
+        let words = NextWordPredictor.predict(
+            textBefore: "Done. I", sources: sourcesKnowing(["i", "it", "in"], languageModel: model)
+        )?.words
+
+        // #then it is listed, as `I`
+        XCTAssertTrue(words?.contains("I") ?? false)
+    }
+
+    func test_afterBlankLinesOfJoiners_theNextLineIsCompleted() {
+        // #given a Teams message with an empty line between two paragraphs
+        let text = InvisibleTextBreaks.readable("Thanks all\u{2060}\u{2060}\u{2060}I want to g", joinersEndLines: true)
+
+        // #when predicting
+        let prediction = NextWordPredictor.predict(textBefore: text, sources: sources())
+
+        // #then the word is completed from its own line
+        XCTAssertEqual(prediction?.words.first, "go")
+    }
+
+    func test_atTheStartOfANewLineAfterAJoiner_sentenceOpenersAreOffered() {
+        // #given the caret right after a joiner, nothing typed on the new line yet
+        let text = InvisibleTextBreaks.readable("See you then.\u{2060}", joinersEndLines: true)
+
+        // #when predicting
+        let prediction = NextWordPredictor.predict(textBefore: text, sources: sources())
+
+        // #then the strip offers words for a new sentence, capitalized
+        XCTAssertEqual(prediction?.prefix, "")
+        XCTAssertTrue(prediction?.words.contains("I") ?? false)
+    }
+
+    func test_contractionTypedWithoutItsApostrophe_isNotOfferedBack_evenWhereADictionaryListsIt() {
+        // #given `wont`, which the web-counted dictionary lists, and the model preferring it
+        let text = "I wont"
+        let model = LanguageModelFixture.scores(textBefore: text, ["wont": 0.6, "won't": 0.3, "wonton": 0.01])
+        let known = sourcesKnowing(["wont", "won't", "wonton"], languageModel: model)
+
+        // #when predicting
+        let words = NextWordPredictor.predict(textBefore: text, sources: known)?.words ?? []
+
+        // #then the slip is never shown back as a word, so Tab cannot keep it
+        XCTAssertFalse(NextWordPredictor.isOfferedBack("wont", sources: known))
+        XCTAssertFalse(words.contains("wont"))
+        XCTAssertTrue(NextWordPredictor.isOfferedBack("its", sources: sourcesKnowing(["its"])), "a real word stays offered")
+    }
+
+    func test_typedWordTheTextCapitalizesAsAName_isStillShownAsTyped() {
+        // #given a text whose model answer spells `Will` as a name, and `will` typed in full
+        let text = "I want to go. I will"
+        let model = LanguageModelFixture.scores(
+            textBefore: text, ["will": 0.6, "willing": 0.05], textWords: [(display: "Will", probability: 0.2)]
+        )
+
+        // #when predicting
+        let words = NextWordPredictor.predict(textBefore: text, sources: sourcesKnowing(["will", "willing"], languageModel: model))?.words
+
+        // #then the typed word is listed as typed, so its pick types only the space
+        XCTAssertEqual(words?.first, "will")
+    }
+
+    func test_typedWordInCapitals_isShownInCapitals() {
+        let model = LanguageModelFixture.scores(textBefore: "Please do it NOW", ["now": 0.6, "nowhere": 0.05])
+
+        let words = NextWordPredictor.predict(
+            textBefore: "Please do it NOW", sources: sourcesKnowing(["now", "nowhere"], languageModel: model)
+        )?.words
+
+        XCTAssertEqual(words?.first, "NOW")
+    }
+
+    func test_wordOnTheWritersList_typedInFull_isOfferedBack_thoughNoDictionaryHasIt() {
+        // #given a term only the writer's list holds
+        var known = sourcesKnowing([])
+        known.isListedWord = { $0 == "kubectl" }
+
+        // #then it is offered back like a dictionary word
+        XCTAssertTrue(NextWordPredictor.isOfferedBack("kubectl", sources: known))
+    }
+
+    func test_joinersOutsideTeams_readAsSpaces_andStartNoSentence() {
+        // #given a web editor's run of joiners where bold text ended, mid-sentence
+        let text = InvisibleTextBreaks.readable("I want to\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}", joinersEndLines: false)
+
+        // #when predicting
+        let prediction = NextWordPredictor.predict(textBefore: text, sources: sources())
+
+        // #then the sentence goes on: the same words as after `want to` and a space, in lowercase
+        let plain = NextWordPredictor.predict(textBefore: "I want to ", sources: sources())
+        XCTAssertEqual(prediction?.words, plain?.words)
+        XCTAssertEqual(prediction?.words.first, "be")
     }
 
     private func sourcesKnowing(_ words: Set<String>, languageModel: LanguageModelScores? = nil) -> NextWordPredictor.Sources {

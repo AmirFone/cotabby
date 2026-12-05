@@ -8,7 +8,7 @@ import SwiftUI
 /// Why it looks and behaves this way: it comes up while the writer is typing, so it must never take
 /// the keyboard. It is a non-activating panel that cannot become key (the keys go on to the field),
 /// in the top right corner of the screen with the caret, away from the text, the word strip and the
-/// spelling bar. It goes away by itself after `secondsShown`; going away unanswered is neither yes
+/// spelling bar. It goes away by itself after `defaultSecondsShown`; going away unanswered is neither yes
 /// nor no, and the word is offered again after as many corrections. Like Cotabby's other panels it
 /// is kept out of screen sharing (`ScreenSharePrivacy`): it names a word the writer misspells.
 ///
@@ -16,17 +16,19 @@ import SwiftUI
 /// correction that makes a word worth offering (`noteCorrection`).
 @MainActor
 final class MyWordsOfferPanelController {
-    static let secondsShown: TimeInterval = 15
+    static let defaultSecondsShown: TimeInterval = 15
     /// Clear of the menu bar and the screen's edge.
     private static let margin: CGFloat = 12
 
     private let myWords: MyWords
+    private let secondsShown: TimeInterval
     private let model = MyWordsOfferViewModel()
     private var hideTask: Task<Void, Never>?
     private(set) var isVisible = false
 
-    init(myWords: MyWords) {
+    init(myWords: MyWords, secondsShown: TimeInterval = MyWordsOfferPanelController.defaultSecondsShown) {
         self.myWords = myWords
+        self.secondsShown = secondsShown
     }
 
     private lazy var panel: MyWordsOfferPanel = {
@@ -77,8 +79,9 @@ final class MyWordsOfferPanelController {
         panel.orderFrontRegardless()
         isVisible = true
         hideTask?.cancel()
+        let seconds = secondsShown
         hideTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(Self.secondsShown * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled else { return }
             self?.hide()
         }

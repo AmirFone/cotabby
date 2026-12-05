@@ -9,7 +9,7 @@ final class InvisibleTextBreaksTests: XCTestCase {
         let field = "Thanks!\u{2060}Also the report"
 
         // #when it is read
-        let read = InvisibleTextBreaks.readable(field)
+        let read = InvisibleTextBreaks.readable(field, joinersEndLines: true)
 
         // #then the lines are apart
         XCTAssertEqual(read, "Thanks!\nAlso the report")
@@ -21,7 +21,7 @@ final class InvisibleTextBreaksTests: XCTestCase {
         let caret = (field as NSString).length
 
         // #when it is read
-        let read = InvisibleTextBreaks.readable(field)
+        let read = InvisibleTextBreaks.readable(field, joinersEndLines: true)
 
         // #then positions measured in the field are still positions in what was read
         XCTAssertEqual((read as NSString).length, caret)
@@ -29,12 +29,59 @@ final class InvisibleTextBreaksTests: XCTestCase {
         XCTAssertEqual(read, "a\n\nb\nc d")
     }
 
+    func test_emptyTextAndTextOfJoinersOnly_areReadSafely() {
+        XCTAssertEqual(InvisibleTextBreaks.readable("", joinersEndLines: true), "")
+        XCTAssertEqual(InvisibleTextBreaks.readable("\u{2060}\u{2060}\u{2060}", joinersEndLines: true), "\n\n\n")
+    }
+
+    func test_joinerBesideAnEmojiOrAnAccent_keepsEveryPositionInPlace() {
+        // #given joiners next to a character of two UTF-16 units and a decomposed accent
+        let field = "🙂\u{2060}cafe\u{301}\u{2060}ok"
+
+        // #when it is read
+        let read = InvisibleTextBreaks.readable(field, joinersEndLines: true)
+
+        // #then the length in UTF-16 units, which positions are counted in, is the same
+        XCTAssertEqual((read as NSString).length, (field as NSString).length)
+        XCTAssertEqual(read, "🙂\ncafe\u{301}\nok")
+    }
+
+    func test_joinerAfterACarriageReturn_keepsTheUTF16Length() {
+        // #given a carriage return followed by a joiner, which becomes one "\r\n" character
+        let field = "line\r\u{2060}next"
+
+        // #when it is read
+        let read = InvisibleTextBreaks.readable(field, joinersEndLines: true)
+
+        // #then positions, counted in UTF-16 units, still line up
+        XCTAssertEqual((read as NSString).length, (field as NSString).length)
+    }
+
+    func test_outsideTeams_joinersAreSpaces() {
+        // #given a web editor's anchors: joiners where bold ended, a byte-order mark by a mention
+        let field = "see the\u{2060}\u{2060}report for @Dana\u{FEFF} today"
+
+        // #when it is read for an app other than Teams
+        let read = InvisibleTextBreaks.readable(field, joinersEndLines: false)
+
+        // #then the words stay apart and no line ends
+        XCTAssertEqual(read, "see the  report for @Dana  today")
+        XCTAssertEqual((read as NSString).length, (field as NSString).length)
+    }
+
+    func test_onlyTeams_hasJoinersThatEndLines() {
+        XCTAssertTrue(InvisibleTextBreaks.joinersEndLines(bundleIdentifier: "com.microsoft.teams2"))
+        XCTAssertTrue(InvisibleTextBreaks.joinersEndLines(bundleIdentifier: "com.microsoft.teams"))
+        XCTAssertFalse(InvisibleTextBreaks.joinersEndLines(bundleIdentifier: "com.google.Chrome"))
+        XCTAssertFalse(InvisibleTextBreaks.joinersEndLines(bundleIdentifier: nil))
+    }
+
     func test_textWithoutInvisibleBreaks_isLeftAsItIs() {
         // #given ordinary text with a non-breaking space and an emoji joined by a zero-width joiner
         let field = "see you\u{00A0}soon 👩\u{200D}💻"
 
         // #when it is read
-        let read = InvisibleTextBreaks.readable(field)
+        let read = InvisibleTextBreaks.readable(field, joinersEndLines: true)
 
         // #then nothing changed
         XCTAssertEqual(read, field)

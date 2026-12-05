@@ -35,7 +35,12 @@ nonisolated enum TextVocabulary {
     /// A dictionary word is respelled with a capital when the writer capitalized it inside a
     /// sentence twice and never wrote it in lowercase: then it is a name here (`Dana`, the project
     /// `Lantern`), whatever else it means.
-    static func read(_ text: String, isKnown: (String) -> Bool) -> [Word] {
+    ///
+    /// `listed` (lowercased) are words the writer put on their own list (`MyWords`): one named
+    /// there, which the dictionary lacks, is offered from its first appearance, which is the line
+    /// that names it. Held to the rule above, a word kept in lowercase (`kubectl`) waited for a
+    /// second use in the field before the strip would offer it, so the list did nothing for it.
+    static func read(_ text: String, isKnown: (String) -> Bool, listed: Set<String> = []) -> [Word] {
         let (uses, order) = uses(in: text)
         let words = order.compactMap { lowercased -> Word? in
             guard let use = uses[lowercased] else { return nil }
@@ -43,7 +48,7 @@ nonisolated enum TextVocabulary {
                 guard use.lowercase == 0, use.capitalInside >= 2, let display = use.insideForm else { return nil }
                 return Word(display: display, lowercased: lowercased, isNew: false)
             }
-            guard use.capitalInside >= 1 || use.total >= 2 else { return nil }
+            guard use.capitalInside >= 1 || use.total >= 2 || listed.contains(lowercased) else { return nil }
             return Word(display: use.display(fallback: lowercased), lowercased: lowercased, isNew: true)
         }
         return Array(words.suffix(maximumWords))

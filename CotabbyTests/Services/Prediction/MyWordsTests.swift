@@ -109,6 +109,132 @@ final class MyWordsTests: XCTestCase {
         XCTAssertTrue(offer.isVisible)
     }
 
+    func test_correctionsInAnyCase_countAsOneWord() {
+        // #given an empty list
+        let words = makeWords()
+
+        // #when the same word is corrected in three casings
+        let offers = ["Necessary", "necessary", "NECESSARY"].map { words.noteCorrection(to: $0) }
+
+        // #then the third counts as the third, and offers the word as last written
+        XCTAssertEqual(offers, [nil, nil, "NECESSARY"])
+    }
+
+    func test_shortWordsAndFragments_areNeverCountedOrOffered() {
+        // #given an empty list
+        let words = makeWords()
+
+        // #when fragments are corrected again and again
+        let offers = (0..<5).flatMap { _ in ["ok", "v2", "x-", "--"].compactMap { words.noteCorrection(to: $0) } }
+
+        // #then none is offered
+        XCTAssertEqual(offers, [])
+    }
+
+    func test_addingByHand_trimsSpaces_andTakesBackADecline() {
+        // #given a word the writer turned down earlier
+        let words = makeWords()
+        words.decline("rhythm")
+
+        // #when they add it in Settings with stray spaces
+        words.add("  rhythm \n")
+
+        // #then it is on the list as the word itself
+        XCTAssertEqual(words.words, ["rhythm"])
+    }
+
+    func test_removing_ignoresCase_andAWordRemovedCanComeBack() {
+        // #given a listed word
+        let words = makeWords()
+        words.add("Kubernetes")
+
+        // #when it is removed in another case, then corrected three times
+        words.remove("kubernetes")
+        let offers = (0..<3).map { _ in words.noteCorrection(to: "Kubernetes") }
+
+        // #then it is gone, and can be offered again
+        XCTAssertEqual(words.words, [])
+        XCTAssertEqual(offers.last, "Kubernetes")
+        XCTAssertEqual(words.modelLine, "")
+    }
+
+    func test_wordsWithAccentsOrAnApostrophe_canBeListed() {
+        let words = makeWords()
+        words.add("café")
+        words.add("o’clock")
+
+        XCTAssertEqual(words.words, ["café", "o’clock"])
+    }
+
+    func test_offerAlreadyUp_ignoresOtherCorrections_untilItIsGone() {
+        // #given one offer on screen
+        let words = makeWords()
+        let offer = MyWordsOfferPanelController(myWords: words, secondsShown: 60)
+        addTeardownBlock { offer.hide() }
+        (0..<3).forEach { _ in offer.noteCorrection(to: "necessary", caretRect: nil) }
+        XCTAssertTrue(offer.isVisible)
+
+        // #when another word is corrected three times meanwhile
+        (0..<3).forEach { _ in offer.noteCorrection(to: "rhythm", caretRect: nil) }
+
+        // #then the first offer stands and the second was not counted toward one
+        offer.hide()
+        let afterwards = (0..<2).map { _ in words.noteCorrection(to: "rhythm") }
+        XCTAssertEqual(afterwards, [nil, nil])
+    }
+
+    func test_offerLeftAlone_goesAwayByItself() {
+        // #given an offer that stays up only briefly
+        let words = makeWords()
+        let offer = MyWordsOfferPanelController(myWords: words, secondsShown: 0.05)
+        (0..<3).forEach { _ in offer.noteCorrection(to: "necessary", caretRect: nil) }
+        XCTAssertTrue(offer.isVisible)
+
+        // #when that time passes
+        let gone = expectation(description: "offer hidden")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            if !offer.isVisible { gone.fulfill() }
+        }
+
+        // #then it is gone, and the word is not on the list
+        wait(for: [gone], timeout: 2)
+        XCTAssertFalse(words.contains("necessary"))
+    }
+
+    func test_languageModelContext_withThePreface_andAnEmptyField_readsTheLineAlone() {
+        let context = LanguageModelContext.make(textBefore: "", preface: MyWords.line(for: ["rhythm"]))
+
+        XCTAssertEqual(context?.key.text, "My words: rhythm.\n")
+        XCTAssertEqual(context?.prefix, "")
+    }
+
+    func test_languageModelContext_withThePreface_stillHasNothingRightAfterASentenceEnds() {
+        XCTAssertNil(LanguageModelContext.make(textBefore: "We are done.", preface: MyWords.line(for: ["rhythm"])))
+    }
+
+    func test_listedWords_areReadBackFromTheTextTheModelReads() {
+        // #given the text the model reads, starting with the line
+        let text = MyWords.line(for: ["Kubernetes", "kubectl"]) + "We ran the deploy"
+
+        // #then the names come back, lowercased; a text without the line names none
+        XCTAssertEqual(MyWords.listedWords(inTextRead: text), ["kubernetes", "kubectl"])
+        XCTAssertEqual(MyWords.listedWords(inTextRead: "My words are mine.\nWe ran"), [])
+        XCTAssertEqual(MyWords.listedWords(inTextRead: "We ran"), [])
+    }
+
+    func test_listedTermTheDictionaryLacks_isOfferedFromTheLineAlone() {
+        // #given a lowercase term named only on the list, never yet in the field
+        let text = MyWords.line(for: ["kubectl"]) + "We ran "
+
+        // #when the writer's own words are read from that text, with and without the list
+        let listed = TextVocabulary.read(text, isKnown: { _ in false }, listed: MyWords.listedWords(inTextRead: text))
+        let unlisted = TextVocabulary.read(text, isKnown: { _ in false })
+
+        // #then the list makes it offerable at once
+        XCTAssertTrue(listed.contains { $0.lowercased == "kubectl" })
+        XCTAssertFalse(unlisted.contains { $0.lowercased == "kubectl" })
+    }
+
     func test_noWords_tellTheModelNothing() {
         XCTAssertEqual(makeWords().modelLine, "")
     }

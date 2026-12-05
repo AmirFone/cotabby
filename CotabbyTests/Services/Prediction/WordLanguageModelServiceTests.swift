@@ -117,6 +117,22 @@ final class WordLanguageModelServiceTests: XCTestCase {
         XCTAssertEqual(key, .init(text: "Yesterday we went. Walked", isSpaced: true))
     }
 
+    func test_lookAheadKey_withTheWordList_isTheKeyTheStripAsksForAtTheSpace() throws {
+        // #given the writer's word list and a word typed in full in a long field (the start is cut)
+        let preface = MyWords.line(for: ["rhythm"])
+        let field = String(repeating: "We kept going all week. ", count: 90) + "Yesterday we walk"
+        let scores = LanguageModelFixture.scores(textBefore: field, ["walk": 0.1, "walked": 0.8])
+        let context = try XCTUnwrap(LanguageModelContext.make(textBefore: field, preface: preface))
+
+        // #when the look-ahead key is made, and the key the strip asks for once the space is typed
+        let ahead = WordLanguageModelService.lookAheadKey(textBefore: field, context: context, scores: scores, preface: preface)
+        let atSpace = LanguageModelContext.make(textBefore: field + " ", preface: preface)?.key
+
+        // #then they are the same, so the answer worked out ahead is the one used
+        XCTAssertEqual(ahead, atSpace)
+        XCTAssertTrue(ahead?.text.hasPrefix(preface) ?? false)
+    }
+
     func test_lookAheadKey_beforeAnyLetterOrWithNoWordToFinish_isNothing() {
         XCTAssertNil(lookAheadKey("Yesterday we ", ["walk": 0.1]))
         XCTAssertNil(lookAheadKey("Yesterday we zz", ["walk": 0.1]))

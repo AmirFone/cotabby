@@ -851,8 +851,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             hide(because: "the letters typed cannot be deleted with a known number of keys")
             return
         }
-        let inserted = prefix.isEmpty
-            ? inserter.insert(typed)
+        // The word picked is the letters already in the field, as typed (`need`, offered back by
+        // the strip): only the space is missing. Deleting the word and typing it again would make
+        // it flash out and back in for nothing, at twice the keys.
+        let isAlreadyTyped = !prefix.isEmpty && addsSpace && String(precedingText.suffix(prefix.count)) == word
+        let inserted = prefix.isEmpty || isAlreadyTyped
+            ? inserter.insert(isAlreadyTyped ? " " : typed)
             : inserter.replace(deletingUTF16Count: backspaces, with: typed)
         guard inserted else {
             hide(because: "the pick could not be typed")
@@ -1161,7 +1165,8 @@ extension WordPredictionController {
         phrases: PersonalPhraseModel,
         vocabulary: PersonalVocabulary? = nil,
         languageModel: WordLanguageModelService? = nil,
-        americanSpellings: AmericanSpellings? = nil
+        americanSpellings: AmericanSpellings? = nil,
+        myWords: MyWords? = nil
     ) -> (String) -> NextWordPrediction? {
         guard let model else {
             CotabbyLogger.app.error("Next-word model missing from the bundle; word predictions are off.")
@@ -1188,6 +1193,7 @@ extension WordPredictionController {
         sources.personalTotal = { phrases.totalWords }
         sources.personalSpread = { phrases.spread(of: $0) }
         sources.generalCount = { symSpellCorrector.count(of: $0) }
+        sources.isListedWord = { myWords?.contains($0) ?? false }
         return { NextWordPredictor.predict(textBefore: $0, sources: sources) }
     }
 }

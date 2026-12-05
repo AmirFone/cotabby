@@ -126,6 +126,56 @@ final class WordPredictionControllerTests: XCTestCase {
         }
     }
 
+    // MARK: - The word typed, offered back
+
+    func test_tabOnTheWordAlreadyTyped_typesOnlyTheSpace_andPredictsTheNext() {
+        // #given "go" typed in full, a dictionary word the strip offers back first
+        let harness = makeHarness(precedingText: "I want to go", dictionary: ["go"])
+        harness.note("I want to go")
+        XCTAssertEqual(harness.panel.words.first, "go")
+
+        // #when Tab is pressed
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+
+        // #then only the space is typed (nothing deleted and retyped), and the strip moves on
+        XCTAssertEqual(harness.inserter.insertedChunks, [" "])
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+        XCTAssertEqual(harness.commits, 1)
+    }
+
+    func test_wordAlreadyTyped_withTextAfterTheCaret_isRetypedAsBefore() {
+        // #given the typed word with text already after the caret, where no space is added
+        let harness = makeHarness(precedingText: "I want to go", trailingText: " now", dictionary: ["go"])
+        harness.note("I want to go")
+        XCTAssertEqual(harness.panel.words.first, "go")
+
+        // #when Tab is pressed
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then nothing is inserted on its own: the pick goes the usual way and adds no space
+        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go"])
+    }
+
+    func test_longerWordPicked_afterTheTypedWordWasOfferedBack_replacesTheLetters() throws {
+        // #given "go" typed, offered back, with "going" further along the strip
+        let harness = makeHarness(precedingText: "I want to go", dictionary: ["go", "going"])
+        harness.note("I want to go")
+        let slot = try XCTUnwrap(harness.panel.words.firstIndex(of: "going"), "the longer word should be listed")
+        let optionDigits: [CGKeyCode] = [18, 19, 20, 21, 23]
+
+        // #when that word is picked with its Option chord
+        _ = harness.controller.observe(Self.key(optionDigits[slot], flags: .maskAlternate))
+        let fence = expectation(description: "modifier release")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { fence.fulfill() }
+        wait(for: [fence], timeout: 1)
+
+        // #then the typed letters are replaced by the longer word
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["going "])
+    }
+
     func test_inACodeEditor_tabIndents() {
         let harness = makeHarness(precedingText: "I want ")
         harness.focus.bundleIdentifier = "com.microsoft.VSCode"
@@ -1305,7 +1355,8 @@ final class WordPredictionControllerTests: XCTestCase {
         languageModel: @escaping (String) -> LanguageModelScores? = { _ in nil },
         isLanguageModelPending: @escaping (String) -> Bool = { _ in false },
         isAnotherPanelUp: @escaping () -> Bool = { false },
-        idle: InlinePanelIdleTimer? = nil
+        idle: InlinePanelIdleTimer? = nil,
+        dictionary: Set<String> = []
     ) -> Harness {
         let model = NextWordModelFixture.make([
             "": (100, [("the", 30), ("to", 20)]),
@@ -1313,12 +1364,13 @@ final class WordPredictionControllerTests: XCTestCase {
             "want": (40, [("to", 30), ("it", 5)]),
             "want to": (30, [("go", 12), ("be", 8), ("get", 4)]),
         ])
-        let sources = NextWordPredictor.Sources(
+        var sources = NextWordPredictor.Sources(
             model: model,
-            completions: { _, _ in [] },
+            completions: { prefix, limit in Array(dictionary.filter { $0.hasPrefix(prefix) }.sorted().prefix(limit)) },
             personal: { _ in nil },
             languageModel: languageModel
         )
+        sources.generalCount = { dictionary.contains($0) ? 1 : 0 }
         let panel = RecordingStripPanel()
         let focus = StripFocus(precedingText: precedingText, trailingText: trailingText)
         let inserter = RigInserter()

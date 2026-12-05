@@ -59,6 +59,9 @@ nonisolated enum NextWordPredictor {
         /// A word's count in the frequency dictionary (0: not in it), for comparing how often this
         /// writer uses a word with how often English does.
         var generalCount: (String) -> Int = { _ in 0 }
+        /// Whether the writer put a word on their own list (`MyWords`), in any case: such a word,
+        /// typed in full, is offered back like a dictionary word.
+        var isListedWord: (String) -> Bool = { _ in false }
         /// How the language model's answer and the table are combined. The app uses the defaults;
         /// the harness varies them to measure (`Tools/prediction/README.md`).
         var mix = LanguageModelMix()
@@ -238,13 +241,22 @@ nonisolated enum NextWordPredictor {
     /// In the writer's own exports a typed whole word was in the strip 0% of the time. Offered back,
     /// the model decides where it stands among its other forms, and picking it types the space.
     ///
+    /// Contractions typed without their apostrophe that the spelling dictionary also lists as words,
+    /// because it was counted from web text: `wont` (3.9 million uses) against `won't`. Offered back,
+    /// `wont` led the strip with the Tab key on it and Tab kept the slip, where before the near
+    /// miss `won't` was offered. These are the five of the dictionary's 21 such pairs that nobody
+    /// means as typed: the others are words in their own right (`its`, `were`, `well`, `shed`,
+    /// `lets`) or certain misspellings already (`cant`, `hes`, `shes` in `KnownMisspellings`).
+    static let contractionsWithoutApostrophe: Set<String> = ["wont", "whats", "heres", "wheres", "whys"]
+
     /// Only words the spelling dictionary, the word list beside it or the writer's own learned
     /// words accept. Not the n-gram table: it was counted from text on the web, which is full of
     /// misspellings (`teh`), and showing one back would tell this writer it is spelled right.
     /// Letters no list has (`becau`) and the certain misspellings stay out.
     static func isOfferedBack(_ typed: String, sources: Sources) -> Bool {
-        guard !typed.isEmpty, !UnofferedWords.contains(typed), KnownMisspellings.fix(for: typed) == nil else { return false }
-        return sources.generalCount(typed) > 0 || sources.isKnownWord(typed)
+        guard !typed.isEmpty, !UnofferedWords.contains(typed), KnownMisspellings.fix(for: typed) == nil,
+              !contractionsWithoutApostrophe.contains(typed) else { return false }
+        return sources.generalCount(typed) > 0 || sources.isKnownWord(typed) || sources.isListedWord(typed)
             || sources.personalWords(typed)?.counts[typed] != nil
     }
 
@@ -307,10 +319,15 @@ nonisolated enum NextWordPredictor {
         guard !words.isEmpty else { return nil }
         let atSentenceStart = parsed.context.last == NextWordModel.sentenceStart
         let shouting = isShouting(textBefore, typedPrefix: parsed.prefix, usualCapitals: usualCapitals)
+        // The word typed in full, offered back, is shown exactly as typed: its capitals, its
+        // apostrophe. Respelled from the text (`Will`, a name the text uses) or the lists, a pick
+        // of it would turn `I will` into `I Will`; as typed, the pick only adds the space.
+        let typed = parsed.prefix.lowercased().replacingOccurrences(of: "’", with: "'")
         return NextWordPrediction(
             prefix: parsed.prefix,
             words: words.map {
-                recase(display($0) ?? $0, typedPrefix: parsed.prefix, atSentenceStart: atSentenceStart, shouting: shouting)
+                guard $0 != typed else { return parsed.prefix }
+                return recase(display($0) ?? $0, typedPrefix: parsed.prefix, atSentenceStart: atSentenceStart, shouting: shouting)
             }
         )
     }

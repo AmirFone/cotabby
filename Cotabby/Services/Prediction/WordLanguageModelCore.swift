@@ -142,7 +142,8 @@ nonisolated final class WordLanguageModelCore {
             let logProbability = scores[Int(first)] - normalizer
             return (logProbability, logProbability + (pieces.count > 1 ? Self.unreadPiecesLogProbability : 0))
         }
-        return TextVocabulary.read(key.text) { lexicon.index(of: $0) != nil }.map { word in
+        let listed = MyWords.listedWords(inTextRead: key.text)
+        return TextVocabulary.read(key.text, isKnown: { lexicon.index(of: $0) != nil }, listed: listed).map { word in
             guard word.isNew else { return .init(display: word.display, lowercased: word.lowercased) }
             let pieces = model.tokens(for: lead + word.display, parsingSpecial: false)
             let written = estimate(pieces)

@@ -165,9 +165,13 @@ struct FocusSnapshotResolver {
             )
         }
 
-        // Invisible line separators (Teams' word joiners) become line breaks of the same length,
-        // so words on either side of one are read as two words and positions stay exact.
-        let value = InvisibleTextBreaks.readable(resolvedCandidate.textValue ?? "")
+        // Invisible separators (Teams' word joiners at its line breaks, anchors in web editors)
+        // become breaks of the same length, so words on either side are read as two words and
+        // positions stay exact.
+        let value = InvisibleTextBreaks.readable(
+            resolvedCandidate.textValue ?? "",
+            joinersEndLines: InvisibleTextBreaks.joinersEndLines(bundleIdentifier: bundleIdentifier)
+        )
         // `NSRange` coming from AX is expressed in UTF-16 code units, which is why the code below
         // uses `NSString` instead of slicing a native Swift `String` directly.
         guard selection.location <= value.utf16.count else {

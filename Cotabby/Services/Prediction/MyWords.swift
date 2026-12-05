@@ -70,6 +70,16 @@ final class MyWords: ObservableObject {
         words.isEmpty ? "" : "My words: " + words.joined(separator: ", ") + ".\n"
     }
 
+    /// The words named in a text the model reads, when it starts with the line (`line(for:)`),
+    /// lowercased; empty otherwise. The language model's own code reads them back from there
+    /// (`TextVocabulary`), since the text is all that reaches it.
+    nonisolated static func listedWords(inTextRead text: String) -> Set<String> {
+        let opening = "My words: "
+        guard text.hasPrefix(opening), let end = text.range(of: ".\n") else { return [] }
+        let names = text[text.index(text.startIndex, offsetBy: opening.count)..<end.lowerBound]
+        return Set(names.components(separatedBy: ", ").map { $0.lowercased() })
+    }
+
     func contains(_ word: String) -> Bool {
         words.contains { $0.lowercased() == word.lowercased() }
     }

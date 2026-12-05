@@ -622,7 +622,8 @@ final class CotabbyAppEnvironment {
                 phrases: personalPhraseModel,
                 vocabulary: personalVocabulary,
                 languageModel: wordLanguageModel,
-                americanSpellings: americanSpellings
+                americanSpellings: americanSpellings,
+                myWords: myWords
             ),
             isEnabled: {
                 suggestionSettings.snapshot.isGloballyEnabled && WordPredictionController.isEnabledInDefaults

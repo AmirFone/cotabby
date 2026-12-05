@@ -1,8 +1,8 @@
 import Foundation
 
 /// File overview:
-/// Turns the invisible characters some editors put between lines into the breaks they stand for,
-/// in the text Cotabby reads from a field, before anything else looks at it.
+/// Turns the invisible characters some editors put into a field's text into the breaks they stand
+/// for, in the text Cotabby reads from a field, before anything else looks at it.
 ///
 /// Why this exists: Microsoft Teams hands Accessibility a message with no line breaks in it. Where
 /// the writer started a new line, a new paragraph or a quoted reply, its text holds a word joiner
@@ -13,26 +13,37 @@ import Foundation
 /// and the end of a sentence there was missed. In the writer's exports this was every Teams
 /// message with more than one section.
 ///
-/// How: each such character becomes one plain character of the same length, so every position
-/// Cotabby computes in the text (the caret, the range a fix replaces) still points at the same
-/// place in the field. A word joiner and a byte-order mark (U+FEFF, used the same way as an
-/// invisible anchor) become a line break; a zero-width space (U+200B), which by definition marks
-/// where a word may break, becomes a space. Nothing is written back to the field.
+/// Only in Teams is a joiner a line break. Web editors put the same characters inside a sentence
+/// as invisible anchors (a run of joiners where bold text ends, a byte-order mark beside a
+/// mention), and read as a line break there the next word would start a sentence: capitalized by
+/// the sentence check, with sentence openers in the strip. Everywhere else a joiner is read as a
+/// space, which keeps the words on either side apart and ends nothing. A zero-width space (U+200B),
+/// which by definition marks where a word may break, is a space everywhere.
+///
+/// How: each character becomes one plain character of the same length, so every position Cotabby
+/// computes in the text (the caret, the range a fix replaces) still points at the same place in
+/// the field. Nothing is written back to the field.
 ///
 /// Pure and tiny: called once per field read by `FocusSnapshotResolver`.
 nonisolated enum InvisibleTextBreaks {
-    private static let lineBreaks: Set<Unicode.Scalar> = ["\u{2060}", "\u{FEFF}"]
+    private static let joiners: Set<Unicode.Scalar> = ["\u{2060}", "\u{FEFF}"]
     private static let spaces: Set<Unicode.Scalar> = ["\u{200B}"]
+
+    /// Whether a joiner ends a line in the app with this bundle identifier: Microsoft Teams only.
+    static func joinersEndLines(bundleIdentifier: String?) -> Bool {
+        bundleIdentifier?.hasPrefix("com.microsoft.teams") == true
+    }
 
     /// `text` with every invisible break replaced; the same string when it has none (the common
     /// case, checked first so a field without them costs one scan and no copy).
-    static func readable(_ text: String) -> String {
-        guard text.unicodeScalars.contains(where: { lineBreaks.contains($0) || spaces.contains($0) }) else { return text }
+    static func readable(_ text: String, joinersEndLines: Bool) -> String {
+        guard text.unicodeScalars.contains(where: { joiners.contains($0) || spaces.contains($0) }) else { return text }
+        let joiner: Unicode.Scalar = joinersEndLines ? "\n" : " "
         var scalars = String.UnicodeScalarView()
         scalars.reserveCapacity(text.unicodeScalars.count)
         for scalar in text.unicodeScalars {
-            if lineBreaks.contains(scalar) {
-                scalars.append("\n")
+            if joiners.contains(scalar) {
+                scalars.append(joiner)
             } else if spaces.contains(scalar) {
                 scalars.append(" ")
             } else {
