@@ -48,6 +48,22 @@ final class MyWordsRenderingTests: XCTestCase {
             }
         }
 
+        // The spelling bar and a list of choices, which must match the strip.
+        let bar = CandidateListViewModel()
+        bar.content = .bar(rows: [
+            .init(text: "recieve", confidence: nil), .init(text: "receive", confidence: 0.92), .init(text: "relieve", confidence: 0.2)
+        ], isContextRefined: true)
+        bar.selectedIndex = 1
+        let choices = CandidateListViewModel()
+        choices.content = .choices(header: "Did you mean", rows: [.init(text: "their", confidence: 0.7), .init(text: "there", confidence: 0.3)])
+        choices.selectedIndex = 0
+        for (name, model) in [("bar", bar), ("choices", choices)] {
+            let pageText = Text(String(repeating: "The quarterly report is ready for review and the notes are attached. ", count: 3))
+                .font(.system(size: 13)).frame(width: 640, alignment: .leading)
+            try render(ZStack { pageText; CandidateListView(model: model, onSelect: { _ in }) }.padding(20),
+                       appearance: .aqua, page: .white, to: folder.appendingPathComponent("\(name)-on-white-page.png"))
+        }
+
         // #then the files exist to be looked at
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("offer-light.png").path))
     }

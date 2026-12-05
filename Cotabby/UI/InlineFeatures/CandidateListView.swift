@@ -69,22 +69,7 @@ struct CandidateListView: View {
         .fixedSize(horizontal: true, vertical: true)
         // The corners shrink with the panel: the stock radius on a Compact strip, which is about
         // 21 pt tall, would round it into a pill.
-        .popupHUDChrome(
-            cornerRadius: size.space(PopupTheme.cornerRadius),
-            veilScale: isWordStrip ? Self.wordStripVeilScale : 1,
-            frosted: isWordStrip
-        )
-    }
-
-    /// The word strip is frosted glass to see the page through: the system's blur (`frosted`) with
-    /// the glass's smoke at this share. On Clear glass in dark mode that is 24 to 28 percent black,
-    /// the strength the same blur was measured to carry text with on macOS 14 and 15
-    /// (`PopupTheme.materialTint`), instead of 48 to 56; the letters keep their outline too.
-    static let wordStripVeilScale = 0.5
-
-    private var isWordStrip: Bool {
-        if case .words = model.content { return true }
-        return false
+        .popupHUDChrome(cornerRadius: size.space(PopupTheme.cornerRadius))
     }
 
     private func choices(header: String?, rows: [CandidateListViewModel.Row]) -> some View {
@@ -148,8 +133,8 @@ struct CandidateListView: View {
     /// as a hint, not a question. Each slot names the key that picks it.
     ///
     /// The selected slot is exactly the word Tab types (the controller selects one only when Tab
-    /// will take it), so it is marked as focused: it sits under a light gray frost on the strip's
-    /// black frosted glass (`SelectedFrost`), with a `tab` keycap in place of the arrow glyph. Where Tab stays the app's (a search box, a
+    /// will take it), so it is marked as focused: it sits under the light gray frost every popup
+    /// selects with (`popupSelectionChip`), with a `tab` keycap in place of the arrow glyph. Where Tab stays the app's (a search box, a
     /// code editor) no slot is selected and every slot shows its Option chord: the strip then says
     /// plainly that Tab is not for it. A light chip and a nine-point arrow, as before, left the
     /// writer unsure, and a Tab that went to the app moved focus or sent the message.
@@ -173,7 +158,6 @@ struct CandidateListView: View {
             }
         }
         .padding(inset)
-        .background(TintedFrost(cornerRadius: outerRadius))
     }
 
     /// One pass over a sentence's unsure words: the sentence on top with the word under review marked,
@@ -342,80 +326,8 @@ private struct WordStripSlotView: View {
         .padding(.horizontal, size.space(8))
         .padding(.vertical, size.space(3))
         // In the tree whether or not it shows, so selecting a slot does not change the tree's shape.
-        .background(SelectedFrost(cornerRadius: cornerRadius).opacity(isSelected ? 1 : 0))
+        .popupSelectionChip(isSelected, cornerRadius: cornerRadius)
     }
-}
-
-/// The word strip's own glass: black tinted frost, after the black stained glass of a block game,
-/// laid over the panel's glass. A dark smoke that deepens toward the base, and a fine grain over
-/// all of it, so the strip reads as one etched pane that sits in the background of the page: dark,
-/// still see-through, nothing on it colored.
-///
-/// Why: the strip is on screen nearly all the time. A light card, an accent ring and then a navy
-/// glow each pulled the eye to it on every word. Smoked, frosted glass is found when looked for
-/// and otherwise recedes, while light text on it keeps its contrast over any page.
-private struct TintedFrost: View {
-    let cornerRadius: CGFloat
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        shape
-            // A thin wash over the panel's own smoked glass, not a second coat of smoke: glass has
-            // to show what is behind it. 0.28 to 0.40 here (0.4.16) on top of the glass's veil left
-            // the page all but hidden; the letters keep their ground from the outline the Clear
-            // glass draws around them (`PanelGlass.textOutline`), not from a darker slab.
-            .fill(LinearGradient(
-                colors: [Color.black.opacity(0.06), Color.black.opacity(0.12)], startPoint: .top, endPoint: .bottom
-            ))
-            .overlay(FrostGrain.image.resizable(resizingMode: .tile).opacity(0.25).clipShape(shape))
-            .allowsHitTesting(false)
-    }
-}
-
-/// The word Tab types sits under a light gray frost on the black glass: a soft milky haze, the
-/// grain a little stronger, a faint lit top edge fading down. Light enough to find at a glance on
-/// the dark strip, far from the bright white key or accent ring that used to pull the eye; a
-/// darker pocket (0.4.16) was too subtle to tell apart. Its corners are the strip's less the gap
-/// between them (`wordStrip`), so the curves run parallel.
-private struct SelectedFrost: View {
-    let cornerRadius: CGFloat
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        shape
-            .fill(Color.white.opacity(0.14))
-            .overlay(FrostGrain.image.resizable(resizingMode: .tile).opacity(0.6).clipShape(shape))
-            .overlay(shape.strokeBorder(LinearGradient(
-                colors: [Color.white.opacity(0.24), Color.white.opacity(0.05)], startPoint: .top, endPoint: .bottom
-            ), lineWidth: 0.75))
-            .allowsHitTesting(false)
-    }
-}
-
-/// The grain of frosted glass: a small tile of faint white specks, made once and repeated, so the
-/// pane costs one image however often the strip redraws.
-private enum FrostGrain {
-    static let image: Image = {
-        let side = 48
-        var generator = SystemRandomNumberGenerator()
-        let bitmap = NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
-            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: side * 4, bitsPerPixel: 32
-        )
-        if let pixels = bitmap?.bitmapData {
-            for index in 0..<(side * side) {
-                // Premultiplied white at a random low alpha: specks, never a pattern.
-                let alpha = UInt8.random(in: 0...38, using: &generator)
-                pixels[index * 4] = alpha
-                pixels[index * 4 + 1] = alpha
-                pixels[index * 4 + 2] = alpha
-                pixels[index * 4 + 3] = alpha
-            }
-        }
-        let image = NSImage(size: NSSize(width: side / 2, height: side / 2))
-        if let bitmap { image.addRepresentation(bitmap) }
-        return Image(nsImage: image)
-    }()
 }
 
 /// The `tab` key on the word Tab types: a word, not the arrow glyph, which was small enough to

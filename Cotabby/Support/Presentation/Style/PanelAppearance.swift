@@ -215,6 +215,20 @@ nonisolated enum PanelGlass: String, CaseIterable, Identifiable, Sendable {
 /// Opacity of the surface-colored wash over a slab, at its top and bottom edge: white at the
 /// `light` pair in light mode, black at the `dark` pair in dark mode. Denser toward the base, the
 /// way a real slab shows more of its own color where you look through more of it.
+extension PanelGlass {
+    /// How much of this glass's veil is drawn on the frosted popups (`PopupFrost`). Clear keeps a
+    /// quarter: the frosted blur already keeps the page from competing with the words, and glass
+    /// has to show what is behind it (12 to 14 percent black instead of 48 to 56 in dark mode).
+    /// Solid keeps all of its veil, which is the point of choosing it; Standard has no veil and
+    /// keeps its light tint.
+    var frostedVeilShare: Double {
+        switch self {
+        case .clear: 0.25
+        case .standard, .solid: 1
+        }
+    }
+}
+
 nonisolated struct PanelGlassVeil: Equatable, Sendable {
     let lightTop: Double
     let lightBottom: Double

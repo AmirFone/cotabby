@@ -90,16 +90,14 @@ final class CandidateListPanelController: CandidateListPanelPresenting {
         installClickMonitorsIfNeeded()
     }
 
-    /// The word strip is always smoked glass with light text, whatever the system appearance: it is
-    /// on screen most of the time and should sit in the background of the page, not stand on it
-    /// as a light card. The spelling bar and the sentence cards are interruptions that ask for a
-    /// decision, and keep following the system. Set only when it changes, since this runs per key.
-    static let wordStripAppearance = NSAppearance(named: .darkAqua)
+    /// Every panel this controller shows (the word strip, the spelling bar, the sentence cards) is
+    /// dark frosted glass whatever the system appearance (`PopupFrost`), so the window is dark too:
+    /// its shadow and anything AppKit draws then match the glass. Set once, as it never changes.
+    static let panelAppearance = NSAppearance(named: .darkAqua)
 
     private func applyAppearance() {
-        let wanted: NSAppearance? = if case .words = model.content { Self.wordStripAppearance } else { nil }
-        guard panel.appearance?.name != wanted?.name else { return }
-        panel.appearance = wanted
+        guard panel.appearance == nil else { return }
+        panel.appearance = Self.panelAppearance
     }
 
     func setSelectedIndex(_ index: Int) {
