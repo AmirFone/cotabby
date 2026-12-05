@@ -49,11 +49,13 @@ final class PersonalPhraseModelTests: XCTestCase {
         let vocabulary = PersonalVocabulary(fileURL: nil)
         let recentWriting = RecentWriting()
         let corrections: PersonalCorrectionMemory
+        let myWords: MyWords
         let defaults: UserDefaults
 
         func forgetEverything() {
             CotabbyAppEnvironment.forgetEverythingLearned(
-                phrases: phrases, vocabulary: vocabulary, recentWriting: recentWriting, corrections: corrections
+                phrases: phrases, vocabulary: vocabulary, recentWriting: recentWriting, corrections: corrections,
+                myWords: myWords
             )
         }
     }
@@ -63,7 +65,9 @@ final class PersonalPhraseModelTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
-        let learned = Learned(corrections: PersonalCorrectionMemory(userDefaults: defaults), defaults: defaults)
+        let learned = Learned(
+            corrections: PersonalCorrectionMemory(userDefaults: defaults), myWords: MyWords(defaults: defaults), defaults: defaults
+        )
         learned.phrases.learn(sentence: "We ship on Friday.")
         for _ in 0..<2 {
             learned.vocabulary.learn(

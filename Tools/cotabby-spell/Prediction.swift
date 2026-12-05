@@ -111,6 +111,7 @@ struct PredictionHarness {
         if let value = environment["MIX_CANDIDATES"].flatMap(Int.init) { mix.modelCandidates = value }
         // MIX_HABITS=0: the order without what the writer's history adds, to measure what it adds.
         if environment["MIX_HABITS"] == "0" { mix.habits = .off }
+        if let value = environment["MIX_TYPED_SHARE"].flatMap(Double.init) { mix.typedWordShare = value }
         if let value = environment["MIX_RATE_WEIGHT"].flatMap(Double.init) { mix.habits.rateWeight = value }
         if let value = environment["MIX_PHRASE_WEIGHT"].flatMap(Double.init) { mix.habits.phraseWeight = value }
         if let value = environment["MIX_LONG_PHRASE_WEIGHT"].flatMap(Double.init) { mix.habits.longPhraseWeight = value }
@@ -428,6 +429,23 @@ extension PredictionHarness {
         var nameMoments = 0
         var nameFirst = 0
         var nameFirstAsWritten = 0
+        /// The whole word typed, before its space: moments, the word listed, and listed first. For
+        /// a word with other forms (`need`, `needed`), how often it came before those forms.
+        var wholeMoments = 0
+        var wholeListed = 0
+        var wholeFirst = 0
+        var wholeFormMoments = 0
+        var wholeFormFirst = 0
+        /// Moments typing a word named in LM_WORDS, all letter counts together.
+        var trackedWords: Set<String> = []
+        var trackedMoments = 0
+        var trackedFirst = 0
+        var trackedListed = 0
+    }
+
+    /// The line naming the writer's words, as the app writes it (`MyWords.line`).
+    static func wordsLine(_ words: [String]) -> String {
+        MyWords.line(for: words)
     }
 
     /// `--typing`: types every text as written and reports how often the first suggestion is the
@@ -453,10 +471,17 @@ extension PredictionHarness {
         let strangers = ProcessInfo.processInfo.environment["LM_HISTORY_FROM"]
             .flatMap { Self.loadTexts(path: $0, limit: limit) }?.map(\.text)
         var earlier: [String] = []
+        // LM_WORDS=<a,b,c>: a line naming the writer's words is read before everything else
+        // (LM_WORDS_LINE=0 measures the same words without the line), and the moments typing
+        // one of them are counted apart, to measure what naming them to the model is worth.
+        let listedWords = Set((ProcessInfo.processInfo.environment["LM_WORDS"] ?? "").split(separator: ",").map { $0.lowercased() })
+        let wordsLine = listedWords.isEmpty || ProcessInfo.processInfo.environment["LM_WORDS_LINE"] == "0"
+            ? "" : Self.wordsLine(listedWords.sorted())
         for (position, item) in texts.enumerated() {
             var tally = TypingTally()
+            tally.trackedWords = listedWords
             let shown = strangers.map { Array($0.prefix(position)) } ?? earlier
-            let history = Self.history(of: shown, characters: historyLength)
+            let history = wordsLine + Self.history(of: shown, characters: historyLength)
             simulateTyping(history + item.text, from: history.count, families: families, into: &tally)
             for slip in item.slips { typeMisspelling(slip.wrong, meaning: slip.right, after: history + slip.before, into: &tally) }
             earlier.append(item.text)
@@ -485,6 +510,17 @@ extension PredictionHarness {
                      100 * (1 - Double(total.keys) / Double(max(total.characters, 1)))))
         if total.verbMoments > 0 {
             print(Self.tenseLine("tense test", total))
+        }
+        if total.trackedMoments > 0 {
+            print(String(format: "words named in LM_WORDS: first %.1f%%, listed %.1f%% (%d moments)",
+                         100 * Double(total.trackedFirst) / Double(total.trackedMoments),
+                         100 * Double(total.trackedListed) / Double(total.trackedMoments), total.trackedMoments))
+        }
+        if total.wholeMoments > 0 {
+            func share(_ count: Int, _ of: Int) -> Double { 100 * Double(count) / Double(max(of, 1)) }
+            print(String(format: "whole word typed: listed %.1f%%, first %.1f%% (%d moments); before its other forms %.1f%% (%d)",
+                         share(total.wholeListed, total.wholeMoments), share(total.wholeFirst, total.wholeMoments),
+                         total.wholeMoments, share(total.wholeFormFirst, total.wholeFormMoments), total.wholeFormMoments))
         }
         if total.nameMoments > 0 {
             print(String(format: "a name the text already used, typed again: first %.1f%%, first and capitalized as written %.1f%% (%d moments, not in the rows above)",
@@ -575,6 +611,14 @@ extension PredictionHarness {
         total.nameMoments += tally.nameMoments
         total.nameFirst += tally.nameFirst
         total.nameFirstAsWritten += tally.nameFirstAsWritten
+        total.wholeMoments += tally.wholeMoments
+        total.wholeListed += tally.wholeListed
+        total.wholeFirst += tally.wholeFirst
+        total.wholeFormMoments += tally.wholeFormMoments
+        total.wholeFormFirst += tally.wholeFormFirst
+        total.trackedMoments += tally.trackedMoments
+        total.trackedFirst += tally.trackedFirst
+        total.trackedListed += tally.trackedListed
     }
 
     /// The latest whole texts that fit in `characters`, oldest first, each on its own line.
@@ -626,6 +670,19 @@ extension PredictionHarness {
         }
     }
 
+    /// The word typed out in full, before its space: whether the strip offers it back, and before
+    /// its other forms (`need` typed: `need` ahead of `needed`).
+    private func typeWhole(_ raw: String, after before: String, forms: [String]?, into tally: inout TypingTally) {
+        let target = raw.lowercased()
+        let shown = shownWords(before + raw, &tally)
+        tally.wholeMoments += 1
+        if shown.contains(target) { tally.wholeListed += 1 }
+        if shown.first == target { tally.wholeFirst += 1 }
+        guard let forms, forms.contains(target), let firstForm = shown.first(where: forms.contains) else { return }
+        tally.wholeFormMoments += 1
+        if firstForm == target { tally.wholeFormFirst += 1 }
+    }
+
     private func type(_ raw: String, after before: String, families: [String: [String]], into tally: inout TypingTally) {
         let target = raw.lowercased()
         tally.words += 1
@@ -644,8 +701,14 @@ extension PredictionHarness {
                 misses.write(Data(line.utf8))
             }
             if shown.contains(target) { tally.listed[letters] += 1 }
+            if tally.trackedWords.contains(target) {
+                tally.trackedMoments += 1
+                if shown.first == target { tally.trackedFirst += 1 }
+                if shown.contains(target) { tally.trackedListed += 1 }
+            }
         }
         tally.keys += keys
+        if raw.count >= 2 { typeWhole(raw, after: before, forms: families[target], into: &tally) }
 
         guard let forms = families[target] else { return }
         let shared = forms.dropFirst().reduce(forms[0]) { String($0.commonPrefix(with: $1)) }

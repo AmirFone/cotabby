@@ -1,0 +1,50 @@
+import SwiftUI
+import XCTest
+@testable import Cotabby
+
+/// Renders the My Words offer and its Settings section to PNG files, to look at them: both are
+/// kept out of screen captures by design (`ScreenSharePrivacy`), so a screenshot cannot show them.
+/// Runs only when `TEST_RUNNER_COTABBY_RENDER_DIR` names a folder to write into.
+@MainActor
+final class MyWordsRenderingTests: XCTestCase {
+    func test_renderOfferAndSettingsSection() throws {
+        guard let path = ProcessInfo.processInfo.environment["COTABBY_RENDER_DIR"] else {
+            throw XCTSkip("set TEST_RUNNER_COTABBY_RENDER_DIR to render")
+        }
+        let folder = URL(fileURLWithPath: path)
+        // #given an offer for a word and a list of three words
+        let offerModel = MyWordsOfferViewModel()
+        offerModel.word = "necessary"
+        let suiteName = "cotabby.test.render.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        let words = MyWords(defaults: defaults)
+        ["necessary", "rhythm", "Kubernetes"].forEach(words.add)
+
+        // #when each is drawn, in both appearances
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            try render(MyWordsOfferView(model: offerModel, onAdd: {}, onDecline: {}).padding(20),
+                       appearance: appearance, to: folder.appendingPathComponent("offer-\(name).png"))
+            try render(Form { MyWordsSection(myWords: words) }.formStyle(.grouped).frame(width: 520, height: 320),
+                       appearance: appearance, to: folder.appendingPathComponent("section-\(name).png"))
+        }
+
+        // #then the files exist to be looked at
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("offer-light.png").path))
+    }
+
+    private func render(_ view: some View, appearance: NSAppearance.Name, to url: URL) throws {
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: appearance)
+        host.frame = CGRect(origin: .zero, size: host.fittingSize)
+        let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: appearance)
+        window.backgroundColor = appearance == .darkAqua ? .black : .white
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        host.display()
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: url)
+    }
+}

@@ -29,6 +29,7 @@ final class SettingsCoordinator: NSObject, NSWindowDelegate {
     private let clearLearnedPhrases: () -> Void
     private let correctionJournal: CorrectionJournal
     private let trainingLog: TrainingLog
+    private let myWords: MyWords
 
     private var settingsWindowController: NSWindowController?
 
@@ -57,7 +58,8 @@ final class SettingsCoordinator: NSObject, NSWindowDelegate {
         clearEmojiHistory: @escaping () -> Void,
         clearLearnedPhrases: @escaping () -> Void,
         correctionJournal: CorrectionJournal,
-        trainingLog: TrainingLog
+        trainingLog: TrainingLog,
+        myWords: MyWords
     ) {
         self.appUpdateManager = appUpdateManager
         self.permissionManager = permissionManager
@@ -77,6 +79,7 @@ final class SettingsCoordinator: NSObject, NSWindowDelegate {
         self.clearLearnedPhrases = clearLearnedPhrases
         self.correctionJournal = correctionJournal
         self.trainingLog = trainingLog
+        self.myWords = myWords
     }
 
     /// Shows the settings window, reusing the existing instance if it is already open.
@@ -110,6 +113,7 @@ final class SettingsCoordinator: NSObject, NSWindowDelegate {
                     clearLearnedPhrases: clearLearnedPhrases,
                     correctionJournal: correctionJournal,
                     trainingLog: trainingLog,
+                    myWords: myWords,
                     onQuit: { NSApplication.shared.terminate(nil) }
                 )
             )

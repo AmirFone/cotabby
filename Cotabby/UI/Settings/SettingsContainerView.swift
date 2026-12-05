@@ -33,6 +33,7 @@ struct SettingsContainerView: View {
     let clearLearnedPhrases: () -> Void
     let correctionJournal: CorrectionJournal
     let trainingLog: TrainingLog
+    let myWords: MyWords
     let onQuit: () -> Void
 
     @AppStorage("cotabbySettingsSelectedCategoryV2")
@@ -157,7 +158,8 @@ struct SettingsContainerView: View {
                 jevKeyModel: jevKeyModel,
                 clearLearnedPhrases: clearLearnedPhrases,
                 correctionJournal: correctionJournal,
-                trainingLog: trainingLog
+                trainingLog: trainingLog,
+                myWords: myWords
             )
         case .context:
             ContextPaneView(suggestionSettings: suggestionSettings)

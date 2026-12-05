@@ -86,6 +86,16 @@ nonisolated enum NextWordPredictor {
         /// chosen on five invented writers and checked on fifteen others, on general documents and
         /// on a day of one real writer's sentences (`Tools/prediction/README.md`).
         var habits = Habits()
+        /// What the score of the letters typed, offered back as a whole word, is multiplied by: it
+        /// leads the strip when it is twice as likely as the best longer word, not merely likelier.
+        /// It saves no key in the first slot (a pick of it types the space), while the longer word
+        /// it pushes down would have saved several. On the tuning passages, against no handicap:
+        /// typed in full, the word stayed first 95.6% of the times instead of 97.6%, and ahead of
+        /// its other forms (`need` before `needed`) 97.7% instead of 99.0%; while a longer word was
+        /// being typed, the first suggestion was right 66.9% of the time instead of 66.7% (67.4%
+        /// when the typed word was never offered). A share of 0.1 got 67.3% but led with the typed
+        /// word only 87% of the times it was the word: the wrong form first again too often.
+        var typedWordShare = 0.5
     }
 
     /// How much the writer's own history may move a word (see `withWritersHabits`).
@@ -144,13 +154,14 @@ nonisolated enum NextWordPredictor {
     static func predict(textBefore: String, sources: Sources) -> NextWordPrediction? {
         guard let inputs = inputs(textBefore: textBefore, sources: sources) else { return nil }
         let parsed = inputs.parsed, prefix = inputs.prefix, fuzzyWords = inputs.fuzzyWords, scores = inputs.tableScores
+        let withheld = inputs.withheld
         if let languageModel = sources.languageModel(textBefore) {
             let candidates = candidateScores(
-                by: languageModel, tableScores: scores, prefix: prefix,
+                by: languageModel, tableScores: scores, typed: (prefix, withheld),
                 fuzzyWords: withNearMisses(fuzzyWords, prefix: prefix, sources: sources), mix: sources.mix
             )
             let ranked = wordsRanked(withWritersHabits(candidates, prefix: prefix, context: inputs.context, sources: sources))
-            let words = inPreferredSpelling(ranked, prefix: prefix, sources: sources)
+            let words = inPreferredSpelling(ranked, withheld: withheld, sources: sources)
             return prediction(words, parsed: parsed, textBefore: textBefore, usualCapitals: sources.usualCapitals) {
                 languageModel.display(of: $0) ?? sources.usualCapitals($0)
             }
@@ -173,17 +184,17 @@ nonisolated enum NextWordPredictor {
             .map(\.word)
         if words.count < maximumWords, !prefix.isEmpty {
             for word in sources.completions(prefix, maximumWords * 2)
-            where words.count < maximumWords && matches(word, prefix: prefix) && word != prefix
+            where words.count < maximumWords && matches(word, prefix: prefix) && word != withheld
                 && !words.contains(word) && !UnofferedWords.contains(word) {
                 words.append(word)
             }
             for word in fuzzyWords
-            where words.count < maximumWords && word != prefix && !words.contains(word) && !UnofferedWords.contains(word) {
+            where words.count < maximumWords && word != withheld && !words.contains(word) && !UnofferedWords.contains(word) {
                 words.append(word)
             }
         }
         return prediction(
-            inPreferredSpelling(words, prefix: prefix, sources: sources), parsed: parsed, textBefore: textBefore,
+            inPreferredSpelling(words, withheld: withheld, sources: sources), parsed: parsed, textBefore: textBefore,
             usualCapitals: sources.usualCapitals, display: sources.usualCapitals
         )
     }
@@ -196,6 +207,9 @@ nonisolated enum NextWordPredictor {
         let context: [String]
         let fuzzyWords: [String]
         let tableScores: [String: Double]
+        /// The letters typed, when they are not a whole word and so are never offered back as one
+        /// (`becau`). Nil when they are (`need`): see `isOfferedBack`.
+        let withheld: String?
     }
 
     private static func inputs(textBefore: String, sources: Sources) -> Inputs? {
@@ -208,8 +222,30 @@ nonisolated enum NextWordPredictor {
         let fuzzy = Set(fuzzyWords.filter { !$0.hasPrefix(prefix) })
         var scores = backoffScores(context: contextWords, prefix: prefix, fuzzy: fuzzy, sources: sources)
             .filter { !UnofferedWords.contains($0.key) }
-        scores.removeValue(forKey: prefix)
-        return Inputs(parsed: parsed, prefix: prefix, context: contextWords, fuzzyWords: fuzzyWords, tableScores: scores)
+        let withheld = isOfferedBack(prefix, sources: sources) ? nil : prefix
+        if let withheld { scores.removeValue(forKey: withheld) }
+        return Inputs(
+            parsed: parsed, prefix: prefix, context: contextWords, fuzzyWords: fuzzyWords, tableScores: scores, withheld: withheld
+        )
+    }
+
+    /// Whether the letters typed are offered back in the strip, ranked like every other word.
+    ///
+    /// Why: they used to be left out always, as nothing is left to complete. But a writer who is
+    /// unsure of their spelling looks to the strip to see the word they are typing, and when the
+    /// letters already make a word (`need`) the strip showed only its other forms (`needed`,
+    /// `needs`): the right spelling never appeared, and the tense they meant read as the wrong one.
+    /// In the writer's own exports a typed whole word was in the strip 0% of the time. Offered back,
+    /// the model decides where it stands among its other forms, and picking it types the space.
+    ///
+    /// Only words the spelling dictionary, the word list beside it or the writer's own learned
+    /// words accept. Not the n-gram table: it was counted from text on the web, which is full of
+    /// misspellings (`teh`), and showing one back would tell this writer it is spelled right.
+    /// Letters no list has (`becau`) and the certain misspellings stay out.
+    static func isOfferedBack(_ typed: String, sources: Sources) -> Bool {
+        guard !typed.isEmpty, !UnofferedWords.contains(typed), KnownMisspellings.fix(for: typed) == nil else { return false }
+        return sources.generalCount(typed) > 0 || sources.isKnownWord(typed)
+            || sources.personalWords(typed)?.counts[typed] != nil
     }
 
     /// Every word the language model's ordering considers for this text, with its score before the
@@ -227,7 +263,7 @@ nonisolated enum NextWordPredictor {
         guard let inputs = inputs(textBefore: textBefore, sources: sources),
               let languageModel = sources.languageModel(textBefore) else { return nil }
         let scores = candidateScores(
-            by: languageModel, tableScores: inputs.tableScores, prefix: inputs.prefix,
+            by: languageModel, tableScores: inputs.tableScores, typed: (inputs.prefix, inputs.withheld),
             fuzzyWords: withNearMisses(inputs.fuzzyWords, prefix: inputs.prefix, sources: sources), mix: sources.mix
         )
         return Candidates(prefix: inputs.prefix, context: inputs.context, scores: scores)
@@ -241,11 +277,11 @@ nonisolated enum NextWordPredictor {
     }
 
     /// The first five of `words` in the spelling the writer uses (see `AmericanSpellings`): a
-    /// British spelling becomes the American one, a word then listed twice is listed once, and the
-    /// letters typed are never offered back as the whole suggestion.
-    private static func inPreferredSpelling(_ words: [String], prefix: String, sources: Sources) -> [String] {
+    /// British spelling becomes the American one, a word then listed twice is listed once, and
+    /// letters that are not a word (`withheld`) are never offered back as the whole suggestion.
+    private static func inPreferredSpelling(_ words: [String], withheld: String?, sources: Sources) -> [String] {
         guard let spellings = sources.americanSpellings else { return Array(words.prefix(maximumWords)) }
-        return Array(spellings.preferring(words).filter { $0 != prefix }.prefix(maximumWords))
+        return Array(spellings.preferring(words).filter { $0 != withheld }.prefix(maximumWords))
     }
 
     /// The list as it is shown: recased for where the word will land. Nil for an empty list.
@@ -299,10 +335,11 @@ nonisolated enum NextWordPredictor {
     private static func candidateScores(
         by languageModel: LanguageModelScores,
         tableScores: [String: Double],
-        prefix: String,
+        typed: (prefix: String, withheld: String?),
         fuzzyWords: [String],
         mix: LanguageModelMix
     ) -> [String: Double] {
+        let (prefix, withheld) = typed
         var scores: [String: Double] = [:]
         scores.reserveCapacity(tableScores.count + mix.modelCandidates)
         let slip = log(mix.slipPenalty)
@@ -323,19 +360,25 @@ nonisolated enum NextWordPredictor {
         }
         let unseen = mix.tableWeight * log(mix.tableFloor)
         for candidate in languageModel.best(prefix: prefix, limit: mix.modelCandidates)
-        where scores[candidate.word] == nil && candidate.word != prefix && !UnofferedWords.contains(candidate.word) {
+        where scores[candidate.word] == nil && candidate.word != withheld && !UnofferedWords.contains(candidate.word) {
             scores[candidate.word] = Double(candidate.logProbability) + unseen
         }
+        // A typed whole word the table never saw here and the model ranks below its twelve best
+        // (`fromm` typed on purpose) is still the writer's word: scored, so it can be listed.
+        if withheld == nil, scores[prefix] == nil, let typed = languageModel.logProbability(of: prefix) {
+            scores[prefix] = Double(typed) + unseen
+        }
         for word in fuzzyWords
-        where scores[word] == nil && word != prefix && isOffered(word) && !UnofferedWords.contains(word) {
+        where scores[word] == nil && word != withheld && isOffered(word) && !UnofferedWords.contains(word) {
             scores[word] = likelihood(of: word, orElse: -.infinity) + unseen
         }
         // The writer's own words from this text (a name, a term): no table has counted them, and
         // the model that just read them knows how likely each is to come again.
         for candidate in languageModel.textWords(prefix: prefix)
-        where candidate.word != prefix && !UnofferedWords.contains(candidate.word) {
+        where candidate.word != withheld && !UnofferedWords.contains(candidate.word) {
             scores[candidate.word] = max(scores[candidate.word] ?? -.infinity, Double(candidate.logProbability) + unseen)
         }
+        if withheld == nil, let typed = scores[prefix] { scores[prefix] = typed + log(mix.typedWordShare) }
         return scores.filter { $0.value > -.infinity }
     }
 

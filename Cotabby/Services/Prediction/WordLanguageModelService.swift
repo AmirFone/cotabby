@@ -57,11 +57,14 @@ final class WordLanguageModelService {
     /// What the writer finished lately, read by the model before the field's own text; nil reads
     /// the field alone.
     private let recentWriting: RecentWriting?
+    /// The writer's word list, named to the model before everything it reads (`MyWords`).
+    private let myWords: MyWords?
 
     /// - Parameter wordListURLs: see `WordLanguageModelCore.init`. Empty means no model.
-    init(modelURL: URL?, wordListURLs: [URL], recentWriting: RecentWriting? = nil) {
+    init(modelURL: URL?, wordListURLs: [URL], recentWriting: RecentWriting? = nil, myWords: MyWords? = nil) {
         worker = Worker(modelURL: modelURL, wordListURLs: wordListURLs)
         self.recentWriting = recentWriting
+        self.myWords = myWords
         worker.onPassTimed = { [weak self] milliseconds in self?.notePass(milliseconds) }
     }
 
@@ -87,6 +90,11 @@ final class WordLanguageModelService {
     /// The text the model is asked about for a field holding `text` before the caret.
     func textRead(forTextBefore text: String) -> String {
         (recentWriting?.preamble(for: text) ?? "") + text
+    }
+
+    /// What the model reads, cut for it: the word list first, never cut (see `LanguageModelContext.make`).
+    private func modelContext(forTextBefore text: String) -> LanguageModelContext? {
+        LanguageModelContext.make(textBefore: textRead(forTextBefore: text), preface: myWords?.modelLine ?? "")
     }
 
     /// The word lists in the app bundle, in the order the model reads them.
@@ -143,7 +151,7 @@ final class WordLanguageModelService {
 
     /// Loads the model ahead of the first word, so that word does not pay for the load.
     func warmUp() {
-        request(LanguageModelContext.Key(text: "", isSpaced: false))
+        request(LanguageModelContext.Key(text: myWords?.modelLine ?? "", isSpaced: false))
     }
 
     /// The model's answer for the text before the caret, when it is the one already worked out.
@@ -151,7 +159,7 @@ final class WordLanguageModelService {
     /// typed, the exact numbers for the words those letters single out are requested too, once.
     func scores(forTextBefore fieldText: String) -> LanguageModelScores? {
         let text = textRead(forTextBefore: fieldText)
-        guard let context = LanguageModelContext.make(textBefore: text) else { return nil }
+        guard let context = modelContext(forTextBefore: fieldText) else { return nil }
         guard let latest, latest.key == context.key else {
             awaited = context.key
             // The model still reads the text itself (its memory has to move on to this word for
@@ -171,7 +179,8 @@ final class WordLanguageModelService {
                 self?.acceptRefinement($0, for: refinement)
             }
         }
-        if let next = Self.lookAheadKey(textBefore: text, context: context, scores: latest), next != aheadAsked {
+        if let next = Self.lookAheadKey(textBefore: text, context: context, scores: latest, preface: myWords?.modelLine ?? ""),
+           next != aheadAsked {
             aheadAsked = next
             worker.request(.lookAhead(next)) { [weak self] in self?.acceptAhead($0) }
         }
@@ -187,7 +196,7 @@ final class WordLanguageModelService {
     /// passes through this just before its space), otherwise the first word of the strip, which
     /// is what a pick types. Nil before any letter, or when neither gives a word.
     nonisolated static func lookAheadKey(
-        textBefore text: String, context: LanguageModelContext, scores: LanguageModelScores
+        textBefore text: String, context: LanguageModelContext, scores: LanguageModelScores, preface: String = ""
     ) -> LanguageModelContext.Key? {
         let typed = context.prefix
         guard !typed.isEmpty else { return nil }
@@ -201,7 +210,7 @@ final class WordLanguageModelService {
         } else {
             return nil
         }
-        return LanguageModelContext.make(textBefore: text.dropLast(typed.count) + finished + " ")?.key
+        return LanguageModelContext.make(textBefore: text.dropLast(typed.count) + finished + " ", preface: preface)?.key
     }
 
     /// True when the answer for this text's word has been asked for and is on its way: the strip
@@ -214,7 +223,7 @@ final class WordLanguageModelService {
     /// bought, measured on the test documents, was the first word right 69.0% of the time
     /// against 68.8% without it.
     func isAnswerPending(forTextBefore text: String) -> Bool {
-        guard isAnswering, let context = LanguageModelContext.make(textBefore: textRead(forTextBefore: text)) else { return false }
+        guard isAnswering, let context = modelContext(forTextBefore: text) else { return false }
         return latest?.key != context.key
     }
 

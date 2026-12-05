@@ -10,6 +10,7 @@ struct WritingPaneView: View {
     let clearLearnedPhrases: () -> Void
     let correctionJournal: CorrectionJournal
     let trainingLog: TrainingLog
+    let myWords: MyWords
     @AppStorage(CorrectionJournal.enabledDefaultsKey) private var keepsJournal = true
     @AppStorage(WordPredictionController.enabledDefaultsKey) private var wordPredictionsEnabled = true
     @AppStorage(PersonalPhraseModel.learningDefaultsKey) private var learnsPhrases = true
@@ -153,6 +154,8 @@ struct WritingPaneView: View {
                 }
                 .disabled(clearedLearnedPhrases)
             }
+
+            MyWordsSection(myWords: myWords)
 
             TrainingDataSection(trainingLog: trainingLog)
 

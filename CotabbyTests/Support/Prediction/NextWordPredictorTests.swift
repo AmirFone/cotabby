@@ -345,10 +345,84 @@ final class NextWordPredictorTests: XCTestCase {
         XCTAssertEqual(prediction?.words.first, "that")
     }
 
-    func test_typedWordItselfIsNotOffered() {
-        let prediction = NextWordPredictor.predict(textBefore: "I want to go", sources: sources())
+    func test_typedWholeWord_isOfferedBack_amongItsLongerWords() {
+        // #given letters that already spell a dictionary word, and a longer word they start
+        let text = "I want to go"
+        var known = sources()
+        known.generalCount = { ["go", "going"].contains($0) ? 1 : 0 }
 
+        // #when predicting
+        let prediction = NextWordPredictor.predict(textBefore: text, sources: known)
+
+        // #then the word typed is listed too, so the writer sees it is spelled right
+        XCTAssertTrue(prediction?.words.contains("go") ?? false)
+        XCTAssertTrue(prediction?.words.contains("going") ?? false)
+    }
+
+    func test_typedWordOnlyTheTableHas_isNotOfferedBack() {
+        // #given letters the n-gram table counted but no dictionary holds
+        let text = "I want to go"
+
+        // #when predicting with no dictionary saying it is a word
+        let prediction = NextWordPredictor.predict(textBefore: text, sources: sources())
+
+        // #then it is not shown back
         XCTAssertFalse(prediction?.words.contains("go") ?? true)
+    }
+
+    func test_typedLettersThatAreNoWord_areNotOfferedBack() {
+        // #given letters no list has as a word
+        let text = "I want to goo"
+
+        // #when predicting
+        let prediction = NextWordPredictor.predict(textBefore: text, sources: sources(completions: ["good", "goose"]))
+
+        // #then only the words they start are listed
+        XCTAssertEqual(prediction?.words, ["good", "goose"])
+    }
+
+    func test_languageModel_ranksTheTypedWordAmongItsOtherForms() {
+        // #given a present-tense sentence with the base form typed in full
+        let text = "Every day I need"
+        let model = LanguageModelFixture.scores(textBefore: text, ["need": 0.6, "needed": 0.05, "needs": 0.02])
+
+        // #when predicting with the model's answer
+        let prediction = NextWordPredictor.predict(
+            textBefore: text, sources: sourcesKnowing(["need", "needed", "needs"], languageModel: model)
+        )
+
+        // #then the form typed leads, ahead of the forms it starts
+        XCTAssertEqual(prediction?.words, ["need", "needed", "needs"])
+    }
+
+    func test_knownMisspelling_typedInFull_isNotOfferedBack() {
+        // #given a certain misspelling, even where a list also holds it
+        let known = sourcesKnowing(["recieve", "the"])
+
+        // #when asking whether each would be offered back typed in full
+        let misspelling = NextWordPredictor.isOfferedBack("recieve", sources: known)
+        let word = NextWordPredictor.isOfferedBack("the", sources: known)
+
+        // #then the misspelling is not shown back as if it were a word, and the word is
+        XCTAssertFalse(misspelling)
+        XCTAssertTrue(word)
+    }
+
+    func test_firstWordOfALineAfterAnInvisibleJoiner_isCompleted() {
+        // #given a field that separates lines with a word joiner, read the way Cotabby reads it
+        let text = InvisibleTextBreaks.readable("Thanks!\u{2060}I want to g")
+
+        // #when predicting
+        let prediction = NextWordPredictor.predict(textBefore: text, sources: sources())
+
+        // #then the line reads as its own words, and the strip completes them
+        XCTAssertEqual(prediction?.words.first, "go")
+    }
+
+    private func sourcesKnowing(_ words: Set<String>, languageModel: LanguageModelScores? = nil) -> NextWordPredictor.Sources {
+        var known = sources(completions: [], languageModel: languageModel)
+        known.generalCount = { words.contains($0) ? 1 : 0 }
+        return known
     }
 
     func test_noPredictionDirectlyAfterASymbolOrDigit() {

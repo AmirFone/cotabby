@@ -96,3 +96,18 @@ final class CorrectionJournal {
         try? data[data.index(after: lineBreak)...].write(to: fileURL, options: .atomic)
     }
 }
+
+extension CorrectionJournal.Kind {
+    /// The word the writer corrected something into, which counts toward offering it for My Words
+    /// (`MyWords.noteCorrection`); nil when the writer corrected nothing. A fix Cotabby made and the
+    /// writer kept is nil (it needed no correction from them), and so are sentence fixes, which
+    /// change several words at once. Undoing a fix or keeping a word from the bar corrects Cotabby:
+    /// the word as typed is the one they wanted.
+    func wordCorrectedTo(typed: String, final: String) -> String? {
+        switch self {
+        case .selfCorrected, .autoFixReplaced, .picked: return final
+        case .autoFixUndone, .keptAsTyped: return typed
+        case .autoFixKept, .sentenceFixKept, .sentenceFixUndone: return nil
+        }
+    }
+}

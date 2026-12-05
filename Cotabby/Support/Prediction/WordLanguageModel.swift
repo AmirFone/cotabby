@@ -55,7 +55,11 @@ nonisolated struct LanguageModelContext: Equatable, Sendable {
     /// Nil where no word is being typed or about to be: directly after punctuation, a digit, or a
     /// symbol (`3rd`, `@jo`, `word.`), the same places the n-gram predictor stays quiet. A word
     /// joined to the one before by a dot, slash or hyphen is a word being typed (`users.na`).
-    static func make(textBefore: String, reach: Reach = .standard) -> LanguageModelContext? {
+    ///
+    /// `preface` is read before everything else and is never cut, however long the text: the
+    /// writer's word list (`MyWords.line`), which has to reach the model in a long document too.
+    /// It changes only when the list does, so the model's memory of having read it stays valid.
+    static func make(textBefore: String, preface: String = "", reach: Reach = .standard) -> LanguageModelContext? {
         var body = Substring(textBefore)
         var prefixStart = body.endIndex
         while prefixStart > body.startIndex {
@@ -88,7 +92,9 @@ nonisolated struct LanguageModelContext: Equatable, Sendable {
             end = previous
             isSpaced = true
         }
-        return LanguageModelContext(key: Key(text: window(of: body[..<end], reach: reach), isSpaced: isSpaced), prefix: prefix)
+        return LanguageModelContext(
+            key: Key(text: preface + window(of: body[..<end], reach: reach), isSpaced: isSpaced), prefix: prefix
+        )
     }
 
     /// The end of `text` the model reads: all of it, or from the first sentence start after a cut

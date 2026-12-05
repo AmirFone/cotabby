@@ -119,12 +119,15 @@ final class CotabbyAppEnvironment {
         phrases: PersonalPhraseModel,
         vocabulary: PersonalVocabulary,
         recentWriting: RecentWriting,
-        corrections: PersonalCorrectionMemory
+        corrections: PersonalCorrectionMemory,
+        myWords: MyWords
     ) {
         phrases.reset()
         vocabulary.reset()
         recentWriting.clear()
         corrections.reset()
+        // The counts of corrections and the words turned down; the list itself is the writer's.
+        myWords.forgetCounts()
     }
 
     private static func describe(_ model: TreeEnsembleModel?) -> String {
@@ -362,11 +365,18 @@ final class CotabbyAppEnvironment {
         // coordinator, so the button that forgets what was learned can reach it too.
         let personalCorrectionMemory = PersonalCorrectionMemory()
         let correctionJournal = CorrectionJournal()
+        // The writer's word list, named to the word model before everything it reads. A word they
+        // keep correcting is offered for it; the offer needs the caret's screen, read when it comes.
+        let myWords = MyWords()
+        let myWordsOffer = MyWordsOfferPanelController(myWords: myWords)
         // The opt-in training record hears of every word event through the journal, so the call
         // sites that already report to the journal need no second line.
         let trainingLog = TrainingLog(disk: TrainingLog.backgroundDisk)
-        correctionJournal.onRecord = { kind, typed, final, offered in
+        correctionJournal.onRecord = { [weak focusModel] kind, typed, final, offered in
             trainingLog.noteWord(kind, typed: typed, final: final, offered: offered)
+            if let word = kind.wordCorrectedTo(typed: typed, final: final) {
+                myWordsOffer.noteCorrection(to: word, caretRect: focusModel?.snapshot.context?.caretRect)
+            }
         }
         let settingsCoordinator = SettingsCoordinator(
             appUpdateManager: appUpdateManager,
@@ -391,11 +401,13 @@ final class CotabbyAppEnvironment {
                     phrases: personalPhraseModel,
                     vocabulary: personalVocabulary,
                     recentWriting: recentWriting,
-                    corrections: personalCorrectionMemory
+                    corrections: personalCorrectionMemory,
+                    myWords: myWords
                 )
             },
             correctionJournal: correctionJournal,
-            trainingLog: trainingLog
+            trainingLog: trainingLog,
+            myWords: myWords
         )
 
         let interactionState = SuggestionInteractionState()
@@ -596,7 +608,8 @@ final class CotabbyAppEnvironment {
         let wordLanguageModel = WordLanguageModelService(
             modelURL: WordLanguageModelService.defaultModelURL(),
             wordListURLs: WordLanguageModelService.bundledWordListURLs(),
-            recentWriting: recentWriting
+            recentWriting: recentWriting,
+            myWords: myWords
         )
         wordLanguageModel.warmUp()
         let wordPredictionController = WordPredictionController(

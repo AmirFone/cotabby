@@ -280,6 +280,28 @@ Tried and not kept, all measured in the lab:
 - **A slot reserved for the writer's best word**: the word typed was in that slot 3.5% of the
   time, and it displaces the model's fifth word on general text.
 
+## Round four: the word typed, and the writer's word list
+
+`--typing` also prints `whole word typed`: each word typed out in full, before its space, whether
+the strip offers it back, and for a verb, whether it comes before its other forms. 0.4.11 never
+offered it (0%). With the letters typed offered back when a dictionary has them, on the dev
+passages with `--verbs` (`MIX_TYPED_SHARE` scales the typed word's likelihood):
+
+| typed word's share | first suggestion right, all moments | typed in full: first | ahead of its other forms |
+|---|---|---|---|
+| never offered (0.4.11) | 67.4% | 0% | 0% |
+| 1.0 | 66.7% | 97.6% | 99.0% |
+| **0.5 (the default)** | **66.9%** | **95.6%** | **97.7%** |
+| 0.25 | 67.1% | 92.7% | 95.9% |
+| 0.1 | 67.3% | 87.0% | 92.5% |
+
+`LM_WORDS=a,b,c` puts the line the app writes for My Words (`My words: a, b, c.`) before
+everything the model reads and counts the moments typing one of those words apart
+(`LM_WORDS_LINE=0` counts the same words without the line). On the dev passages, thirty
+often-misspelled words of eight letters or more that the passages use: first 67.2% → 74.0%,
+listed 82.1% → 86.7%; all moments 66.9% → 67.0%. Thirty shorter, commoner ones: first 72.5% →
+75.0%, all moments unchanged.
+
 ## Files
 
 - `writers/w00.jsonl` to `w19.jsonl`: one `text` per line, in the order typed.
