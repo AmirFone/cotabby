@@ -229,12 +229,13 @@ extension PanelGlass {
 
     /// How strongly the system's frosted material is drawn, from 0 to 1. Below 1 the page behind
     /// comes through unfrosted for the rest, so the panel reads as glass you look through rather
-    /// than a dark card. Clear draws it at 0.65: compared side by side with 1, 0.8 and 0.5, it is
-    /// where the page shows plainly while the words stay easy to read over a white page (at 0.5
-    /// the slab turns light gray there, and the text behind starts to compete with the words).
+    /// than a dark card. Clear draws it at 0.85. At 0.65 (0.4.19) the page's own sharp text showed
+    /// through on a real screen and a white page turned the slab a muddy gray; at 1 with a veil
+    /// (0.4.18) too little of the page came through. Whatever is unfrosted shows sharp, so this
+    /// stays close to 1.
     var frostedMaterialOpacity: Double {
         switch self {
-        case .clear: 0.65
+        case .clear: 0.85
         case .standard, .solid: 1
         }
     }
