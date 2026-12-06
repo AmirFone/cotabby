@@ -4,7 +4,8 @@ import SwiftUI
 /// File overview:
 ///
 /// Since 0.4.18 every popup is the same dark frosted glass (`PopupFrost`): the system's
-/// behind-window blur on every macOS version, always dark, a thin smoke and a fine grain, with a
+/// behind-window blur on every macOS version, always dark, a smoke at half the glass's veil and a
+/// fine grain, with a
 /// light gray frost under the selected slot (`PopupSelectionChip`). The history below explains
 /// the slab's edges, sheen and text ground, which remain; where it describes Liquid Glass or a
 /// bright white selection key, that is how the panels looked before.
@@ -269,8 +270,7 @@ struct PopupHUDChrome: ViewModifier {
     @AppStorage(PanelGlass.defaultsKey) private var storedGlass: String?
 
     /// The writer's glass. Every popup is the same frosted material on every macOS version now
-    /// (`PopupFrost`), so the choice is how much veil it keeps (`frostedVeilShare`) and how
-    /// strongly the material itself is drawn (`frostedMaterialOpacity`).
+    /// (`PopupFrost`), so the choice is how much veil it keeps (`frostedVeilShare`).
     private var glass: PanelGlass {
         PanelGlass(storedValue: storedGlass)
     }
@@ -285,7 +285,7 @@ struct PopupHUDChrome: ViewModifier {
         let content = content.environment(\.popupGlass, glass).environment(\.colorScheme, .dark)
         slab(content, in: shape, glass: glass, stockBody: PopupTheme.materialTint)
             .background(
-                PopupMaterialBackdrop(cornerRadius: cornerRadius, opacity: glass.frostedMaterialOpacity)
+                PopupMaterialBackdrop(cornerRadius: cornerRadius)
                     // The backdrop builds its corner mask once, when it is created. The radius
                     // is part of its identity so that a new radius (the writer picked another
                     // panel size) makes SwiftUI build a new backdrop with a new mask.
@@ -356,7 +356,7 @@ private struct PopupSelectionChip: View {
 }
 
 /// The frosted glass every Cotabby popup is made of: the system's behind-window blur (the HUD
-/// material, `PopupMaterialBackdrop`), always dark, a thin smoke over it, and a fine grain.
+/// material, `PopupMaterialBackdrop`), always dark, a smoke over it, and a fine grain.
 ///
 /// Why one glass for all: the word strip, the spelling bar, the sentence cards and the emoji
 /// picker sit side by side in a working day, and when only the strip was frosted the bar beside it
@@ -364,9 +364,10 @@ private struct PopupSelectionChip: View {
 /// on macOS 26: Liquid Glass's clear variant blurs the page only lightly, so text behind a
 /// see-through panel stayed sharp enough to compete with the words on it; the HUD material frosts
 /// it into soft shapes. Why always dark: these panels are on screen most of the day and should sit
-/// in the background of the page, not stand on it as light cards. Why so little smoke: glass has
-/// to show what is behind it, and the frosting already keeps the page from competing; the letters
-/// keep their ground from their outline (`PanelGlass.textOutline`) and their weight.
+/// in the background of the page, not stand on it as light cards. Why this much smoke and no less:
+/// thinner smoke, or the material drawn part-transparent, was tried on screen and a white page
+/// turned the slab a muddy gray with the page's text showing through the words
+/// (`PanelGlass.frostedVeilShare`). The letters also keep their outline (`PanelGlass.textOutline`).
 enum PopupFrost {
     /// The grain of frosted glass: a small tile of faint white specks, made once and repeated, so
     /// a panel costs one image however often it redraws.
@@ -412,12 +413,9 @@ enum PopupFrost {
 /// asks the window server to blur what is behind the window itself, which is the host app.
 ///
 /// SwiftUI creates one of these per panel when the panel's view tree is first built and keeps it for
-/// the life of the panel.
+/// the life of the panel. It holds no state, which is why `updateNSView` has nothing to do.
 private struct PopupMaterialBackdrop: NSViewRepresentable {
     let cornerRadius: CGFloat
-    /// `PanelGlass.frostedMaterialOpacity`. Set as the view's `alphaValue`, which the window server
-    /// honors for behind-window blur: the frosted layer is mixed with the unfrosted page under it.
-    let opacity: Double
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
@@ -435,15 +433,10 @@ private struct PopupMaterialBackdrop: NSViewRepresentable {
         // rounded corners are given to AppKit directly as a mask image rather than left to a SwiftUI
         // clip. The cap insets keep the corners fixed while the middle stretches to any panel size.
         view.maskImage = Self.maskImage(cornerRadius: cornerRadius)
-        view.alphaValue = opacity
         return view
     }
 
-    /// The only thing that can change on a live backdrop is the writer's glass, read again by
-    /// `PopupHUDChrome` whenever the setting changes.
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        if nsView.alphaValue != opacity { nsView.alphaValue = opacity }
-    }
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 
     private static func maskImage(cornerRadius: CGFloat) -> NSImage {
         let edge = cornerRadius * 2 + 1
