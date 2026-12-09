@@ -975,7 +975,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         case .behind:
             miss(.hostNeverCaughtUp, word: word)
         case .changed where attempt == 0:
-            retryPick(of: word, after: secondsUntilTheFieldCanBeReadAgain)
+            retryPick(of: word, after: secondsUntilTheFieldCanBeReadAgain, lettersAtTheKey: lettersAtTheKey)
         case .changed:
             miss(.fieldChanged, word: word)
         }
@@ -1020,7 +1020,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         case nil:
             break
         case .editInFlight where attempt == 0:
-            retryPick(of: word, after: SyntheticEventPoster.secondsUntilSettled + 0.01)
+            retryPick(of: word, after: SyntheticEventPoster.secondsUntilSettled + 0.01, lettersAtTheKey: lettersAtTheKey)
         case let reason?:
             miss(reason, word: word)
         }
@@ -1028,7 +1028,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
 
     /// Tries the pick of `word` once more after `delay`, unless the writer has typed on by then:
     /// the strip is then the one for their new text, and the word was asked for before it.
-    private func retryPick(of word: String, after delay: TimeInterval) {
+    /// `lettersAtTheKey` goes with it: the second try is still the same Tab (see `type`).
+    private func retryPick(of word: String, after delay: TimeInterval, lettersAtTheKey: String?) {
         let key = keysSeen
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
@@ -1036,7 +1037,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
                 self.notePickMiss(.keyFollowed, word: word)
                 return
             }
-            self.commit(word: word, attempt: 1)
+            self.commit(word: word, attempt: 1, lettersAtTheKey: lettersAtTheKey)
         }
     }
 
