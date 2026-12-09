@@ -227,6 +227,11 @@ nonisolated struct StripUseTracker {
             end = mark
         }
         let sentence = text[start...].drop { $0.isWhitespace }
-        return String(sentence.suffix(maximumBefore)).trimmingCharacters(in: .whitespaces)
+        var tail = sentence.suffix(maximumBefore)
+        // Cut back to a whole word: cut by count alone, a long line with no full stop could
+        // begin in the middle of a web address, and the half that was left no longer looked
+        // like one to the rule that keeps addresses out of the record.
+        if tail.count < sentence.count { tail = tail.drop { !$0.isWhitespace } }
+        return String(tail).trimmingCharacters(in: .whitespaces)
     }
 }

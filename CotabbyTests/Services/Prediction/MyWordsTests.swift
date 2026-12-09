@@ -166,6 +166,22 @@ final class MyWordsTests: XCTestCase {
         XCTAssertEqual(words.words, ["café", "o’clock"])
     }
 
+
+    func test_offer_isRecordedWithTheTextBeforeTheWord() {
+        // #given the offer panel, and a word corrected in the middle of a sentence
+        let offer = MyWordsOfferPanelController(myWords: makeWords())
+        addTeardownBlock { offer.hide() }
+        var notes: [TrainingNote] = []
+        offer.onNote = { notes.append($0) }
+
+        // #when the third correction brings the offer up
+        (0..<3).forEach { _ in offer.noteCorrection(to: "necessary", before: "It was", caretRect: nil) }
+
+        // #then the note says where in the sentence the word stood
+        XCTAssertEqual(notes.map(\.how), ["offered"])
+        XCTAssertEqual(notes.first?.before, "It was")
+    }
+
     func test_offerAlreadyUp_ignoresOtherCorrections_untilItIsGone() {
         // #given one offer on screen
         let words = makeWords()

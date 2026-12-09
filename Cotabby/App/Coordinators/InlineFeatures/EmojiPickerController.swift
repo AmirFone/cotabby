@@ -156,12 +156,21 @@ final class EmojiPickerController {
         return pending.consume ? .consume : .passThrough
     }
 
+    /// A shortcut, or an arrow with Shift or Option while the picker is open: that arrow selects
+    /// text or jumps a word in the app. Taken as a move along the picker, the key was kept from
+    /// the app and the caret stayed where it was.
+    private func isTheAppsOwnKey(_ event: CapturedInputEvent, modifiers: ShortcutModifierMask) -> Bool {
+        if modifiers.contains(.command) || modifiers.contains(.control) { return true }
+        return machine.isCapturing && (modifiers.contains(.shift) || modifiers.contains(.option))
+            && (123...126).contains(event.keyCode)
+    }
+
     /// Translates a captured event into the machine's small input vocabulary. Mapping every key
     /// (even when idle) keeps the machine's boundary tracking accurate; the machine itself decides
     /// what matters in each state.
     private func triggerInput(for event: CapturedInputEvent) -> EmojiTriggerInput {
         let modifiers = ShortcutModifierMask(eventFlags: event.flags)
-        if modifiers.contains(.command) || modifiers.contains(.control) {
+        if isTheAppsOwnKey(event, modifiers: modifiers) {
             return .dismissExternally
         }
 

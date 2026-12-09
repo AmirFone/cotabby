@@ -279,6 +279,12 @@ final class PersonalPhraseModel {
     private func save() {
         saveScheduled = false
         guard let fileURL else { return }
+        // A save that was already on its way when the writer cleared what was learned: written
+        // as it stands, it put the file they had just deleted back, empty.
+        guard !counts.isEmpty else {
+            PersonalDataDisk.remove(fileURL)
+            return
+        }
         // Up to twenty thousand contexts: encoding them is the slow part, and it used to run
         // here, on the main thread, two seconds into the writer's next sentence.
         PersonalDataDisk.write(counts, to: fileURL, what: "personal phrases")

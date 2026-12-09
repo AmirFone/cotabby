@@ -1185,6 +1185,89 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertTrue(harness.typedNothing)
     }
 
+
+    func test_pickingKeysWhileAnInputMethodComposes_areLeftToTheInputMethod() {
+        // #given a strip on screen at the end of a line, and an input method composing
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        harness.controller.isComposingIME = { true }
+
+        // #when Right, Option+1 and a click on a word arrive
+        let arrowTaken = harness.controller.observe(Self.key(124))
+        let digitTaken = harness.controller.observe(Self.key(18, flags: .maskAlternate))
+        harness.panel.onSelectIndex?(0)
+        flushMainQueue()
+
+        // #then the keys are the input method's, and no word is typed into what it composes
+        XCTAssertFalse(arrowTaken)
+        XCTAssertFalse(digitTaken)
+        XCTAssertTrue(harness.typedNothing)
+    }
+
+    func test_letterTypedWhileAnInputMethodComposes_takesTheStripDown() {
+        // #given a strip on screen
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        XCTAssertFalse(harness.panel.isHidden)
+
+        // #when an input method starts composing and the next letter is typed
+        harness.controller.isComposingIME = { true }
+        _ = harness.controller.observe(Self.typed("o"))
+
+        // #then no strip is drawn for the letters being composed
+        XCTAssertTrue(harness.panel.isHidden)
+    }
+
+    func test_optionDigitHeldUntilItRepeats_typesItsWordOnce_andTheRepeatNeverReachesTheApp() {
+        // #given a strip listing `go` first
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+
+        // #when Option+1 is held long enough for macOS to repeat the key
+        XCTAssertTrue(harness.controller.observe(Self.key(18, flags: .maskAlternate)))
+        var repeated = CapturedInputEvent(kind: .textMutation, keyCode: 18, characters: "¡", flags: .maskAlternate)
+        repeated.isRepeat = true
+        let repeatTaken = harness.controller.observe(repeated)
+        flushMainQueue()
+
+        // #then the repeat is kept from the app (it would type a symbol) and the word is typed once
+        XCTAssertTrue(repeatTaken)
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+    }
+
+    func test_tabOnAWordAlreadyTypedWithADecomposedAccent_typesItsSpace() {
+        // #given a word typed in full whose accent is its own character in the field, which
+        // makes the Backspaces to delete it uncountable
+        let text = "I want to cafe\u{301}"
+        let harness = makeHarness(precedingText: text, dictionary: ["caf\u{E9}"])
+        harness.note(text)
+        XCTAssertEqual(harness.panel.words.first, "caf\u{E9}")
+
+        // #when Tab is pressed on it
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+
+        // #then nothing has to be deleted, so the space is typed
+        XCTAssertEqual(harness.inserter.insertedChunks, [" "])
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+    }
+
+    func test_tabThatTypedNothing_writesNoNoteOfAWordPutInItsPlace() {
+        // #given the strip for `g` on screen, an `r` typed since, and keys that cannot be sent
+        let harness = makeHarnessWithAStripHeldBackAfterTheNextKey(dictionary: ["great"])
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        harness.inserter.shouldInsert = false
+        _ = harness.controller.observe(Self.typed("r"))
+
+        // #when Tab is pressed
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the record has the miss, and no `pickTop` for a word that never arrived
+        XCTAssertEqual(notes.map(\.kind), ["pickMiss"])
+    }
+
     func test_tabWhileTheStripForTheLastLetterIsHeldBack_typesTheFirstWordForThoseLetters() {
         // #given the strip for `g` on screen (`go` first), and an `r` whose strip is held back
         // for the language model: no word on screen completes `gr`
@@ -1201,6 +1284,8 @@ final class WordPredictionControllerTests: XCTestCase {
         // #then the key that was taken types the first word for `gr`, and the record says so
         XCTAssertEqual(harness.inserter.replacements.map(\.text), ["great "])
         XCTAssertEqual(notes.map(\.kind), ["pickTop"])
+        // #and with the text before the word, which is what places the note in its sentence
+        XCTAssertEqual(notes.first?.before, "I want to")
     }
 
     func test_tabAfterTheWordWasFinishedWithASpace_typesNoWordNobodyAskedFor() {
@@ -1215,6 +1300,30 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then nothing for the next word is typed unseen
         XCTAssertTrue(harness.typedNothing)
+    }
+
+    func test_tabAfterTheSpaceWhileTheNextStripIsHeldBack_typesNothing_andIsRecordedAsItsOwnMiss() {
+        // #given the strip for `t` on screen, then `o` and a space: the strip for the next word
+        // is held back for the language model, so the one on screen is still the old word's
+        let pending = StripCommitCounter()
+        let harness = makeHarness(precedingText: "I want t", isLanguageModelPending: { _ in pending.value > 0 }, dictionary: ["to"])
+        harness.note("I want t")
+        XCTAssertEqual(harness.panel.words.first, "to")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        pending.value = 1
+        _ = harness.controller.observe(Self.typed("o"))
+        _ = harness.controller.observe(Self.typed(" ", keyCode: 49))
+
+        // #when Tab is pressed before that strip is drawn
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+
+        // #then no word the writer never saw is typed, the strip for the next word is up for
+        // the next key, and the record tells this miss from a word that was merely ruled out
+        XCTAssertTrue(harness.typedNothing)
+        XCTAssertEqual(harness.panel.words.first, "go")
+        XCTAssertEqual(notes.map(\.how), ["wordFinished"])
     }
 
     func test_clickWhileAStripIsHeldBackForTheModel_dropsThatStrip() {
@@ -1402,7 +1511,7 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then whatever is typed replaces both letters the keys left, never one counted
         // against the old read
-        XCTAssertTrue(harness.inserter.replacements.allSatisfy { $0.deleteCount == 2 })
+        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [2])
         XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
     }
 

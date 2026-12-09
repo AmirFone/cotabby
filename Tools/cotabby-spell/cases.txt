@@ -155,7 +155,8 @@ proceed	I think\n|
 auto:The	First line.\nteh |
 auto:Hello	hello, |
 auto:The	teh, |
-auto:the	(teh) |
+auto:The	(teh) |
+auto:the	see (teh) |
 proceed	it is called "adress |
 
 ## Contractions and apostrophes
@@ -385,3 +386,4 @@ bar:user-facing	a user-facign |
 bar:self-service	a self-servcie |
 # The half before the hyphen is judged when the hyphen finishes it, as before.
 bar:the	it is hte-|
+auto:the	it was done—teh |

@@ -64,9 +64,12 @@ final class MyWordsOfferPanelController {
 
     /// The correction journal reported a correction to `word`, made with the caret at `caretRect`
     /// (or anywhere, when nil).
-    func noteCorrection(to word: String, caretRect: CGRect?) {
+    /// - Parameter before: the text in front of the word, for the training record: it is what
+    ///   places the offer in its sentence there. Without it the offer was only placed when the
+    ///   word began the sentence, and otherwise exported as an event with no sentence.
+    func noteCorrection(to word: String, before: String? = nil, caretRect: CGRect?) {
         guard !isVisible, let offered = myWords.noteCorrection(to: word) else { return }
-        note("offered", word: offered)
+        note("offered", word: offered, before: before)
         offer(offered, caretRect: caretRect)
     }
 
@@ -102,9 +105,10 @@ final class MyWordsOfferPanelController {
         hide()
     }
 
-    private func note(_ how: String, word: String) {
+    private func note(_ how: String, word: String, before: String? = nil) {
         var note = TrainingNote(kind: "myWords", how: how)
         note.word = word
+        if let before { note.before = before }
         onNote?(note)
     }
 

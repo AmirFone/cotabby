@@ -1086,6 +1086,7 @@ extension SuggestionCoordinator {
             technicalTerms: technicalTerms,
             isListedWord: myWords.map { list in { list.contains($0) } },
             isStartOfListedWord: myWords.map { list in { list.hasWord(startingWith: $0) } },
+            isSystemShortcut: { [systemTextShortcuts] in systemTextShortcuts.contains($0) },
             // The strip's own lookup: a listed term's capitals (`api` is API), else the writer's.
             usualCasing: { [technicalCapitals, personalVocabulary] word in
                 technicalCapitals[word] ?? personalVocabulary?.preferredCasing(of: word)
@@ -1207,7 +1208,10 @@ extension SuggestionCoordinator {
     private func completionSpellingAssessment(
         for word: String
     ) -> CompletionSeamGuard.SpellingAssessment {
-        guard spellChecker.isTypo(word) else {
+        // A word on the writer's own list is spelled right whatever the system checker says. The
+        // language model is told those words and completes them, and the completion was then
+        // thrown away here as a misspelling.
+        guard myWords?.contains(word) != true, spellChecker.isTypo(word) else {
             return .known
         }
         return spellChecker.bestCorrection(for: word) == nil
@@ -1857,6 +1861,9 @@ extension SuggestionCoordinator {
             return
         }
 
+        // Like `disablePredictions`: a strip left up over a field that no longer takes
+        // suggestions (its text became selected, say) still took Tab.
+        wordPredictionPresenter?.hidePredictions()
         cancelPredictionWork()
         resetCachedGenerationContext()
         interactionState.resetAll()

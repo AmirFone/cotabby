@@ -40,13 +40,15 @@ trap restore EXIT
 installed() {
   echo "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' '/Applications/Cotabby Dev.app/Contents/Info.plist') $(shasum '/Applications/Cotabby Dev.app/Contents/MacOS/Cotabby Dev' | cut -c1-12)"
 }
+# Sets WAITED. Not printed for a `$(...)` to catch: the give-up below would then end only that
+# subshell, and the suite ran on a Mac still locked, six times a part, a day apart.
 wait_for_idle() {
   local waited=0
   while locked || [ "$(idle)" -lt "$IDLE_SECONDS" ]; do
     sleep 15; waited=$((waited + 15))
     if [ $waited -gt 86400 ]; then echo "gave up: the Mac stayed locked or busy for a day" >> "$OUT/summary.txt"; exit 3; fi
   done
-  echo "$waited"
+  WAITED=$waited
 }
 
 # part <name> <log> [environment assignments...]: runs one part of the suite until it finishes
@@ -55,7 +57,7 @@ part() {
   local name="$1" log="$2"; shift 2
   local attempt=1 status waited
   while :; do
-    waited=$(wait_for_idle)
+    wait_for_idle; waited=$WAITED
     echo "$name: attempt $attempt started $(date '+%H:%M:%S') after waiting $waited s" >> "$OUT/summary.txt"
     [ -f "$BUNDLED_MODEL" ] && [ -f "$MODEL" ] && mv "$MODEL" "$MODEL.aside"
     (cd "$REPO" && env E2E_PAUSE_OTHER=1 COTABBY_REPO="$REPO" "$@" caffeinate -d -u -t 1500 bash "$OUT/pinned/live-smoke.sh") > "$log" 2>&1
@@ -70,6 +72,10 @@ part() {
   # A case the suite could not run says so on an INFO line and counts as neither pass nor fail.
   # Left out of the summary, a run that skipped every model case read as a clean pass.
   grep -E "^INFO .*skipped" "$log" | sort -u | sed 's/^INFO  /NOT RUN: /' >> "$OUT/summary.txt"
+  # A case that does not apply as the Mac is set up (the model puts another word first, ghost
+  # text is paused while the word strip is on). Not a failure, but said: the pass count alone
+  # read as if these had been tried.
+  grep -E "^INFO .*not checked" "$log" | sort -u | sed 's/^INFO  /NOT CHECKED: /' >> "$OUT/summary.txt"
   return $status
 }
 

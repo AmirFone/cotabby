@@ -94,6 +94,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private enum PickMiss: String {
         /// The strip no longer listed the word when the pick ran.
         case wordGone
+        /// Tab came after the space that finished the word and before the strip for the next
+        /// word was drawn: the strip on screen was still the finished word's.
+        case wordFinished
         /// The field read as text the keys did not leave, twice.
         case fieldChanged
         /// The field still lacks letters typed long ago: the app did something else with them.
@@ -708,16 +711,13 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private func claims(_ event: CapturedInputEvent) -> Bool {
         noteKeyHeard(event)
         let modifiers = ShortcutModifierMask(eventFlags: event.flags)
-        if event.isRepeat, event.kind == .textMutation {
-            noteKeyHeldDown()
-            return false
-        }
+        if event.isRepeat, let taken = claimsRepeat(of: event, modifiers: modifiers) { return taken }
         if claimPunctuationAfterPick(event, modifiers: modifiers) { return true }
         guard showing != nil else {
             followKeyWithNoStripUp(event, modifiers: modifiers)
             return false
         }
-        if modifiers == .option, let slot = KeyCode.digits.firstIndex(of: event.keyCode) {
+        if modifiers == .option, !isComposingIME(), let slot = KeyCode.digits.firstIndex(of: event.keyCode) {
             return claimWord(inSlot: slot, for: event)
         }
         guard modifiers.isEmpty || modifiers == .shift else {
@@ -743,6 +743,21 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             predictAhead(of: event)
             return false
         }
+    }
+
+    /// A key-down macOS repeats because the key is held: true when the strip takes it from the
+    /// app, false when it goes on, nil when it is handled like a key pressed once.
+    private func claimsRepeat(of event: CapturedInputEvent, modifiers: ShortcutModifierMask) -> Bool? {
+        // Option held on a digit a moment too long makes macOS repeat the digit. The repeat is
+        // not a held letter: followed as one, it hid the strip under the pick that was waiting
+        // for Option to be let go (which then found no word) and went on to the app as the
+        // symbol Option makes of that digit.
+        if modifiers == .option, KeyCode.digits.contains(event.keyCode), showing != nil || isPickQueued {
+            return claim(event) {}
+        }
+        guard event.kind == .textMutation else { return nil }
+        noteKeyHeldDown()
+        return false
     }
 
     /// What every key changes before anyone decides whose key it is.
@@ -797,6 +812,13 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// (`confirmStripDrawnAhead`) or replaces it.
     private func predictAhead(of event: CapturedInputEvent) {
         guard event.kind == .textMutation, isEnabled(), !isSuppressed else { return }
+        // The letters an input method is composing are not the text: a strip for them offers
+        // English words for the romanized sounds of Japanese or Korean, with a ring on a word
+        // that Tab, the input method's own key, will not type.
+        guard !isComposingIME() else {
+            hide(because: "an input method is composing")
+            return
+        }
         // The spelling gate is about to fix this word or put its bar up, and either one hides this
         // strip. Redrawing it here would show for a few milliseconds and be thrown away, and the
         // redraw (a window-server round trip) is main-thread time taken from the fix itself. With
@@ -824,6 +846,10 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// move the highlight when the app has no use for them (see the file overview), and Return
     /// types the highlighted word once the arrows have moved it.
     private func claimPickingKey(_ event: CapturedInputEvent) -> Bool {
+        // While an input method is composing, these keys are its own: Tab and Return choose
+        // among its candidates, the arrows move inside what is being composed. Nothing Cotabby
+        // types would land as typed either.
+        guard !isComposingIME() else { return false }
         let hasArrowed = arrowedSlot != nil
         switch event.keyCode {
         case KeyCode.tab where tabTakesWord || hasArrowed:
@@ -878,10 +904,6 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
 
     /// Tab or Return on the highlighted word.
     private func claimHighlightedWord(_ event: CapturedInputEvent) -> Bool {
-        // While an input method is composing, the key belongs to it (Tab and Return choose among
-        // its candidates), and nothing Cotabby types would land as typed: taken here, the key
-        // did nothing at all.
-        guard !isComposingIME() else { return false }
         guard let word = word(inSlot: arrowedSlot ?? 0) else { return false }
         guard !isPickQueued else { return claim(event) {} }
         isPickQueued = true
@@ -924,7 +946,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// the first of those as well.
     private func pickClicked(slot: Int) {
         let now = DispatchTime.now().uptimeNanoseconds
-        guard now &- lastClickPickUptime >= Self.clickPickQuietNanoseconds, let word = word(inSlot: slot) else { return }
+        guard now &- lastClickPickUptime >= Self.clickPickQuietNanoseconds, !isComposingIME(), let word = word(inSlot: slot) else { return }
         lastClickPickUptime = now
         commit(word: word)
     }
@@ -994,6 +1016,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // letter between seeing the word and pressing Tab. A word that still completes those
         // letters is what they asked for, on the strip or not (a longer prefix reorders the
         // five that fit).
+        let asked = word
         var word = word
         if !current.prediction.words.contains(word), !Self.completes(current.prediction.prefix, with: word) {
             // A word that does not complete them is no longer what they are typing. For a Tab
@@ -1006,24 +1029,40 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             // space the strip is for the next word, which nobody asked for.
             guard let before = lettersAtTheKey, let top = current.prediction.words.first,
                   Self.isFurtherIntoTheSameWord(current.prediction.prefix, than: before) else {
-                // A pick of one particular word: the strip stays up, now with the words for
-                // their letters, so the next key has something true to pick.
-                notePickMiss(.wordGone, word: word)
+                // A pick of one particular word, or a Tab that came after the word's space: the
+                // strip stays up, now with the words for the text as it stands, so the next key
+                // has something true to pick. The second is recorded apart, to learn how often a
+                // writer presses Space and Tab faster than the next strip is drawn.
+                let finishedSince = lettersAtTheKey?.isEmpty == false && current.prediction.prefix.isEmpty
+                notePickMiss(finishedSince ? .wordFinished : .wordGone, word: word)
                 return
             }
-            var note = TrainingNote(kind: "pickTop", how: "lettersSince")
-            note.word = top
-            onNote?(note)
             word = top
         }
+        // Read before the pick moves the strip on to the next word.
+        let textBeforeTheWord = String(shownText.dropLast(current.prediction.prefix.count))
         switch commit(word, fromKeys: fromKeys) {
         case nil:
-            break
+            // Written once the word is typed, so the record counts Tabs this saved and not ones
+            // that went on to fail for another reason (those are a `pickMiss`).
+            if word != asked { notePickedTopWord(word, before: textBeforeTheWord) }
         case .editInFlight where attempt == 0:
-            retryPick(of: word, after: SyntheticEventPoster.secondsUntilSettled + 0.01, lettersAtTheKey: lettersAtTheKey)
+            // With the word asked for, not the one put in its place: the second try works that
+            // out again from the strip it finds.
+            retryPick(of: asked, after: SyntheticEventPoster.secondsUntilSettled + 0.01, lettersAtTheKey: lettersAtTheKey)
         case let reason?:
             miss(reason, word: word)
         }
+    }
+
+    /// - Parameter before: the text in front of the word, like a `pickMiss` carries: the export
+    ///   places a note in its sentence by it, and a note with none was only ever placed at a
+    ///   sentence's first word.
+    private func notePickedTopWord(_ word: String, before: String) {
+        var note = TrainingNote(kind: "pickTop", how: "lettersSince")
+        note.word = word
+        note.before = StripUseTracker.sentenceSoFar(before)
+        onNote?(note)
     }
 
     /// Tries the pick of `word` once more after `delay`, unless the writer has typed on by then:
@@ -1179,16 +1218,21 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // `I wanted  to go`).
         let addsSpace = caretEndsItsLine
         let typed = addsSpace ? word + " " : word
-        // Backspace keys, counted on the letters as the field holds them (`BackspaceKeyCount`): for
-        // letters with a decomposed accent the number depends on the host, and then nothing is typed.
-        guard let backspaces = BackspaceKeyCount.deleting(precedingText.suffix(prefix.count)) else { return .uncountable }
         // The word picked is the letters already in the field, as typed (`need`, offered back by
         // the strip): only the space is missing. Deleting the word and typing it again would make
         // it flash out and back in for nothing, at twice the keys.
         let isAlreadyTyped = !prefix.isEmpty && addsSpace && String(precedingText.suffix(prefix.count)) == word
-        let inserted = prefix.isEmpty || isAlreadyTyped
-            ? inserter.insert(isAlreadyTyped ? " " : typed)
-            : inserter.replace(deletingUTF16Count: backspaces, with: typed)
+        let inserted: Bool
+        if prefix.isEmpty || isAlreadyTyped {
+            inserted = inserter.insert(isAlreadyTyped ? " " : typed)
+        } else {
+            // Backspace keys, counted on the letters as the field holds them (`BackspaceKeyCount`):
+            // for letters with a decomposed accent the number depends on the host, and then
+            // nothing is typed. Asked only where letters are deleted: before, a word typed in
+            // full with such an accent could not even be given its space.
+            guard let backspaces = BackspaceKeyCount.deleting(precedingText.suffix(prefix.count)) else { return .uncountable }
+            inserted = inserter.replace(deletingUTF16Count: backspaces, with: typed)
+        }
         guard inserted else {
             return SyntheticEventPoster.secondsUntilSettled > 0 ? .editInFlight : .notTyped
         }
@@ -1309,9 +1353,16 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// behind the pick's own keys, so a read that shows a state the pick passed through says
     /// "not yet", not "something else is there".
     private func movePickSpace(after mark: Character, expected: String, edit: EditToCheck?) {
+        let field = focusModel.snapshot.context?.focusChangeSequence
         DispatchQueue.main.asyncAfter(deadline: .now() + SyntheticEventPoster.secondsUntilSettled + 0.01) { [weak self] in
             guard let self else { return }
             self.focusModel.refreshNow()
+            // The writer clicked into another field while the mark waited for the pick to land.
+            // Typed now, it would go into that field, which never asked for it.
+            guard self.focusModel.snapshot.context?.focusChangeSequence == field else {
+                self.onCommitted?()
+                return
+            }
             let text = self.focusModel.snapshot.context?.precedingText ?? ""
             let endsAsPicked = text.hasSuffix(" ") && expected.hasSuffix(String(text.suffix(min(text.count, 24))))
             let isBehindThePick = edit.map { Self.isOnTheWay(text, to: $0.pick) } ?? false

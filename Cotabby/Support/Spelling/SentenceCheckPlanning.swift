@@ -120,7 +120,11 @@ nonisolated enum FinishedSentenceExtractor {
 
     /// `example.com/page`: a dot between letters and then a slash, in one token. `read/write.` and
     /// `and/or` are not: their dot, if any, comes after the slash.
+    ///
+    /// A file path counts as well: one that starts at the root or the home folder, or has two
+    /// slashes or more (`~/work/notes`, `src/app/main`). `and/or` has one.
     private static func isAddressWithoutScheme(_ chunk: Substring) -> Bool {
+        if chunk.hasPrefix("/") || chunk.hasPrefix("~/") || chunk.filter({ $0 == "/" }).count >= 2 { return true }
         guard let slash = chunk.firstIndex(of: "/") else { return false }
         let host = chunk[..<slash]
         return host.indices.contains { index in

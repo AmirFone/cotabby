@@ -38,6 +38,10 @@ final class WordLanguageModelService {
     /// (`lookAheadKey`), and the text it was last asked for, so each is asked once.
     private var ahead: LanguageModelScores?
     private var aheadAsked: LanguageModelContext.Key?
+    /// The answer `latest` took the place of. Backspace over the space that finished a word
+    /// puts the caret back on that word, and its answer was worked out a moment ago: without
+    /// this it was asked for again, and the strip was held back for an answer already known.
+    private var earlier: LanguageModelScores?
     /// The text whose answer the strip is waiting for; an answer worked out ahead for it is used
     /// the moment it lands.
     private var awaited: LanguageModelContext.Key?
@@ -166,10 +170,10 @@ final class WordLanguageModelService {
             // the refinements), but the strip does not wait for that when the look-ahead got here
             // first.
             request(context.key)
-            guard let ahead, ahead.key == context.key else { return nil }
-            self.latest = ahead
+            guard let known = [ahead, earlier].compactMap({ $0 }).first(where: { $0.key == context.key }) else { return nil }
+            replaceLatest(with: known)
             CotabbyLogger.suggestion.debug("Word language model: ready ahead in 0 ms")
-            return ahead
+            return known
         }
         let prefix = context.prefix.lowercased()
         let refinement = RefinementRequest(key: context.key, prefix: prefix)
@@ -248,12 +252,17 @@ final class WordLanguageModelService {
         worker.request(.answer(key)) { [weak self] in self?.accept($0) }
     }
 
+    private func replaceLatest(with next: LanguageModelScores) {
+        if let latest, latest.key != next.key { earlier = latest }
+        latest = next
+    }
+
     private func acceptAhead(_ scores: LanguageModelScores?) {
         guard let scores else { return }
         ahead = scores
         // The writer got there before the look-ahead finished: the strip is waiting for this.
         guard awaited == scores.key, latest?.key != scores.key else { return }
-        latest = scores
+        replaceLatest(with: scores)
         onReady?()
     }
 
@@ -278,7 +287,7 @@ final class WordLanguageModelService {
         guard let scores else { return }
         // The same answer the look-ahead already gave the strip: nothing new to draw.
         if let latest, latest.key == scores.key, awaited == scores.key { return }
-        latest = scores
+        replaceLatest(with: scores)
         // A pass that was already running when the writer typed on comes back for the word
         // before. Nobody is waiting for it, and telling the strip made it draw the strip it was
         // holding back in the table's order, then re-order it when the answer it was waiting for

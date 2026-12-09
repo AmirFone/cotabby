@@ -1564,6 +1564,23 @@ final class SuggestionCoordinatorSpellingModelTests: XCTestCase {
         XCTAssertNotEqual(atTheEnd.decide(settings: settings), .proceed)
     }
 
+
+    func test_textReplacementShortcut_isNotAMisspelledWord() throws {
+        // #given letters that are no word, which the writer set up in macOS to expand at the space
+        let rig = try makeRig(text: "tell them myaddr")
+        rig.coordinator.systemTextShortcuts = []
+        let unknown = TypoGateInputs(dependencies: rig.coordinator.spellingEngineDependencies, precedingText: "tell them myaddr ", textAfter: "")
+        XCTAssertTrue(unknown.isTypo("myaddr"), "the test needs letters the checker calls misspelled")
+
+        // #when Cotabby knows the shortcut
+        rig.coordinator.systemTextShortcuts = ["myaddr"]
+        let known = TypoGateInputs(dependencies: rig.coordinator.spellingEngineDependencies, precedingText: "tell them myaddr ", textAfter: "")
+
+        // #then it is left for macOS to expand, in any capitals
+        XCTAssertFalse(known.isTypo("myaddr"))
+        XCTAssertFalse(known.isTypo("Myaddr"))
+    }
+
     func test_wordOnTheWritersOwnList_isNotAskedAboutAsAWrongWord() throws {
         // #given a real word the context check has another word for
         let text = "I asked weather "

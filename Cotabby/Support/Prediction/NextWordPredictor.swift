@@ -169,7 +169,7 @@ nonisolated enum NextWordPredictor {
             let written = wordJustWritten(parsed: parsed, textBefore: textBefore)
             let ranked = wordsRanked(withWritersHabits(candidates, prefix: prefix, context: inputs.context, sources: sources))
                 .filter { $0.lowercased() != written }
-            let words = inPreferredSpelling(ranked, withheld: withheld, sources: sources)
+            let words = inPreferredSpelling(ranked, withheld: withheld, written: written, sources: sources)
             return prediction(words, parsed: parsed, textBefore: textBefore, usualCapitals: sources.usualCapitals) {
                 languageModel.display(of: $0) ?? sources.usualCapitals($0)
             }
@@ -206,7 +206,7 @@ nonisolated enum NextWordPredictor {
             }
         }
         return prediction(
-            inPreferredSpelling(words, withheld: withheld, sources: sources), parsed: parsed, textBefore: textBefore,
+            inPreferredSpelling(words, withheld: withheld, written: written, sources: sources), parsed: parsed, textBefore: textBefore,
             usualCapitals: sources.usualCapitals, display: sources.usualCapitals
         )
     }
@@ -303,9 +303,13 @@ nonisolated enum NextWordPredictor {
     /// The first five of `words` in the spelling the writer uses (see `AmericanSpellings`): a
     /// British spelling becomes the American one, a word then listed twice is listed once, and
     /// letters that are not a word (`withheld`) are never offered back as the whole suggestion.
-    private static func inPreferredSpelling(_ words: [String], withheld: String?, sources: Sources) -> [String] {
+    ///
+    /// `written` is the word just finished, which is not offered again: the callers leave it out
+    /// of `words`, but `colour` after `color ` becomes it here, and taken out after the cut it
+    /// left a strip of four.
+    private static func inPreferredSpelling(_ words: [String], withheld: String?, written: String?, sources: Sources) -> [String] {
         guard let spellings = sources.americanSpellings else { return Array(words.prefix(maximumWords)) }
-        return Array(spellings.preferring(words).filter { $0 != withheld }.prefix(maximumWords))
+        return Array(spellings.preferring(words).filter { $0 != withheld && $0.lowercased() != written }.prefix(maximumWords))
     }
 
     /// The word that ends `textBefore`, in lowercase, when no letter of a new word has been typed;
@@ -344,7 +348,10 @@ nonisolated enum NextWordPredictor {
         return NextWordPrediction(
             prefix: parsed.prefix,
             words: words.map {
-                guard $0 != typed else { return parsed.prefix }
+                // The pronoun is the one word whose capital does not depend on where it stands:
+                // `i` and `i'm` typed in full are offered as `I` and `I'm`, and the pick types
+                // the capital. Shown as typed, the pick only added a space to `i`.
+                guard $0 != typed else { return typed == "i" || typed.hasPrefix("i'") ? "I" + parsed.prefix.dropFirst() : parsed.prefix }
                 let shown = recase(display($0) ?? $0, typedPrefix: parsed.prefix, atSentenceStart: atSentenceStart, capitals: capitals)
                 // A pick replaces the letters typed, apostrophe included: the writer's curled one
                 // stays curled (`don’` picks `don’t`, not a straight one in a curled document).
@@ -630,7 +637,8 @@ nonisolated enum NextWordPredictor {
             // After an opening quote or bracket it is too; `'` can only be one here, since one
             // that followed a letter was taken into the word above. A long dash opens the next
             // clause (`done—th`), and the word after it used to get no strip at all.
-            if let before = body.last, !before.isWhitespace, !"\"'(“‘-".contains(before),
+            // A mention chip or an inline picture (U+FFFC) is where a word starts, too.
+            if let before = body.last, !before.isWhitespace, !"\"'(“‘-\u{FFFC}".contains(before),
                !CurrentWordExtractor.longDashes.contains(before) {
                 guard CurrentWordExtractor.endsInJoinedWords(text) else { return nil }
                 joinsAfterDot = before == "."

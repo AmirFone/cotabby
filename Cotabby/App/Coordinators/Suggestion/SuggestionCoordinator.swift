@@ -198,6 +198,8 @@ final class SuggestionCoordinator: ObservableObject {
     var technicalTerms: Set<String> = []
     /// The writer's own list of words; a word on it is never a misspelling (`TypoGateInputs.isTypo`).
     var myWords: MyWords?
+    /// The writer's macOS text replacements, read when first needed (`SystemTextReplacements`).
+    lazy var systemTextShortcuts: Set<String> = SystemTextReplacements.shortcuts()
     /// How the bundled software terms are usually capitalized (`github` → `GitHub`), so a case
     /// fix lands on that form and a term typed in lowercase is not given a capital nobody uses.
     var technicalCapitals: [String: String] = [:]
@@ -374,6 +376,15 @@ final class SuggestionCoordinator: ObservableObject {
             .store(in: &cancellables)
 
         permissionManager.screenRecordingGrantedPublisher
+            .sink { [weak self] _ in
+                self?.handlePermissionChange()
+            }
+            .store(in: &cancellables)
+        // And one turn later, for the same reason as above: read at the announcement, a grant
+        // just given still read as missing, and screen context only started at the next field.
+        permissionManager.screenRecordingGrantedPublisher
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.handlePermissionChange()
             }

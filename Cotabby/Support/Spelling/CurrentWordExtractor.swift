@@ -43,6 +43,13 @@ enum CurrentWordExtractor {
             startIndex = prior
         }
 
+        // A long dash stands between two clauses, with or without spaces: in `done—teh` the word
+        // at the caret is `teh`. Left whole, the run was no word to any checker, so a slip
+        // against a dash was never fixed.
+        if let dash = precedingText[startIndex...].lastIndex(where: longDashes.contains) {
+            startIndex = precedingText.index(after: dash)
+        }
+
         // An opening bracket in front of the word is not part of it: `(teh` is the word `teh`, to
         // be checked like any other. Only at the very front, so `print(teh` is still code.
         let token = precedingText[startIndex..<precedingText.endIndex]
@@ -64,7 +71,7 @@ enum CurrentWordExtractor {
     /// Punctuation that can follow a word without being part of it. Apostrophes are excluded because
     /// they belong to contractions and possessives (`dogs'`). A slash or a hyphen right after a
     /// word finishes it like a comma does (`recieve/`, `teh-`), so the word is still checked.
-    static let trailingPunctuation: Set<Character> = [",", ";", ":", ".", "!", "?", ")", "]", "\"", "”", "/", "-"]
+    static let trailingPunctuation: Set<Character> = [",", ";", ":", ".", "!", "?", ")", "]", "\"", "”", "/", "-", "—", "–"]
 
     /// What a web editor reports in place of something that is not text: a mention chip, an
     /// inline picture, an emoji drawn as an image. It ends the word before it and starts the one
@@ -203,13 +210,16 @@ enum CurrentWordExtractor {
         // non-breaking space in place, and the walk below would then return the trailing word itself
         // as its own left context.
         if let last = text.last, wordFinishingSpaces.contains(last) { text = text.dropLast() }
-        while let last = text.last, !last.isWhitespace { text = text.dropLast() }
+        // A mention chip or an inline picture is a boundary here as in `extract`: glued to a
+        // word, it used to be walked over as one of its letters, and the word before that was
+        // given as the left context.
+        while let last = text.last, !last.isWhitespace, last != attachment { text = text.dropLast() }
         while let last = text.last, last.isWhitespace { text = text.dropLast() }
         guard let last = text.last, last.isLetter || last == "'" else { return nil }
         var start = text.endIndex
         while start > text.startIndex {
             let prior = text.index(before: start)
-            if text[prior].isWhitespace { break }
+            if text[prior].isWhitespace || text[prior] == attachment { break }
             start = prior
         }
         // Apps that curl the apostrophe as it is typed give `don’t`; the tables have `don't`.

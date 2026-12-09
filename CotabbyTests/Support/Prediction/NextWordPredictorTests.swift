@@ -780,6 +780,30 @@ final class NextWordPredictorTests: XCTestCase {
         XCTAssertFalse(NextWordPredictor.isOtherLanguage("zorbling quexel iPhone ", model: model, isKnownWord: known.contains))
     }
 
+
+    func test_wordStartedStraightAfterAMentionChip_isCompleted() {
+        // #given letters typed right behind a mention chip, with no space between
+        let prediction = NextWordPredictor.predict(textBefore: "\u{FFFC}gr", sources: sources())
+
+        // #then the chip is where the word starts, as a space would be
+        XCTAssertEqual(prediction?.prefix, "gr")
+        XCTAssertEqual(prediction?.words.first, "great")
+    }
+
+    func test_lowercasePronounTypedInFull_isOfferedWithItsCapital() {
+        // #given `i` typed in lowercase in the middle of a sentence
+        let model = LanguageModelFixture.scores(textBefore: "and then i", ["i": 0.5, "it": 0.2, "in": 0.1])
+
+        // #when predicting
+        let words = NextWordPredictor.predict(
+            textBefore: "and then i", sources: sourcesKnowing(["i", "it", "in"], languageModel: model)
+        )?.words
+
+        // #then the word offered back is the pronoun as it is written, so a pick capitalizes it
+        XCTAssertTrue(words?.contains("I") ?? false)
+        XCTAssertFalse(words?.contains("i") ?? true)
+    }
+
     func test_possessiveWithItsApostrophe_isNotOfferedTheWordWithoutIt() {
         // #given a plural possessive, finished, and a slip lookup that calls it one letter from `parents`
         let prediction = NextWordPredictor.predict(

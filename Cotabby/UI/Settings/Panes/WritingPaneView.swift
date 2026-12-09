@@ -185,9 +185,14 @@ struct WritingPaneView: View {
                     Toggle(isOn: automaticallyFixTyposBinding) {
                         SettingsRowLabel(
                             title: "Automatically Fix Confident Typos",
-                            description: "After you press Space, fixes a word when Cotabby is sure. Otherwise a bar opens " +
-                                "above the word: your word, then up to three fixes. Tab takes the best fix, Option-1 to 4 " +
-                                "pick any slot, arrows move the highlight.",
+                            // The bar is the setting above. With that one off, a word Cotabby
+                            // is not sure of is left alone, and the text used to promise a bar.
+                            description: suggestionSettings.offerTypoCorrections
+                                ? "After you press Space, fixes a word when Cotabby is sure. Otherwise a bar opens " +
+                                    "above the word: your word, then up to three fixes. Tab takes the best fix, Option-1 to 4 " +
+                                    "pick any slot, arrows move the highlight."
+                                : "After you press Space, fixes a word when Cotabby is sure. Otherwise the word is left " +
+                                    "as you typed it: turn on Offer Corrections on Typo to choose from a bar instead.",
                             systemImage: "checkmark.circle"
                         )
                     }

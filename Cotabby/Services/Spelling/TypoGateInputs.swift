@@ -42,6 +42,9 @@ struct SpellingEngineDependencies {
     /// the gate went on flagging and fixing a name that had just been added.
     var isListedWord: ((_ word: String) -> Bool)?
     var isStartOfListedWord: ((_ lowercasedLetters: String) -> Bool)?
+    /// Whether these letters are one of the writer's macOS text replacements (`omw`), which macOS
+    /// expands at the space and Cotabby must not fix first. See `SystemTextReplacements`.
+    var isSystemShortcut: ((_ lowercasedWord: String) -> Bool)?
     /// How a word with a known way of writing it is written, by lowercase word: the technical list's
     /// usual capitals (`oauth` → OAuth, `api` → API; see `TechnicalVocabulary.capitals`), else the
     /// casing the writer uses for one of their own words (`PersonalVocabulary.preferredCasing`, which
@@ -262,7 +265,8 @@ final class TypoGateInputs {
 
     func isTypo(_ word: String) -> Bool {
         guard memory?.isKept(word) != true, dependencies.isListedWord?(word) != true,
-              !dependencies.technicalTerms.contains(word.lowercased()) else { return false }
+              !dependencies.technicalTerms.contains(word.lowercased()),
+              dependencies.isSystemShortcut?(word.lowercased()) != true else { return false }
         // `cant` and `thats` pass the system checker but are almost always a dropped apostrophe;
         // every `KnownMisspellings` key is a non-word or near-certain slip.
         if KnownMisspellings.fix(for: word) != nil { return true }
@@ -537,11 +541,15 @@ final class TypoGateInputs {
         // The word-pair counts see one previous word and split contractions (`think it's` looks
         // rare), so the n-gram sentence model has the last word: it vetoes a flag when the typed word
         // fits the sentence, and flags on its own when an alternative clearly fits better.
+        // A word the sentence model said fits is not put to the hosted judge either: its answer
+        // is kept and read first on the next pass, where it could overrule the veto.
+        var fitsTheSentence = false
         if let score = sentenceContextScore() {
             let verdict = RealWordErrorDetector.sentenceVerdict(word: word, score: score)
+            fitsTheSentence = verdict.typedFits
             flagged = verdict.typedFits ? [] : (flagged.isEmpty ? verdict.flagged : flagged)
         }
-        if flagged.isEmpty, refiner?.isAvailable == true {
+        if flagged.isEmpty, !fitsTheSentence, refiner?.isAvailable == true {
             let suspicious = RealWordErrorDetector.candidates(
                 word: word,
                 previous: previousWord,

@@ -224,6 +224,22 @@ final class CurrentWordExtractorTests: XCTestCase {
         }
     }
 
+
+    func test_wordAgainstALongDash_isTheWord() {
+        // #given a clause opened by a long dash with no space, and a word a dash follows
+        // #then the word at the caret is the one after the dash, and a dash ends a word
+        XCTAssertEqual(CurrentWordExtractor.extract(from: "it was done\u{2014}teh")?.word, "teh")
+        XCTAssertEqual(CurrentWordExtractor.extractTrailingWord(from: "we saw teh\u{2014}")?.result.word, "teh")
+    }
+
+    func test_wordBeforeTheTrailingWord_doesNotReachAcrossAMentionChip() {
+        // #given a mention chip glued to the word before the one being typed, and one glued to
+        // the word being typed
+        // #then the chip is a boundary: the word after it is itself, and nothing is read across it
+        XCTAssertEqual(CurrentWordExtractor.wordBeforeTrailingWord(in: "ask \u{FFFC}about teh"), "about")
+        XCTAssertNil(CurrentWordExtractor.wordBeforeTrailingWord(in: "see \u{FFFC}teh"))
+    }
+
     func test_wordBehindAnOpeningBracket_isTheWord() {
         // #given a word typed straight after an opening bracket
         // #then it is checked as that word, and the bracket is not counted among its letters

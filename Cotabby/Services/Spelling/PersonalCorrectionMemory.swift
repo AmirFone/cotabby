@@ -149,7 +149,12 @@ final class PersonalCorrectionMemory {
             userDefaults.set(recent, forKey: Self.recentDefaultsKey)
         }
         guard let count = entries[key]?[value], count >= SpellingCandidateRanker.habitAutoCount else { return false }
-        entries[key]?[value] = count >= Self.longStandingHabitCount ? count / 2 : SpellingCandidateRanker.habitLeadCount
+        // Halving alone did not keep the promise above for a fix made eighty times or more:
+        // 80, 40, 20, 10 is still made for the writer after the third undo.
+        let rejectedEveryRecentTime = recent[key]?.count == Self.recentOutcomesKept
+            && recent[key]?.allSatisfy { $0 == Self.rejected } == true
+        entries[key]?[value] = count >= Self.longStandingHabitCount && !rejectedEveryRecentTime
+            ? count / 2 : SpellingCandidateRanker.habitLeadCount
         userDefaults.set(entries, forKey: Self.defaultsKey)
         return true
     }

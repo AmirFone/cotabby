@@ -376,7 +376,7 @@ final class CotabbyAppEnvironment {
         correctionJournal.onRecord = { [weak focusModel] kind, typed, final, offered, before in
             trainingLog.noteWord(kind, typed: typed, final: final, offered: offered, before: before)
             if let word = kind.wordCorrectedTo(typed: typed, final: final) {
-                myWordsOffer.noteCorrection(to: word, caretRect: focusModel?.snapshot.context?.caretRect)
+                myWordsOffer.noteCorrection(to: word, before: before, caretRect: focusModel?.snapshot.context?.caretRect)
             }
         }
         let settingsCoordinator = SettingsCoordinator(

@@ -65,7 +65,9 @@ nonisolated enum SentenceCapitalization {
     }
 
     static func isSentenceStart(_ textBefore: String) -> Bool {
-        let trimmedSpaces = textBefore.reversed().drop { $0 == " " || $0 == "\t" }
+        // An opening bracket right in front of the word is looked past like a space: `Done. (teh`
+        // starts a sentence as much as `Done. teh` does.
+        let trimmedSpaces = textBefore.reversed().drop { $0 == " " || $0 == "\t" || $0 == "(" }
         guard let last = trimmedSpaces.first else { return true }
         if last.isNewline { return true }
         var tail = String(trimmedSpaces.reversed())

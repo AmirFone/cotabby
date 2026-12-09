@@ -12,6 +12,19 @@ final class StripUseTrackerTests: XCTestCase {
         XCTAssertEqual(StripUseTracker.sentenceSoFar("see users."), "see users.")
     }
 
+
+    func test_sentenceSoFar_cutToItsLength_startsAtAWholeWord() {
+        // #given a line longer than the text kept, with an address where the cut falls
+        let filler = String(repeating: "word ", count: 80)
+        let text = filler + "see example.com/team/page and then we "
+        let kept = StripUseTracker.sentenceSoFar(String(text.suffix(StripUseTracker.maximumBefore + 30)))
+
+        // #then the text kept does not begin with the back half of a word or an address
+        let whole = Set(text.split(separator: " ").map(String.init))
+        XCTAssertTrue(kept.split(separator: " ").first.map { whole.contains(String($0)) } ?? false)
+        XCTAssertLessThanOrEqual(kept.count, StripUseTracker.maximumBefore)
+    }
+
     func test_wordTypedOut_reportsWhatWasShownBeforeAndAtTheEnd() {
         // #given a strip shown before the word, and again after two letters
         var tracker = StripUseTracker()

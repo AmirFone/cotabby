@@ -225,10 +225,8 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
 /// - `fixRoute`: a fix was typed, and by which route. `atKey` (the Space that finished the word
 ///   was kept from the app and the fix typed in its place), `fromKeys` (from the keys, after the
 ///   Space had gone to the app) or `afterRead` (once the app had reported the word).
-/// - `habit`: the writer's own history for a slip, at the moment the engine decided about it.
-///   `how` is `settled` (their last fixes agree, so it is made for them), `lifetime` (made for
-///   them on the count of all their fixes), `leads` (shown first, not made) or `split` (they
-///   fix it two ways). `uses` and `rival` are how often they made the first and the second fix.
+/// - `pickTop`: Tab typed the first word for letters typed since the strip on screen was drawn
+///   (`lettersSince`); `word` is the word typed.
 /// - `myWords`: a word was offered for the writer's word list (`offered`), added (`added`) or
 ///   turned down (`declined`).
 /// - `tap`: macOS switched a keyboard tap off (`timeout`: Cotabby answered a key too slowly;
@@ -409,8 +407,8 @@ nonisolated struct TrainingExample: Codable, Equatable, Sendable {
         /// `sentencePass`: each word the model would change, its probability, and whether it was
         /// `fixed`, `asked` about, or `left`.
         var changes: [SentencePassWord]?
-        /// The steps written from a `TrainingNote` (`edit`, `pickMiss`, `fixMiss`, `habit`,
-        /// `myWords`, `tap`) carry what happened in `how` and these, as that type describes them.
+        /// The steps written from a `TrainingNote` (`edit`, `pickMiss`, `fixMiss`, `fixRoute`,
+        /// `pickTop`, `myWords`, `tap`) carry what happened in `how` and these, as that type describes them.
         var what: String?
         /// `decision`: where the writer's own history stood for the slip (`settled`, `lifetime`,
         /// `leads`, `split`; with `uses` and `rival`), and true when it was judged mid-word.

@@ -154,6 +154,19 @@ final class PersonalCorrectionMemoryTests: XCTestCase {
         XCTAssertEqual(memory.acceptedReplacements(for: "wich")["which"], SpellingCandidateRanker.habitLeadCount)
     }
 
+
+    func test_threeUndosInARow_takeDownAHabitOfAnyAge() {
+        // #given a fix made a hundred times: halved three times it would still be automatic
+        let memory = makeMemory()
+        (0..<100).forEach { _ in memory.recordAccepted(typo: "wich", replacement: "which") }
+
+        // #when the writer undoes it three times running
+        (0..<3).forEach { _ in memory.demoteHabit(typo: "wich", fix: "which") }
+
+        // #then it is no longer made for them
+        XCTAssertEqual(memory.acceptedReplacements(for: "wich")["which"], SpellingCandidateRanker.habitLeadCount)
+    }
+
     func test_undoOfAFixThatIsNoHabit_isLeftToTheCaller() {
         // #given a fix made once
         let memory = makeMemory()

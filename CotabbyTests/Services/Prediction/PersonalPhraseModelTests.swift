@@ -380,6 +380,23 @@ final class PersonalPhraseModelTests: XCTestCase {
         XCTAssertEqual(model.words(startingWith: "rep")?.total, 4)
     }
 
+
+    func test_clearWhileASaveIsOnItsWay_leavesNoFileBehind() {
+        // #given a sentence just learned, whose save runs two seconds later
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let model = PersonalPhraseModel(fileURL: url)
+        model.learn(sentence: "We ship on Friday.")
+
+        // #when everything learned is cleared before that save runs
+        model.reset()
+        RunLoop.main.run(until: Date().addingTimeInterval(2.3))
+        PersonalDataDisk.waitUntilWritten()
+
+        // #then the save does not put the deleted file back
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
     func test_fileFromBeforeSpreadWasKept_takesEachUseAsItsOwnText() throws {
         // #given a saved file with counts and no spread
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")

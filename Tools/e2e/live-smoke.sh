@@ -425,7 +425,9 @@ autocorrect_cases() {
   local fixed=0 slips=0 line expected probe decided
   host_command "autocorrect on"; sleep 0.3
   if [ "$(cat "$HOST_FILES/autocorrect.txt" 2>/dev/null)" != "1" ]; then
-    echo "SKIP  host autocorrect: the test view did not switch its autocorrect on"; exit 2
+    # Not an interruption: the runner starts the whole suite again on exit 2, and this would
+    # come out the same every time. Said as a case that was not run, the rest still runs.
+    echo "INFO  host autocorrect skipped: the test view did not switch its autocorrect on"; return
   fi
   clear_doc; host_command "self-type teh "; sleep 1.5
   probe=$(doc)
@@ -725,7 +727,7 @@ toggle_cases() {
 # what it prefers instead of failing.
 tense_case() { # typed text, the form expected first, the document after Tab
   local preferred; preferred=$(strip_word "$1" 1)
-  if [ "$preferred" != "$2" ]; then echo "INFO  tense: after [$1] this model prefers [$preferred], not [$2]"; return; fi
+  if [ "$preferred" != "$2" ]; then echo "INFO  tense not checked: after [$1] this model prefers [$preferred], not [$2]"; return; fi
   clear_doc; type_text "$1"; sleep 1.4
   press 48; sleep 1.0
   check "tense: [$1] + Tab types [$2]" "$3" "$(doc)"
@@ -1003,7 +1005,7 @@ for prompt in "Thanks for the update, I will " "Can we move the meeting to " "I 
 done
 case "$ghost_result" in
   accepted) echo "PASS  ghost text accepted with Tab"; pass=$((pass+1)) ;;
-  paused) echo "INFO  ghost text paused (word strip on, or Low Power Mode with the on-device model)" ;;
+  paused) echo "INFO  ghost text not checked: paused (word strip on, or Low Power Mode with the on-device model)" ;;
   *) echo "FAIL  no ghost text accepted in three prompts"; fail=$((fail+1)) ;;
 esac
 

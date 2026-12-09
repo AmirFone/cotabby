@@ -170,6 +170,23 @@ final class EmojiPickerControllerTests: XCTestCase {
         }
     }
 
+
+    func test_arrowWithShiftOrOption_isTheApps_andClosesThePicker() {
+        runOnMainActor {
+            // #given the picker open with matches
+            let harness = Harness(precedingText: ":smile")
+            harness.openAndType(":smile")
+
+            // #when Shift+Left is pressed, which selects text in the app
+            let shiftLeft = CapturedInputEvent(kind: .textMutation, keyCode: 123, characters: "", flags: .maskShift)
+            XCTAssertTrue(harness.controller.observe(shiftLeft))
+
+            // #then the key reaches the app, and the picker is not left up over a selection
+            XCTAssertEqual(harness.controller.decideCaptureKey(Harness.monitorKey(123)), .passThrough)
+            XCTAssertTrue(harness.panel.isHidden)
+        }
+    }
+
     func test_arrowWithNoMatchesPassesThroughAndClosesCapture() {
         runOnMainActor {
             let harness = Harness(precedingText: ":zzzzz")

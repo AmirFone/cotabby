@@ -26,6 +26,15 @@ final class SentenceCheckPlanningTests: XCTestCase {
         XCTAssertFalse(FinishedSentenceExtractor.looksMachineReadable("Version 2.1 is out, e.g. on Monday."))
     }
 
+
+    func test_filePath_isMachineText() {
+        // #then a path from the home folder or the root, or one with several folders, is not prose
+        XCTAssertTrue(FinishedSentenceExtractor.looksMachineReadable("copy the notes from ~/work/notes now"))
+        XCTAssertTrue(FinishedSentenceExtractor.looksMachineReadable("it is in /usr/local today"))
+        XCTAssertTrue(FinishedSentenceExtractor.looksMachineReadable("open src/app/main and look"))
+        XCTAssertFalse(FinishedSentenceExtractor.looksMachineReadable("it is a yes/no question"))
+    }
+
     func test_extract_ignoresUnfinishedShortAndMachineText() {
         XCTAssertNil(FinishedSentenceExtractor.extract(from: "I recieved there email yesterday."), "no finishing space yet")
         XCTAssertNil(FinishedSentenceExtractor.extract(from: "Sounds good. "), "too short to check")

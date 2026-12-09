@@ -29,7 +29,7 @@ final class SentenceProofreadingTests: XCTestCase {
     }
 
     func test_knownMisspellings_neverTouchesRealWordsOrSlang() {
-        for word in ["gonna", "wanna", "wont", "lets", "well", "its", "sed", "strait", "which", "with", "planed", "siting"] {
+        for word in ["gonna", "wanna", "wont", "lets", "well", "its", "sed", "strait", "which", "with", "planed", "siting", "sez", "larf"] {
             XCTAssertNil(KnownMisspellings.fix(for: word), word)
         }
     }
@@ -58,6 +58,13 @@ final class SentenceProofreadingTests: XCTestCase {
         XCTAssertEqual(SentenceCapitalization.capitalized("thanks", textBefore: "See you. "), "Thanks")
         XCTAssertEqual(SentenceCapitalization.capitalized("i", textBefore: "so "), "I")
         XCTAssertEqual(SentenceCapitalization.capitalized("i'm", textBefore: "then "), "I'm")
+    }
+
+    func test_capitalization_seesASentenceStartBehindAnOpeningBracket() {
+        // #then a bracket in front of the word hides neither the start of the text nor a full stop
+        XCTAssertEqual(SentenceCapitalization.capitalized("the", textBefore: "("), "The")
+        XCTAssertEqual(SentenceCapitalization.capitalized("the", textBefore: "Done. ("), "The")
+        XCTAssertNil(SentenceCapitalization.capitalized("the", textBefore: "see ("))
     }
 
     func test_capitalization_leavesMidSentenceAbbreviationsAndNames() {
