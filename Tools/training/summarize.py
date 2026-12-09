@@ -142,14 +142,16 @@ def main():
             of_app = [how for name, how in routes if name == app]
             print(f"  {app}: at the key", share(of_app.count("atKey"), len(of_app)))
     for kind, title in (("pickMiss", "Picks that typed nothing, by reason"), ("fixMiss", "Fixes decided and not typed, by reason"),
-                        ("myWords", "My Words offers"), ("tap", "Times macOS switched a keyboard tap off")):
+                        ("myWords", "My Words offers"), ("tap", "Keyboard taps switched off by macOS, and typing holds that ran full length (holdOverdue)")):
         counted = collections.Counter(step.get("how") for step in steps if step["kind"] == kind)
         if counted:
             print(f"{title}: {dict(counted)}")
     if edits:
         picks = sum(step.get("what") in ("pick", "pickFromKeys") for step in edits)
-        misses = sum(step["kind"] == "pickMiss" for step in steps)
-        print("  picks asked for that typed a word:", share(picks, picks + misses))
+        # The spelling bar writes its misses as pickMiss too (`what`: `bar`) and no note for a
+        # pick that typed, so counting them here made the strip look worse than it is.
+        misses = sum(step["kind"] == "pickMiss" and step.get("what") != "bar" for step in steps)
+        print("  word-strip picks asked for that typed a word:", share(picks, picks + misses))
 
     changes = [change for step in steps if step["kind"] == "sentencePass" for change in step.get("changes") or []]
     actions = collections.Counter(change["action"] for change in changes)

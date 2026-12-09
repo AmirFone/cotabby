@@ -509,9 +509,19 @@ nonisolated enum NextWordPredictor {
         return scores
     }
 
-    /// True when the writer is typing in another language, where English predictions are noise: at
-    /// least two of the last four words are neither in the English table nor capitalized names, or
-    /// are written in another script. One foreign name (`Cancún`) in an English sentence does not count.
+    /// True when the writer is typing in another language, where English predictions are noise: two
+    /// of the last four words are written in another script, or three of the last five are in no
+    /// English list and are not capitalized names. One foreign name (`Cancún`) in an English
+    /// sentence does not count.
+    ///
+    /// Three of five, not two of four, because a misspelled English word is in no list either, and
+    /// no cheap test tells `wierd` from a word of another language: in the 82,000-word dictionary
+    /// nearly every common Spanish, French or German word has an English word one letter away, just
+    /// as a slip does. Under two of four, two slips left standing (`it was wierd and shuld `)
+    /// switched the strip off for the next words, for the writer who needs it most: on a week of
+    /// this fork's own typing that rule silenced between 1% and 5% of all words, in 5% to 21% of
+    /// sentences. Three of five cuts that about fivefold and still catches other languages, where
+    /// four words in five are unknown, one word later.
     ///
     /// Two kinds of token are English although no list has them whole, and two of either used to
     /// silence the strip for the next four words (`on the 1st and 2nd `, `a well-known, long-term `):
@@ -522,13 +532,18 @@ nonisolated enum NextWordPredictor {
     ) -> Bool {
         // Only finished words count: the word being typed is usually just unfinished, not foreign.
         let finished = text.last?.isWhitespace == true ? Substring(text) : text.dropLast(text.reversed().prefix { !$0.isWhitespace }.count)
-        let recent = lastWords(of: finished, count: 4)
+        let recent = lastWords(of: finished, count: 5)
+        // Another script is another language whatever its case, and nobody misspells English into
+        // it, so two such words are enough.
+        let inAnotherScript = recent.suffix(4).filter { raw in
+            raw.unicodeScalars.contains { $0.properties.isAlphabetic && $0.value > 0x24F }
+        }
+        if inAnotherScript.count >= 2 { return true }
         let foreign = recent.filter { raw in
             let word = raw.trimmingCharacters(in: .punctuationCharacters.union(.symbols))
             guard let first = word.first, word.contains(where: \.isLetter) else { return false }
-            // Another script is another language whatever its case; Latin letters with accents are
-            // often names in English text, so only lowercase ones count.
             if word.unicodeScalars.contains(where: { $0.properties.isAlphabetic && $0.value > 0x24F }) { return true }
+            // Latin letters with accents are often names in English text, so only lowercase ones count.
             if word.unicodeScalars.contains(where: { $0.properties.isAlphabetic && !$0.isASCII }) {
                 return !first.isUppercase
             }
@@ -543,7 +558,7 @@ nonisolated enum NextWordPredictor {
                 return model.contains(part) || isKnownWord(part) || KnownMisspellings.fix(for: part) != nil
             }
         }
-        return foreign.count >= 2
+        return foreign.count >= 3
     }
 
     /// How likely `word` is to come next after `textBefore` (which should end at a word boundary),

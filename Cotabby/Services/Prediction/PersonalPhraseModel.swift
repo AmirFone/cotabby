@@ -7,8 +7,8 @@ import Logging
 ///
 /// Counts are keyed exactly like the bundled table (up to three previous words, `<s>` at sentence
 /// start, names and numbers as classes) so `NextWordPredictor` scores both the same way. Stored as
-/// a small JSON file in Application Support; it never leaves the Mac. Oldest contexts are evicted
-/// past `maximumContexts`, and writes are coalesced so typing never waits on disk.
+/// a small JSON file in Application Support; it never leaves the Mac. The least used contexts are
+/// dropped past `maximumContexts`, and writes are coalesced so typing never waits on disk.
 @MainActor
 final class PersonalPhraseModel {
     static let maximumContexts = 20_000
@@ -73,15 +73,16 @@ final class PersonalPhraseModel {
     private var counts: [String: [String: Int]]
     /// Sum of `counts[context]`, kept alongside so a lookup on every keystroke does not re-add it.
     private var totals: [String: Int]
-    private var insertionOrder: [String]
+    private let maximumContexts: Int
     /// The empty context split by first letter, so completing a half-typed word scans only the
     /// writer's words with that initial instead of every word they ever used.
     private var wordsByInitial: [Character: [String: Int]] = [:]
     private var saveScheduled = false
     private var terminationObserver: NSObjectProtocol?
 
-    init(fileURL: URL? = PersonalPhraseModel.defaultFileURL()) {
+    init(fileURL: URL? = PersonalPhraseModel.defaultFileURL(), maximumContexts: Int = PersonalPhraseModel.maximumContexts) {
         self.fileURL = fileURL
+        self.maximumContexts = maximumContexts
         if let fileURL,
            let data = try? Data(contentsOf: fileURL),
            let stored = try? JSONDecoder().decode([String: [String: Int]].self, from: data) {
@@ -93,7 +94,6 @@ final class PersonalPhraseModel {
         // text of its own, which leaves what was learned from it weighing what it did.
         if counts[Self.spreadKey] == nil, let words = counts[""] { counts[Self.spreadKey] = words }
         totals = counts.mapValues { $0.values.reduce(0, +) }
-        insertionOrder = Array(counts.keys)
         for (word, count) in counts[""] ?? [:] {
             if let initial = word.first { wordsByInitial[initial, default: [:]][word] = count }
         }
@@ -184,7 +184,6 @@ final class PersonalPhraseModel {
                 counted.insert(word)
                 for length in 0...min(NextWordPredictor.maximumContext, index) {
                     let key = tokens[(index - length)..<index].joined(separator: " ")
-                    if counts[key] == nil { insertionOrder.append(key) }
                     counts[key, default: [:]][word, default: 0] += 1
                     totals[key, default: 0] += 1
                     if length == 0, let initial = word.first {
@@ -195,16 +194,35 @@ final class PersonalPhraseModel {
         }
         guard !counted.isEmpty else { return }
         raiseSpread(of: counted, at: now)
-        // The empty context is the first key ever learned, so it would be the first to go, and it
-        // is the one that holds every word the writer uses: without it the strip stops completing
-        // their words until the next sentence. Longer contexts are what there are too many of.
-        while counts.count > Self.maximumContexts,
-              let index = insertionOrder.firstIndex(where: { !$0.isEmpty && $0 != Self.spreadKey }) {
-            let oldest = insertionOrder.remove(at: index)
-            counts.removeValue(forKey: oldest)
-            totals.removeValue(forKey: oldest)
-        }
+        if counts.count > maximumContexts { dropLeastUsedContexts() }
         scheduleSave()
+    }
+
+    /// Makes room by forgetting the contexts used least, a tenth of the limit at a time.
+    ///
+    /// Why least used and not oldest: the contexts learned first are the ones a writer uses every
+    /// day (the start of a sentence, `the`, `to`), and dropping by age threw those away first and
+    /// sent their counts back to one, a few weeks in and then at every sentence; after a restart
+    /// the order was not even age, only the order a dictionary happened to list its keys in. A
+    /// context seen once in a month of writing is the one nobody misses.
+    ///
+    /// Why a tenth at a time: sorting twenty thousand contexts is a few milliseconds, too much to
+    /// do at every sentence once the limit is reached, and the room it leaves lets a new context
+    /// be seen a second time before the next clear-out, which is what tells a habit from a
+    /// one-off. The empty context holds every word the writer uses and is never dropped.
+    var contextCount: Int { counts.count }
+
+    private func dropLeastUsedContexts() {
+        let surplus = counts.count - maximumContexts * 9 / 10
+        let leastUsed = counts.keys
+            .filter { !$0.isEmpty && $0 != Self.spreadKey }
+            .map { (key: $0, uses: totals[$0] ?? 0) }
+            .sorted { ($0.uses, $0.key) < ($1.uses, $1.key) }
+            .prefix(max(0, surplus))
+        for context in leastUsed {
+            counts.removeValue(forKey: context.key)
+            totals.removeValue(forKey: context.key)
+        }
     }
 
     /// Adds one to the spread of each word not yet counted in the sitting that `now` falls in.
@@ -236,7 +254,6 @@ final class PersonalPhraseModel {
         counts = [:]
         totals = [:]
         wordsByInitial = [:]
-        insertionOrder = []
         if let fileURL { PersonalDataDisk.remove(fileURL) }
     }
 

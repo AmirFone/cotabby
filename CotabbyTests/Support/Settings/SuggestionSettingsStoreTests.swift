@@ -835,6 +835,7 @@ final class SuggestionSettingsStoreTests: XCTestCase {
         let store = SuggestionSettingsStore(userDefaults: defaults)
         let settingsKeptElsewhere: [String: Any] = [
             "cotabbyWordPredictionsEnabled": false,
+            "cotabbyHideFromScreenSharing": false,
             "cotabbyLearnPhrasesEnabled": false,
             "cotabbyCorrectionJournalEnabled": false,
             "cotabbyTrainingLogEnabled": true,

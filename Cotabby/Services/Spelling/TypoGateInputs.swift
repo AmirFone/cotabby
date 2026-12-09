@@ -506,7 +506,11 @@ final class TypoGateInputs {
     }
 
     func realWordCandidates(_ word: String) -> [SpellingCandidate] {
+        // A word on the writer's own list is the word they mean wherever it stands: a keep is
+        // remembered for one pair of words, so without this the same question came back behind
+        // every new word before it.
         guard let previousWord, let bigrams = englishBigrams(for: word),
+              dependencies.isListedWord?(word) != true,
               memory?.isKept(realWordKeepKey(for: word)) != true else {
             return []
         }

@@ -29,6 +29,16 @@ final class InvisibleTextBreaksTests: XCTestCase {
         XCTAssertEqual(read, "a\n\nb\nc d")
     }
 
+    func test_whatStandsInForAMentionOrAPicture_endsTheWordBeforeIt() {
+        // #given a word typed straight after a mention chip, as a web editor reports it
+        let read = InvisibleTextBreaks.readable("Hi \u{FFFC}teh", joinersEndLines: false)
+
+        // #then the chip is a gap, the word is the word, and no position has moved
+        XCTAssertEqual(read, "Hi  teh")
+        XCTAssertEqual(CurrentWordExtractor.extract(from: read)?.word, "teh")
+        XCTAssertEqual(read.utf16.count, "Hi \u{FFFC}teh".utf16.count)
+    }
+
     func test_emptyTextAndTextOfJoinersOnly_areReadSafely() {
         XCTAssertEqual(InvisibleTextBreaks.readable("", joinersEndLines: true), "")
         XCTAssertEqual(InvisibleTextBreaks.readable("\u{2060}\u{2060}\u{2060}", joinersEndLines: true), "\n\n\n")

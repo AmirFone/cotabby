@@ -416,12 +416,17 @@ SLIPS
 # the word at the Space, and Cotabby's first Backspace took the app's change back instead of
 # deleting a letter. Cotabby now keeps the Space from the app and types the fix in its place, so
 # the app never sees the slip finished. Every slip must end as its fix, once, with the words
-# typed after it intact. Reported with it: whether the view's autocorrect acted on a word typed
-# with no key at all (if it did not, this Mac shows nothing about the race), and how many of the
-# fixes were typed in place of the Space.
+# typed after it intact, and every fix must be one Cotabby decided: with its own autocorrect on,
+# the view turns `teh ` into `the ` by itself, so the text alone would read the same with Cotabby
+# doing nothing at all. The view says in a file whether its autocorrect is really on; if it is
+# not, this run shows nothing about the race and says so instead of passing. Reported with it:
+# how many of the fixes were typed in place of the Space.
 autocorrect_cases() {
-  local fixed=0 slips=0 line expected probe
+  local fixed=0 slips=0 line expected probe decided
   host_command "autocorrect on"; sleep 0.3
+  if [ "$(cat "$HOST_FILES/autocorrect.txt" 2>/dev/null)" != "1" ]; then
+    echo "SKIP  host autocorrect: the test view did not switch its autocorrect on"; exit 2
+  fi
   clear_doc; host_command "self-type teh "; sleep 1.5
   probe=$(doc)
   echo "INFO  host autocorrect: a word the view typed into itself, [teh ], became [$probe]"
@@ -437,8 +442,11 @@ it broke becuase of that |It broke because of that
 we got it wich is good |We got it which is good 
 I will chekc it now |I will check it now 
 SLIPS
+  decided=$(since_mark | grep -c "ms: fix typed")
   echo "TIME  host autocorrect: fixes typed in place of the Space: $(since_mark | grep -c "decided (in place of the space)") of $slips"
   check "host autocorrect: every slip is fixed, once, and the words after it stand" "$slips" "$fixed"
+  check "host autocorrect: Cotabby typed a fix for every slip, not only the view" "yes" \
+    "$([ "$decided" -ge "$slips" ] && echo yes || echo "no, $decided of $slips")"
   host_command "autocorrect off"; sleep 0.3
 }
 

@@ -1171,6 +1171,21 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.panel.words, afterThePick)
     }
 
+    func test_clickWhileAStripIsHeldBackForTheModel_dropsThatStrip() {
+        // #given no strip on screen and one held back for the language model's answer
+        let harness = makeHarness(precedingText: "I want to ", isLanguageModelPending: { _ in true })
+        harness.note("I want to ")
+        XCTAssertTrue(harness.panel.isHidden)
+
+        // #when the writer clicks somewhere (the caret may have moved, or text is now selected)
+        harness.controller.notePointerDown()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+
+        // #then the strip for the old place is never drawn, so it cannot take a Tab
+        XCTAssertTrue(harness.panel.isHidden)
+        XCTAssertFalse(harness.controller.isCapturing)
+    }
+
     func test_secondClickOfADoubleClick_picksNoSecondWord() {
         // #given a strip listing `go` and `get`
         let harness = makeHarness(precedingText: "I want to g")

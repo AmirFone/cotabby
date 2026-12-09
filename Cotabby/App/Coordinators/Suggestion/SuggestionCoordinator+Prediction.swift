@@ -119,6 +119,10 @@ extension SuggestionCoordinator {
             candidateOfferPresenter?.dismissChoices()
             // Fixes waiting for their verdict were made in text that is gone (`observe`).
             _ = autoFixOutcomes.observe(rawContext.precedingText, field: rawContext.focusChangeSequence)
+            // So is the word watched for a correction by hand. A one-word message (`thx `) has
+            // nothing before it, so the first word of the next message read as that word retyped,
+            // and three such starts made `thx` a slip that is fixed without a question.
+            selfCorrections.reset()
             clearSuggestion()
             hideOverlay(reason: "Overlay hidden because the field has no typed text yet.")
             state = .idle
@@ -553,8 +557,21 @@ extension SuggestionCoordinator {
     }
 
     /// The writer pressed Escape on the spelling bar: leave the word at the caret alone (see `DismissedTypo`).
+    ///
+    /// The word strip gave way to the bar, and Escape changes no text, so nothing else would feed
+    /// the strip again until the next key: the writer who waved the bar away to carry on with
+    /// their own word got no strip for it. The strip is fed here from the text already in hand,
+    /// one turn later, once the bar has let go of the keys.
     func noteSpellingBarDismissed() {
-        dismissedTypo = focusModel.snapshot.context.flatMap { DismissedTypo(precedingText: $0.precedingText) }
+        guard let context = focusModel.snapshot.context else {
+            dismissedTypo = nil
+            return
+        }
+        dismissedTypo = DismissedTypo(precedingText: context.precedingText)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.focusModel.snapshot.context?.focusChangeSequence == context.focusChangeSequence else { return }
+            self.noteTextForWordStrip(context)
+        }
     }
 
     /// Does the spelling work for the word at the caret the moment a character is typed, instead of
@@ -1327,7 +1344,9 @@ extension SuggestionCoordinator {
     }
 
     /// macOS switched a keyboard tap off (`how`: `timeout` or `userInput`); keys pass Cotabby by
-    /// until it is back on, which is one way a Tab on the strip reaches the app instead. Noted
+    /// until it is back on, which is one way a Tab on the strip reaches the app instead. Also the
+    /// hold on typing during one of Cotabby's edits running its full length (`holdOverdue`), which
+    /// the writer sees as a second and a half in which nothing they type appears. Noted
     /// for the training record only while Cotabby is at work in the field in front: paused,
     /// switched off for the app or in a password field, the record holds nothing, not even that
     /// a tap went off there.

@@ -17,6 +17,24 @@ final class PersonalPhraseModelTests: XCTestCase {
         XCTAssertEqual(model.nextWords(after: ["<s>"])?.counts, ["we": 1])
     }
 
+    func test_pastTheLimit_theContextsUsedLeastAreDropped_notTheOnesLearnedFirst() {
+        // #given a small limit, and a habit learned first and used in every sentence since
+        let model = PersonalPhraseModel(fileURL: nil, maximumContexts: 40)
+        for filler in ["apples", "bridges", "candles", "dolphins", "engines", "forests", "gardens", "hammers"] {
+            model.learn(sentence: "We ship \(filler) weekly.")
+        }
+
+        // #when one-off sentences push the model past the limit
+        for filler in ["igloos", "jackets", "kettles", "ladders", "magnets", "needles", "oysters", "pencils"] {
+            model.learn(sentence: "Those \(filler) arrived yesterday afternoon.")
+        }
+
+        // #then the sentence start and the habit still carry every use, and the model is in bounds
+        XCTAssertEqual(model.nextWords(after: ["<s>"])?.counts["we"], 8)
+        XCTAssertEqual(model.nextWords(after: ["we"])?.counts, ["ship": 8])
+        XCTAssertLessThanOrEqual(model.contextCount, 40)
+    }
+
     func test_emptyContextIsServedByPrefix() {
         let model = PersonalPhraseModel(fileURL: nil)
         model.learn(sentence: "We ship on Friday.")

@@ -305,6 +305,7 @@ struct SuggestionSettingsStore {
         TrainingLog.appDefaultsKey,
         PanelSize.defaultsKey,
         PanelGlass.defaultsKey,
+        ScreenSharePrivacy.defaultsKey,
         // Settings → Engine. The model list follows on its next refresh.
         BundledRuntimeLocator.lmStudioSourceEnabledKey,
         // No switch in Settings: set with `defaults write`, which makes a reset the only way back

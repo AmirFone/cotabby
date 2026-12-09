@@ -75,6 +75,9 @@ final class HostDelegate: NSObject, NSApplicationDelegate {
                 let isOn = command == "autocorrect on"
                 textView.isContinuousSpellCheckingEnabled = isOn
                 textView.isAutomaticSpellingCorrectionEnabled = isOn
+                // The view's own word for it, so the test can tell "on" from "asked to be on".
+                try? (textView.isAutomaticSpellingCorrectionEnabled ? "1" : "0")
+                    .write(to: folder.appendingPathComponent("autocorrect.txt"), atomically: true, encoding: .utf8)
             // `self-type teh `: the view types the text into itself, a character at a time, by
             // the route a pressed key takes inside it. No key event is made, so Cotabby does
             // nothing about it and whatever happens to the word is the view's own doing. The

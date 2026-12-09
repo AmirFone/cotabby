@@ -721,18 +721,33 @@ final class NextWordPredictorTests: XCTestCase {
     }
 
     func test_otherLanguages_hideTheStripButForeignNamesDoNot() {
-        XCTAssertTrue(NextWordPredictor.isOtherLanguage("Ich habe keine Zeit ", model: model))
+        XCTAssertTrue(NextWordPredictor.isOtherLanguage("Ich habe keine Zeit für dich ", model: model))
         XCTAssertTrue(NextWordPredictor.isOtherLanguage("Привет как ", model: model))
         XCTAssertFalse(NextWordPredictor.isOtherLanguage("I want to go to Cancún ", model: model))
     }
 
+    func test_twoMisspelledWordsLeftStanding_doNotSilenceTheStrip() {
+        // #given two slips no list has, among English words
+        let known: Set<String> = ["it", "was", "and", "be", "the", "to"]
+
+        // #then the writer is still writing English, and the strip is what they need
+        XCTAssertFalse(NextWordPredictor.isOtherLanguage("it was wierd and shuld ", model: model, isKnownWord: known.contains))
+        XCTAssertFalse(NextWordPredictor.isOtherLanguage("shuld be wierd to ", model: model, isKnownWord: known.contains))
+    }
+
+    func test_threeUnknownWordsInFive_readAsAnotherLanguage() {
+        let known: Set<String> = ["the", "to"]
+
+        XCTAssertTrue(NextWordPredictor.isOtherLanguage("the pero como esta to ", model: model, isKnownWord: known.contains))
+    }
+
     func test_wordsFromTheSupplement_doNotReadAsAnotherLanguage() {
         // #given two English words in a row that the n-gram table has no entry for
-        let text = "the zorbling quexel "
+        let text = "zorbling quexel blarfing "
         XCTAssertTrue(NextWordPredictor.isOtherLanguage(text, model: model))
 
         // #when the supplement knows them
-        let known: Set<String> = ["zorbling", "quexel"]
+        let known: Set<String> = ["zorbling", "quexel", "blarfing"]
 
         // #then the text is still English and the strip keeps predicting
         XCTAssertFalse(NextWordPredictor.isOtherLanguage(text, model: model, isKnownWord: known.contains))
@@ -936,7 +951,7 @@ final class NextWordPredictorTests: XCTestCase {
     }
 
     func test_hyphenatedWordsWithNoEnglishPart_stillReadAsAnotherLanguage() {
-        XCTAssertTrue(NextWordPredictor.isOtherLanguage("the zorb-quexel blar-fnop ", model: model))
+        XCTAssertTrue(NextWordPredictor.isOtherLanguage("the zorb-quexel blar-fnop quib-zat ", model: model))
     }
 
     func test_aSlipInThePrefixStillOffersTheWord() {

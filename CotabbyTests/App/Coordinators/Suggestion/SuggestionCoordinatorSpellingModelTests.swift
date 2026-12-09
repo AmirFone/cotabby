@@ -1539,6 +1539,40 @@ final class SuggestionCoordinatorSpellingModelTests: XCTestCase {
         XCTAssertNil(rig.coordinator.preparedTypoGate)
     }
 
+    func test_escapeOnTheBar_bringsTheWordStripBackWithoutAnotherKey() async throws {
+        // #given a bar up for a word, which keeps the strip down
+        let rig = try makeRig(text: "See you tomorow")
+        let strip = StripRecorder()
+        rig.coordinator.wordPredictionPresenter = strip
+
+        // #when the writer waves the bar away
+        rig.coordinator.noteSpellingBarDismissed()
+
+        // #then the strip is told the text as it stands, with no key pressed
+        await waitUntil("The strip was never told the text") { strip.noted.last == "See you tomorow" }
+    }
+
+    func test_wordOnTheWritersOwnList_isNotAskedAboutAsAWrongWord() throws {
+        // #given a real word the context check has another word for
+        let text = "I asked weather "
+        let rig = try makeRig(text: text)
+        var inputs = TypoGateInputs(dependencies: rig.coordinator.spellingEngineDependencies, precedingText: text, textAfter: "")
+        let offeredBefore = inputs.realWordCandidates("weather")
+        XCTAssertFalse(offeredBefore.isEmpty, "the test needs a word the check would ask about")
+
+        // #when the writer has it on My Words
+        let suite = "SpellingModelTests.myWords.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let list = MyWords(defaults: defaults)
+        list.add("weather")
+        rig.coordinator.myWords = list
+        inputs = TypoGateInputs(dependencies: rig.coordinator.spellingEngineDependencies, precedingText: text, textAfter: "")
+
+        // #then nothing is offered in its place, whatever was before
+        XCTAssertTrue(inputs.realWordCandidates("weather").isEmpty)
+    }
+
     func test_escapeOnTheBar_holdsTheFixBackUntilTheCaretMovesOn() async throws {
         let rig = try makeRig(text: "See you tomorow")
         rig.coordinator.noteSpellingBarDismissed()

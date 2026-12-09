@@ -336,8 +336,14 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// field is read again the keys typed before it describe a place the caret may have left:
     /// a strip was drawn for the old place, a Backspace over a selection was counted as one
     /// letter, and a fix typed from the keys would have gone in at the new place.
+    ///
+    /// A strip still held back for the language model was predicted for the old place too, and
+    /// drawn a moment after the click it would take the next Tab there.
     func notePointerDown() {
         guard showing == nil else { return }
+        awaitTimeout?.cancel()
+        awaitTimeout = nil
+        awaited = nil
         forgetTextFromKeys()
     }
 
@@ -891,6 +897,13 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             ModifierRelease.perform {
                 self.isPickQueued = false
                 guard let word else { return }
+                // Option still down after the longest wait (held to pick the next word too,
+                // say). A word that replaces typed letters is refused by the inserter then; one
+                // that follows a space used to be typed anyway and arrived as Option symbols.
+                guard !ModifierRelease.isChangingTypedText else {
+                    self.miss(.notTyped, word: word)
+                    return
+                }
                 self.commit(word: word)
             }
         }
@@ -1517,7 +1530,7 @@ extension WordPredictionController {
             languageModel: { languageModel?.scores(forTextBefore: $0) },
             // The whole dictionary, not only the table's own words: `misbehaves` and `gracile`
             // are English the table never counted, and two such words used to silence the strip
-            // as "another language" for the next four. Words of other languages are not in it.
+            // as "another language" for the next words. Words of other languages are not in it.
             isKnownWord: { supplement.contains($0) || symSpellCorrector.isDictionaryWord($0) },
             americanSpellings: americanSpellings
         )

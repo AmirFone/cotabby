@@ -85,6 +85,23 @@ final class EmojiPickerControllerTests: XCTestCase {
         }
     }
 
+    func test_commitAfterABackspaceInTheQuery_whileTheFieldReadStillShowsTheLongerQuery_deletesOnlyWhatIsThere() {
+        runOnMainActor {
+            // #given `hi :smile` typed, three letters deleted again, and a field read from before
+            // the deletions
+            let harness = Harness(precedingText: "hi :smile")
+            harness.openAndType(":smile")
+            for _ in 0..<3 { _ = harness.controller.observe(Harness.keyEvent(51)) }
+
+            // #when the emoji for `sm` is picked
+            XCTAssertTrue(harness.controller.observe(Harness.keyEvent(48)))
+            harness.flushMainQueue()
+
+            // #then `:sm` goes, three units, not the six the stale read shows
+            XCTAssertEqual(harness.inserter.calls.first?.deleteCount, 3)
+        }
+    }
+
     func test_rebindingAcceptKeyIsHonoredForCommit() {
         runOnMainActor {
             let harness = Harness(precedingText: ":smile")

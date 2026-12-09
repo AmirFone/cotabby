@@ -279,6 +279,11 @@ final class WordLanguageModelService {
         // The same answer the look-ahead already gave the strip: nothing new to draw.
         if let latest, latest.key == scores.key, awaited == scores.key { return }
         latest = scores
+        // A pass that was already running when the writer typed on comes back for the word
+        // before. Nobody is waiting for it, and telling the strip made it draw the strip it was
+        // holding back in the table's order, then re-order it when the answer it was waiting for
+        // landed a moment later: the first word changing with no key.
+        guard scores.key == awaited else { return }
         onReady?()
     }
 

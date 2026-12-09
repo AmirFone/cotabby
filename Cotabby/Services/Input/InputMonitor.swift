@@ -384,6 +384,13 @@ final class InputMonitor {
             scheduleHoldRelease()
             return
         }
+        // The hold ran its whole length: for all of it the writer's keys were collected and
+        // nothing they typed appeared. One known way there is a key the observer left for the
+        // active tap that the active tap never got (it was installed a moment too late), so the
+        // wait for that key never ends by itself. Recorded so a week of typing shows how often.
+        if isOverdue, !keyDownsLeftForHolding.isEmpty || SyntheticEventPoster.secondsUntilDrained > 0 {
+            onTapDisabled?("holdOverdue")
+        }
         guard !heldKeyDowns.isEmpty else {
             isHoldingTyping = false
             keyDownsLeftForHolding.removeAll()
