@@ -295,10 +295,41 @@ final class TypoGateInputs {
     /// slip, so the habit of fixing `wil` to `will` would otherwise rewrite the name `Wil`. For such
     /// a word every count stops one short of `habitAutoCount`: the habitual fix may still lead the
     /// bar, and it is never typed for the writer on the strength of the habit.
+    ///
+    /// A slip whose last outcomes agree (`PersonalCorrectionMemory.settledFix`) counts as that
+    /// one fix, made often enough to be made for the writer, whatever the older counts say:
+    /// what they mean by the slip now outvotes what was once typed for them.
     private func acceptedFixes(for word: String) -> [String: Int] {
-        let accepted = memory?.acceptedReplacements(for: word) ?? [:]
+        var accepted = memory?.acceptedReplacements(for: word) ?? [:]
+        if let settled = memory?.settledFix(for: word) {
+            accepted = [settled: max(accepted[settled] ?? 0, SpellingCandidateRanker.habitAutoCount)]
+        }
         guard isCapitalizedMidSentence(word) else { return accepted }
         return accepted.mapValues { min($0, SpellingCandidateRanker.habitAutoCount - 1) }
+    }
+
+    /// Where the writer's own history stands for this slip, for the training record: `settled`
+    /// (their last fixes agree, so it is made for them), `lifetime` (made for them on the count
+    /// of all their fixes), `leads` (shown first, not made) or `split` (they fix it more than
+    /// one way and none leads), with how often they made their first and second fix. Nil for a
+    /// slip they have never fixed.
+    func habit(for word: String) -> Habit? {
+        let all = memory?.acceptedReplacements(for: word) ?? [:]
+        let counts = all.values.sorted(by: >)
+        guard let most = counts.first else { return nil }
+        let rival = counts.dropFirst().first ?? 0
+        if memory?.settledFix(for: word) != nil { return Habit(how: "settled", uses: most, rival: rival) }
+        guard let habit = SpellingCandidateRanker.habitualFix(in: all) else { return Habit(how: "split", uses: most, rival: rival) }
+        let isMadeForThem = habit.count >= SpellingCandidateRanker.habitAutoCount
+            && habit.count >= SpellingCandidateRanker.habitAutoDominance * habit.rival
+        return Habit(how: isMadeForThem ? "lifetime" : "leads", uses: most, rival: rival)
+    }
+
+    /// What `habit(for:)` answers.
+    struct Habit: Equatable {
+        let how: String
+        let uses: Int
+        let rival: Int
     }
 
     /// The ranking for a slip whose habitual fix leads the bar but is not yet made for the writer

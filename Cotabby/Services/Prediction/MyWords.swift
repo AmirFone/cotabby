@@ -39,6 +39,15 @@ final class MyWords: ObservableObject {
     static let wordsNamedToModel = 40
     /// Words of fewer letters are rarely misspelled in a way the model could help with.
     static let shortestWord = 3
+    /// The shortest word the app offers to add by itself. A listed word helps through the word
+    /// strip, and the strip is used for what it saves: in two recorded weeks a word with five
+    /// or more letters still to type was picked more than half the time, one with three or
+    /// fewer under 6%. So the offer for `the`, `this` or `from` asked the writer a question
+    /// whose answer changed nothing, three corrections after they had slipped on one of the
+    /// commonest words there is, and it kept coming. Short slips are put right another way:
+    /// the fix is made for the writer once they have made it three times running
+    /// (`PersonalCorrectionMemory.settledFix`). A short word can still be added in Settings.
+    static let shortestWordOffered = 6
 
     /// Oldest first, as the writer spells them.
     @Published private(set) var words: [String] {
@@ -89,7 +98,8 @@ final class MyWords: ObservableObject {
     /// an offer that was dismissed without an answer comes back only after as many corrections.
     func noteCorrection(to word: String) -> String? {
         let key = word.lowercased()
-        guard Self.isWordWorthListing(word), !contains(word), !declined.contains(key) else { return nil }
+        guard word.count >= Self.shortestWordOffered, Self.isWordWorthListing(word), !contains(word),
+              !declined.contains(key) else { return nil }
         let count = (corrections[key] ?? 0) + 1
         guard count >= Self.correctionsBeforeOffer else {
             corrections[key] = count

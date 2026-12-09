@@ -413,4 +413,20 @@ final class TrainingLogTests: XCTestCase {
         XCTAssertEqual(steps.first?["rank"] as? Int, 0)
         XCTAssertEqual(steps.first?["ms"] as? Int, 0)
     }
+
+    func test_sentenceCount_countsSentenceLinesOnly_whateverTheSentencesSay() {
+        // #given two sentences, one of which quotes the very marker a sentence line carries, and
+        // lines of other kinds
+        let log = makeLog()
+        log.noteSentence("I saw the cat today.")
+        log.noteSentence("The file says \"event\":\"sentence\" on every line.")
+        log.noteWord(.autoFixKept, typed: "teh", final: "the", offered: nil)
+        log.note(TrainingNote(kind: "tap", how: "timeout"))
+
+        // #when the sentences are counted
+        let count = log.sentenceCount()
+
+        // #then only the sentence lines count, each once
+        XCTAssertEqual(count, 2)
+    }
 }

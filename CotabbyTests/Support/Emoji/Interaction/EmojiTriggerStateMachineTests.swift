@@ -235,26 +235,66 @@ final class EmojiTriggerStateMachineTests: XCTestCase {
         XCTAssertFalse(sut.isCapturing)
     }
 
-    func test_nonCharacterInputsWhileIdle_areIgnoredAndEraseBoundaryKnowledge() {
-        let inputs: [EmojiTriggerInput] = [
-            .backspace, .navigate(.down), .commitKey, .escape, .focusChanged, .dismissExternally
-        ]
+    func test_keysThatLeaveTheFieldAtAFreshStart_areIgnoredAndTheNextColonOpens() {
+        let inputs: [EmojiTriggerInput] = [.commitKey, .escape, .focusChanged, .dismissExternally]
         for input in inputs {
+            // #given a letter typed, then a key that is not a character
             var sut = EmojiTriggerStateMachine()
             type("a", into: &sut)
 
+            // #when it is fed while idle
             let output = sut.reduce(input, selectableMatchCount: 3)
 
+            // #then it is ignored, and the next ":" is judged like the start of a field
             XCTAssertEqual(output, .ignored, "input \(input) should be ignored while idle")
             XCTAssertFalse(sut.isCapturing)
-            // The preceding "a" is forgotten, so the next ":" is evaluated like the start of the
-            // field and opens a capture even though a letter was the last typed character.
             let reopened = sut.reduce(.character(":"), selectableMatchCount: 0)
-            XCTAssertEqual(
-                reopened.actions,
-                [.open(query: "")],
-                "input \(input) should erase the preceding-character memory"
-            )
+            XCTAssertEqual(reopened.actions, [.open(query: "")], "input \(input) should leave a fresh start")
         }
+    }
+
+    func test_colonRightAfterBackspaceOrArrow_doesNotOpenInsideAWord() {
+        let inputs: [EmojiTriggerInput] = [.backspace, .navigate(.down), .navigate(.up)]
+        for input in inputs {
+            // #given `meet`, then a Backspace or an arrow: the caret follows text nobody typed just now
+            var sut = EmojiTriggerStateMachine()
+            type("meet", into: &sut)
+            XCTAssertEqual(sut.reduce(input, selectableMatchCount: 3), .ignored)
+
+            // #when a colon is typed there
+            let output = sut.reduce(.character(":"), selectableMatchCount: 3)
+
+            // #then no picker opens, so Tab stays with the word strip
+            XCTAssertEqual(output, .ignored, "a colon after \(input) must not open the picker")
+            XCTAssertFalse(sut.isCapturing)
+        }
+    }
+
+    func test_colonAfterBackspaceThenASpace_opensAgain() {
+        // #given a Backspace, then a space typed: the boundary is known again
+        var sut = EmojiTriggerStateMachine()
+        type("meet", into: &sut)
+        _ = sut.reduce(.backspace, selectableMatchCount: 0)
+        type(" ", into: &sut)
+
+        // #when a colon follows the space
+        let output = sut.reduce(.character(":"), selectableMatchCount: 0)
+
+        // #then the picker opens as after any space
+        XCTAssertEqual(output.actions, [.open(query: "")])
+    }
+
+    func test_colonAfterBackspaceThenALetter_staysClosed() {
+        // #given a Backspace, then a letter
+        var sut = EmojiTriggerStateMachine()
+        type("meet", into: &sut)
+        _ = sut.reduce(.backspace, selectableMatchCount: 0)
+        type("t", into: &sut)
+
+        // #when a colon follows the letter
+        let output = sut.reduce(.character(":"), selectableMatchCount: 0)
+
+        // #then it is a colon inside text
+        XCTAssertEqual(output, .ignored)
     }
 }

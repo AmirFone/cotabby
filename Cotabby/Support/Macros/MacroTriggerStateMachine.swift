@@ -50,7 +50,12 @@ nonisolated struct MacroTriggerStateMachine {
             }
             state = .idle(previousCharacter: character)
             return .ignored
-        case .backspace, .commitKey, .escape, .navigate, .focusChanged, .dismissExternally:
+        case .backspace, .navigate:
+            // The caret now follows text this machine has not seen (see the same rule in
+            // `EmojiTriggerStateMachine`): `and`, Backspace, `/` is not the start of a macro.
+            state = .idle(previousCharacter: Self.unknownCharacter)
+            return .ignored
+        case .commitKey, .escape, .focusChanged, .dismissExternally:
             state = .idle(previousCharacter: nil)
             return .ignored
         }
@@ -101,6 +106,9 @@ nonisolated struct MacroTriggerStateMachine {
     }
 
     private static let trigger: Character = "/"
+
+    /// Stands for "some character this machine did not see": never whitespace, so never a boundary.
+    private static let unknownCharacter: Character = "\u{FFFD}"
 
     /// A capture may begin only at a word boundary: the start of the field or immediately after
     /// whitespace. This keeps `and/or`, `http://`, and `1/2` from opening a macro mid-word.

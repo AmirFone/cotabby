@@ -120,15 +120,19 @@ extension SuggestionCoordinator {
             return
         }
 
-        if settingsSnapshot.usesCloudEndpoint, !settingsSnapshot.isFastModeEnabled,
-           permissionManager.screenRecordingGranted {
-            visualContextCoordinator.refreshWhileTyping(for: rawContext)
-        }
+        refreshScreenTextWhileTyping(for: rawContext)
         // Typo gate: before building a normal continuation, check the current word with
         // NSSpellChecker. A misspelled word either suppresses the continuation (so completions never
         // pile onto a broken word), presents a green correction, or automatically fixes a completed
         // word after Space. Native correction is instant and needs no model generation, so it is
         // handled synchronously and returns before any request runs.
+        // First of all: is this read the result of an edit Cotabby typed that lost a Backspace
+        // (`tthe` after `teh` was fixed)? Then it is repaired, and nothing below may judge the
+        // leftover as a word the writer typed or take it for a fix they undid.
+        if wordPredictionPresenter?.checksLastEdit(in: rawContext.precedingText) == true {
+            schedulePredictionAfterHostPublishDelay()
+            return
+        }
         // Before the gate, so a just-reverted fix is already "kept" when the gate sees the word again.
         settleAutoFixOutcomes(precedingText: rawContext.precedingText)
         noticeSelfCorrections(precedingText: rawContext.precedingText)
@@ -566,6 +570,15 @@ extension SuggestionCoordinator {
         return decision
     }
 
+    /// Screen text is only kept fresh while typing for the cloud endpoint outside fast mode, and
+    /// only with Screen Recording granted. Its own function so `generateFromCurrentFocus` stays
+    /// within the project's cyclomatic-complexity budget.
+    private func refreshScreenTextWhileTyping(for rawContext: FocusedInputSnapshot) {
+        guard settingsSnapshot.usesCloudEndpoint, !settingsSnapshot.isFastModeEnabled,
+              permissionManager.screenRecordingGranted else { return }
+        visualContextCoordinator.refreshWhileTyping(for: rawContext)
+    }
+
     /// Types the automatic fix for the word the last key finished from the keys alone, without
     /// waiting for the app to show that key. Called one run-loop turn after the key, and only
     /// for an app that has been slow to show keys (`HostLateness`).
@@ -623,6 +636,12 @@ extension SuggestionCoordinator {
               prepared.precedingText == context.precedingText, prepared.textAfter == context.trailingText,
               dismissedTypo == nil, pendingCacheReset == nil, SyntheticEventPoster.secondsUntilSettled <= 0,
               currentDisabledReason(focusSnapshot: focusModel.snapshot) == nil else { return false }
+        // A read that is the leftover of an edit of Cotabby's own is repaired, and the wait for
+        // the field starts over, as after any edit (see `generateFromCurrentFocus`).
+        if wordPredictionPresenter?.checksLastEdit(in: context.precedingText) == true {
+            schedulePredictionAfterHostPublishDelay()
+            return true
+        }
         // Same order as `generateFromCurrentFocus`: a fix the writer just undid must count as kept
         // before the gate looks at the word again. Both calls are no-ops when repeated for the
         // same text, which is what the normal route does if this returns false.
@@ -865,12 +884,19 @@ extension SuggestionCoordinator {
         let ranked = inputs.rankedCandidates(forFinishedWord: typed).map(\.candidate)
         let candidates = (ranked.isEmpty ? offered : ranked).prefix(SpellingDecisionRecord.maximumCandidates)
         let before = CurrentWordExtractor.textBeforeTrailingWord(in: precedingText) ?? ""
-        onSpellingDecision(SpellingDecisionRecord(
+        var record = SpellingDecisionRecord(
             typed: typed, action: action,
             candidates: candidates.map { .init(term: $0.term, score: ($0.score * 1000).rounded() / 1000) },
             confidence: inputs.autoFixConfidence(typed).map { ($0 * 1000).rounded() / 1000 },
             before: StripUseTracker.sentenceSoFar(before)
-        ))
+        )
+        if let habit = inputs.habit(for: typed) {
+            record.habit = habit.how
+            record.uses = habit.uses
+            record.rival = habit.rival
+        }
+        record.midWord = TypoGate.isMidWord(precedingText)
+        onSpellingDecision(record)
     }
 
     /// Called by the host-publish wait when the field shows what a key did: from here the spelling
@@ -1173,6 +1199,12 @@ extension SuggestionCoordinator {
             livePrecedingText = focusModel.snapshot.context.map { current in
                 current.focusChangeSequence == rawContext.focusChangeSequence ? current.precedingText : ""
             } ?? rawContext.precedingText
+            // The writer has typed on and the field does not show it yet. The fix's Backspaces
+            // would be counted on this read and land after those keys, on other characters.
+            guard wordPredictionPresenter?.isBehindTheKeys(livePrecedingText) != true else {
+                noteFixNotTyped("writerTypedOn", typoWord: typoWord, precedingText: livePrecedingText)
+                return
+            }
         }
         guard let replacement = TypoCorrectionReplacementPlanner.plan(
             precedingText: livePrecedingText,
@@ -1180,6 +1212,7 @@ extension SuggestionCoordinator {
             correctedWord: correctedWord,
             requiresTrailingSpace: true
         ) else {
+            noteFixNotTyped("targetChanged", typoWord: typoWord, precedingText: rawContext.precedingText)
             closePanelsForAutomaticCorrection()
             clearSuggestion()
             hideOverlay(reason: "Overlay hidden because the automatic correction target changed.")
@@ -1198,6 +1231,7 @@ extension SuggestionCoordinator {
             with: replacement.replacementText
         ) else {
             let message = suggestionInserter.lastErrorMessage ?? "Automatic correction insertion failed."
+            noteFixNotTyped("notTyped", typoWord: typoWord, precedingText: livePrecedingText)
             closePanelsForAutomaticCorrection()
             cancelPredictionWork()
             clearSuggestion(clearDiagnostics: true)
@@ -1217,8 +1251,10 @@ extension SuggestionCoordinator {
         traceTyping("fix typed")
         // The strip's record of the keys moves on to the fixed text, so the word from before
         // the fix, when a slow app reports it afterwards, is known for what it is.
-        let kept = String(decoding: Array(livePrecedingText.utf16.dropLast(replacement.backspaceCount)), as: UTF16.self)
-        wordPredictionPresenter?.noteFixTyped(leaving: kept + replacement.replacementText)
+        let units = Array(livePrecedingText.utf16)
+        let kept = String(decoding: units.dropLast(replacement.backspaceCount), as: UTF16.self)
+        let replaced = String(decoding: units.suffix(replacement.backspaceCount), as: UTF16.self)
+        wordPredictionPresenter?.noteFixTyped(replacement.replacementText, replacing: replaced, after: kept)
         // After the keys, and before the flash below: the flash is skipped while the bar is up.
         closePanelsForAutomaticCorrection()
         focusModel.invalidateTransientCaretCaches()
@@ -1246,6 +1282,26 @@ extension SuggestionCoordinator {
         // Synthetic replacement is asynchronous from the host editor's perspective. Poll until AX
         // publishes the corrected text before asking for the next continuation.
         schedulePredictionAfterHostPublishDelay()
+    }
+
+    /// macOS switched a keyboard tap off (`how`: `timeout` or `userInput`); keys pass Cotabby by
+    /// until it is back on, which is one way a Tab on the strip reaches the app instead. Noted
+    /// for the training record only while Cotabby is at work in the field in front: paused,
+    /// switched off for the app or in a password field, the record holds nothing, not even that
+    /// a tap went off there.
+    func noteTapSwitchedOff(_ how: String) {
+        guard currentDisabledReason(focusSnapshot: focusModel.snapshot) == nil else { return }
+        onTrainingNote?(TrainingNote(kind: "tap", how: how))
+    }
+
+    /// A fix was decided and not typed; the training record hears why (`TrainingNote`). Without
+    /// this the record shows a decision `fixed` and a word that stayed as typed, which reads as
+    /// a fix the writer undid.
+    private func noteFixNotTyped(_ reason: String, typoWord: String, precedingText: String) {
+        var note = TrainingNote(kind: "fixMiss", how: reason)
+        note.word = typoWord
+        note.before = StripUseTracker.sentenceSoFar(CurrentWordExtractor.textBeforeTrailingWord(in: precedingText) ?? "")
+        onTrainingNote?(note)
     }
 
     /// Presents a native spell-checker correction as a replace-the-word suggestion, with no model

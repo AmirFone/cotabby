@@ -391,10 +391,17 @@ protocol WordPredictionPresenting: AnyObject {
     /// text the keys did not leave. The coordinator uses it to check and fix a word in an app
     /// that is slow to report what was typed, instead of waiting for that report.
     func textAfterKeys(typing typed: String) -> String?
-    /// Cotabby replaced the end of the text itself (an automatic fix) and the field will hold
-    /// `text`. Until the app shows that, a read of the text from before the fix is the app
-    /// being behind, not a new state to act on.
-    func noteFixTyped(leaving text: String)
+    /// Cotabby replaced the end of the text itself (an automatic fix): after `stem`, `replaced`
+    /// was deleted and `typed` typed in its place. Until the app shows that, a read of the text
+    /// from before the fix is the app being behind, not a new state to act on; and the first
+    /// read after it is asked whether the fix landed, as after a pick (`PickLeftover`).
+    func noteFixTyped(_ typed: String, replacing replaced: String, after stem: String)
+    /// Asks a read of the field whether the last edit Cotabby typed (a pick or a fix) landed,
+    /// and repairs one that left letters standing in front of its word. True when this read is
+    /// not text to act on: a repair was just typed, or the read is the edit without the
+    /// writer's last keys. Asked before the spelling stages look at a read, so the leftover
+    /// (`tthe`) is put right and not judged as a word the writer typed.
+    func checksLastEdit(in precedingText: String) -> Bool
     /// True when the strip on screen lists `word`. The coordinator asks before it puts the
     /// spelling bar up for an unfinished word: a bar that only repeats what the strip already
     /// offers would take the strip down for nothing.

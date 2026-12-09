@@ -68,7 +68,13 @@ final class WordIntentRefiner {
 
     nonisolated deinit {}
 
-    var isAvailable: Bool { status == .ready }
+    /// Ready, or cooling down after a rate limit whose time has passed. The callers ask this
+    /// before every request, and only a request that succeeds sets the status back to ready, so
+    /// going by the status alone meant one rate limit switched the service off until relaunch.
+    var isAvailable: Bool {
+        if status == .coolingDown, let cooldownUntil { return now() >= cooldownUntil }
+        return status == .ready
+    }
 
     func reloadAPIKey() {
         let key = apiKeyProvider()?.trimmingCharacters(in: .whitespacesAndNewlines)

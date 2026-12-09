@@ -221,6 +221,53 @@ final class NextWordPredictorTests: XCTestCase {
         XCTAssertEqual(NextWordPredictor.predict(textBefore: text, sources: sources(languageModel: model))?.words.first, "go")
     }
 
+    func test_wordJustWritten_rankedInTheTopFive_isCutBeforeTheListIsShortened() {
+        // #given seven candidates, with "had" ranked second among them
+        let text = "We had "
+        let model = LanguageModelFixture.scores(textBefore: text, [
+            "be": 0.25, "had": 0.2, "see": 0.15, "make": 0.1, "take": 0.08, "get": 0.07, "find": 0.06,
+        ])
+
+        // #when predicting after the word "had"
+        let words = NextWordPredictor.predict(textBefore: text, sources: sources(languageModel: model))?.words ?? []
+
+        // #then the strip still shows five words, none of them "had"
+        XCTAssertEqual(words.count, NextWordPredictor.maximumWords)
+        XCTAssertFalse(words.contains("had"))
+    }
+
+    func test_wordJustWritten_inAnotherCaseOrBeforePunctuation_isStillLeftOut() {
+        // #given the same word written in capitals, capitalized, and followed by a comma
+        for text in ["We HAD ", "We Had ", "We had, "] {
+            let model = LanguageModelFixture.scores(textBefore: text, [
+                "be": 0.25, "had": 0.2, "see": 0.15, "make": 0.1, "take": 0.08, "get": 0.07, "find": 0.06,
+            ])
+
+            // #when predicting
+            let words = NextWordPredictor.predict(textBefore: text, sources: sources(languageModel: model))?.words ?? []
+
+            // #then it is left out whatever its case, and the list is still full
+            XCTAssertFalse(words.contains { $0.lowercased() == "had" }, text)
+            XCTAssertEqual(words.count, NextWordPredictor.maximumWords, text)
+        }
+    }
+
+    func test_wordJustWritten_insideAWord_isNotLeftOutOfTheList() {
+        // #given "We had ha", where the writer has typed letters of a new word
+        let text = "We had ha"
+        let model = LanguageModelFixture.scores(textBefore: text, [
+            "had": 0.3, "hat": 0.1, "hay": 0.05, "hand": 0.05, "happy": 0.04, "harm": 0.03, "half": 0.02,
+        ])
+
+        // #when predicting
+        let prediction = NextWordPredictor.predict(textBefore: text, sources: sources(languageModel: model))
+
+        // #then "had" is still offered, and the list is full
+        XCTAssertEqual(prediction?.prefix, "ha")
+        XCTAssertEqual(prediction?.words.contains("had"), true)
+        XCTAssertEqual(prediction?.words.count, NextWordPredictor.maximumWords)
+    }
+
     func test_languageModel_nearMissLeads_evenWhenManyWordsStartWithTheSlippedLetters() {
         // #given `hab` typed for `have`: plenty of words start with those letters, all unlikely here
         let text = "we hab"

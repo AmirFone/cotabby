@@ -124,6 +124,9 @@ final class SuggestionCoordinator: ObservableObject {
     /// What the spelling engine decided about a word, with its candidates and confidence, at the
     /// moment it decided. The opt-in training record listens here.
     var onSpellingDecision: ((SpellingDecisionRecord) -> Void)?
+    /// How the spelling machinery behaved around a word, for the training record: a fix that was
+    /// decided and not typed, and the writer's own history behind a decision (`TrainingNote`).
+    var onTrainingNote: ((TrainingNote) -> Void)?
     /// The words the sentence model would change in a finished sentence, each with its probability
     /// and what the gate did about it. The opt-in training record listens here.
     var onSentencePass: ((_ sentence: String, _ words: [SentencePassWord]) -> Void)?

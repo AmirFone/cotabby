@@ -61,6 +61,11 @@ enum InputMonitorAcceptTapDecision: Equatable {
 final class InputMonitor {
     var onEvent: ((CapturedInputEvent) -> Bool)?
     var onSuppressedSyntheticInput: (() -> Void)?
+    /// macOS switched one of the keyboard taps off, with why (`timeout`: Cotabby took too long
+    /// over a key; `userInput`). Until the tap is back on, which is at once, keys pass Cotabby
+    /// by: a Tab meant for the word strip goes to the app. Reported so the training record can
+    /// say how often that happens on a given Mac.
+    var onTapDisabled: ((String) -> Void)?
 
     /// Reports physical pointer-down locations from the existing listen-only tap. The Calendar AX
     /// compatibility guard uses this to pause focus-tree reads before Calendar handles its fragile
@@ -613,6 +618,7 @@ final class InputMonitor {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             CotabbyLogger.app.warning("Observer tap was disabled by system, re-enabling")
+            onTapDisabled?(type == .tapDisabledByTimeout ? "timeout" : "userInput")
             if let observerTap {
                 CGEvent.tapEnable(tap: observerTap, enable: true)
             }
@@ -738,6 +744,7 @@ final class InputMonitor {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             CotabbyLogger.app.warning("Accept tap was disabled by system, re-enabling")
+            onTapDisabled?(type == .tapDisabledByTimeout ? "timeout" : "userInput")
             if let acceptTap {
                 CGEvent.tapEnable(tap: acceptTap, enable: true)
             }

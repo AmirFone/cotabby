@@ -78,6 +78,13 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
     /// Told the field's expected text when a pick typed the word's space itself, so the word strip can
     /// keep a following period or Space from fighting it.
     var onPickAddedSpace: ((_ expectedText: String) -> Void)?
+    /// A pick from the bar that typed nothing, for the training record (`pickMiss`, like the
+    /// word strip's).
+    var onNote: ((TrainingNote) -> Void)?
+
+    /// How often, and how far apart, a pick looks at the field again before it gives up.
+    static let pickRereads = 3
+    static let pickRereadSeconds: TimeInterval = 0.06
 
     init(
         panel: any CandidateListPanelPresenting,
@@ -330,7 +337,30 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
         }
     }
 
-    private func type(choice: String, from offer: CandidateOffer, pickedRunnerUp: Bool) {
+    /// The key that picked has been taken from the app by now, so a pick that cannot be typed
+    /// is a key that did nothing. The usual reason is not that the word changed: the bar is
+    /// offered from the keys the moment a word is finished, and an app that publishes a key 30
+    /// to 400 ms late (a chat or browser window) still reads as the text before the last letter.
+    /// So the field is read again, a few times, before the pick is given up, and a pick that is
+    /// given up is written to the training record. Every try plans against the live text, so a
+    /// writer who typed on in the meantime gets nothing typed over their word.
+    private func typeAgainOrGiveUp(choice: String, from offer: CandidateOffer, pickedRunnerUp: Bool, attempt: Int) {
+        guard attempt < Self.pickRereads else {
+            CotabbyLogger.suggestion.debug("candidate commit skipped: the word to correct changed")
+            var note = TrainingNote(kind: "pickMiss", how: "wordChanged")
+            note.what = "bar"
+            note.word = choice
+            onNote?(note)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pickRereadSeconds) { [weak self] in
+            guard let self, case .idle = self.phase else { return }
+            self.focusModel.refreshNow()
+            self.type(choice: choice, from: offer, pickedRunnerUp: pickedRunnerUp, attempt: attempt + 1)
+        }
+    }
+
+    private func type(choice: String, from offer: CandidateOffer, pickedRunnerUp: Bool, attempt: Int = 0) {
         let precedingText = focusModel.snapshot.context?.precedingText ?? ""
         switch offer.source {
         case .spelling(let typo) where choice == typo:
@@ -343,7 +373,7 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
                 correctedWord: choice,
                 requiresTrailingSpace: false
             ) else {
-                CotabbyLogger.suggestion.debug("candidate commit skipped: the word to correct changed")
+                typeAgainOrGiveUp(choice: choice, from: offer, pickedRunnerUp: pickedRunnerUp, attempt: attempt)
                 return
             }
             // A word picked from the list is finished, so a mid-word pick also types the space the

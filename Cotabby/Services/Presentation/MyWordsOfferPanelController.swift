@@ -25,6 +25,9 @@ final class MyWordsOfferPanelController {
     private let model = MyWordsOfferViewModel()
     private var hideTask: Task<Void, Never>?
     private(set) var isVisible = false
+    /// An offer was made (`offered`) or answered (`added`, `declined`), for the training record:
+    /// how often the question is asked and what the writer says to it.
+    var onNote: ((TrainingNote) -> Void)?
 
     init(myWords: MyWords, secondsShown: TimeInterval = MyWordsOfferPanelController.defaultSecondsShown) {
         self.myWords = myWords
@@ -63,6 +66,7 @@ final class MyWordsOfferPanelController {
     /// (or anywhere, when nil).
     func noteCorrection(to word: String, caretRect: CGRect?) {
         guard !isVisible, let offered = myWords.noteCorrection(to: word) else { return }
+        note("offered", word: offered)
         offer(offered, caretRect: caretRect)
     }
 
@@ -94,7 +98,14 @@ final class MyWordsOfferPanelController {
         } else {
             myWords.decline(word)
         }
+        note(add ? "added" : "declined", word: word)
         hide()
+    }
+
+    private func note(_ how: String, word: String) {
+        var note = TrainingNote(kind: "myWords", how: how)
+        note.word = word
+        onNote?(note)
     }
 
     func hide() {

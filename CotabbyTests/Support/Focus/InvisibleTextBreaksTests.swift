@@ -77,13 +77,31 @@ final class InvisibleTextBreaksTests: XCTestCase {
     }
 
     func test_textWithoutInvisibleBreaks_isLeftAsItIs() {
-        // #given ordinary text with a non-breaking space and an emoji joined by a zero-width joiner
-        let field = "see you\u{00A0}soon 👩\u{200D}💻"
+        // #given ordinary text with an emoji joined by a zero-width joiner
+        let field = "see you soon 👩\u{200D}💻"
 
         // #when it is read
         let read = InvisibleTextBreaks.readable(field, joinersEndLines: true)
 
         // #then nothing changed
         XCTAssertEqual(read, field)
+    }
+
+    func test_nonBreakingSpaces_areReadAsPlainSpaces() {
+        // #given a line an editable web page ends in a non-breaking space, and the narrow kinds
+        let field = "see you\u{00A0}soon\u{202F}then\u{2007}now\u{00A0}"
+
+        // #when it is read
+        let read = InvisibleTextBreaks.readable(field, joinersEndLines: false)
+
+        // #then every one is the plain space, in the same place
+        XCTAssertEqual(read, "see you soon then now ")
+        XCTAssertEqual(read.utf16.count, field.utf16.count)
+    }
+
+    func test_typedNonBreakingSpace_isTheSpaceARead_gives() {
+        XCTAssertEqual(InvisibleTextBreaks.readable(Character("\u{00A0}")), " ")
+        XCTAssertEqual(InvisibleTextBreaks.readable(Character("a")), "a")
+        XCTAssertEqual(InvisibleTextBreaks.readable(Character("👩\u{200D}💻")), "👩\u{200D}💻")
     }
 }

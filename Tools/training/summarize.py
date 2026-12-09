@@ -102,6 +102,46 @@ def main():
             if step["kind"] == "decision" and step.get("how") == "fixed" and later and later[0].get("how") == "autoFixUndone":
                 print(f"    undone: {step['word']!r} -> {step['candidates'][:1]} (confidence {step.get('confidence')})")
 
+    # Recorded since 0.4.22: where your own history stood for a slip when it was decided, and
+    # whether the word was still being typed.
+    judged = [step for step in steps if step["kind"] == "decision"]
+    with_habit = [step for step in judged if step.get("habit")]
+    if with_habit:
+        print("  decisions on a slip you had fixed before, by where your history stood (fixed / all):")
+        for state in ("settled", "lifetime", "leads", "split"):
+            of_state = [step for step in with_habit if step["habit"] == state]
+            if of_state:
+                print(f"    {state:9}", share(sum(step.get("how") == "fixed" for step in of_state), len(of_state)))
+    mid_word = [step for step in judged if step.get("midWord")]
+    if mid_word:
+        print("  decisions made inside a word:", share(len(mid_word), len(judged)),
+              "of them fixes:", sum(step.get("how") == "fixed" for step in mid_word))
+
+    # Recorded since 0.4.22: how Cotabby's own typing went. An edit is a pick, a fix or a repair.
+    edits = [step for step in steps if step["kind"] == "edit"]
+    if edits:
+        print("\nEdits Cotabby typed, checked against the field afterwards")
+        for what in ("pick", "pickFromKeys", "fix", "repair"):
+            results = collections.Counter(step.get("how") for step in edits if step.get("what") == what)
+            if results:
+                print(f"  {what:13}", dict(results))
+        left = [step for step in edits if step.get("how") in ("repaired", "leftover")]
+        if left:
+            print("  letters left in front of the word, by app:",
+                  dict(collections.Counter(example.get("app", "?") for example in examples for step in example.get("steps") or []
+                                           if step["kind"] == "edit" and step.get("how") in ("repaired", "leftover"))))
+            waits = sorted(step.get("after", 0) for step in left)
+            print(f"  ... noticed after (ms): median {waits[len(waits) // 2]}, longest {waits[-1]}")
+    for kind, title in (("pickMiss", "Picks that typed nothing, by reason"), ("fixMiss", "Fixes decided and not typed, by reason"),
+                        ("myWords", "My Words offers"), ("tap", "Times macOS switched a keyboard tap off")):
+        counted = collections.Counter(step.get("how") for step in steps if step["kind"] == kind)
+        if counted:
+            print(f"{title}: {dict(counted)}")
+    if edits:
+        picks = sum(step.get("what") in ("pick", "pickFromKeys") for step in edits)
+        misses = sum(step["kind"] == "pickMiss" for step in steps)
+        print("  picks asked for that typed a word:", share(picks, picks + misses))
+
     changes = [change for step in steps if step["kind"] == "sentencePass" for change in step.get("changes") or []]
     actions = collections.Counter(change["action"] for change in changes)
     print("\nSentence model, per word it would change:", dict(actions))

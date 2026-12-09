@@ -259,20 +259,29 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.inserter.replacements.count, 1)
     }
 
-    func test_keyAfterAPick_endsTheCheckForLeftoverLetters() {
+    func test_keyAfterAPick_doesNotEndTheCheckForLeftoverLetters() {
         // #given a pick the app botched, and the writer already typing on
         let harness = makeHarness(precedingText: "I want to g")
         harness.note("I want to g")
         _ = harness.controller.observe(Self.key(48))
         flushMainQueue()
         _ = harness.controller.observe(CapturedInputEvent(kind: .textMutation, keyCode: 0, characters: "a", flags: []))
-        harness.focus.setPrecedingText("I want to ggo ")
 
-        // #when the field is read
+        // #when the field is read before it shows the writer's letter
+        harness.focus.setPrecedingText("I want to ggo ")
         harness.note("I want to ggo ")
 
-        // #then no repair is typed among the writer's own keys
+        // #then nothing is typed yet: the next read is the one to judge
         XCTAssertEqual(harness.inserter.replacements.count, 1)
+
+        // #when the field shows the letter too
+        harness.focus.setPrecedingText("I want to ggo a")
+        harness.note("I want to ggo a")
+
+        // #then the leftover, the word and the letter are deleted, and the word and the letter typed again
+        XCTAssertEqual(harness.inserter.replacements.count, 2)
+        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 5)
+        XCTAssertEqual(harness.inserter.replacements.last?.text, "go a")
     }
 
     func test_spaceRightAfterAPick_isSwallowed() {
@@ -510,7 +519,7 @@ final class WordPredictionControllerTests: XCTestCase {
         let harness = makeHarness(precedingText: "I saw ")
         harness.note("I saw ")
         for character in "teh " { _ = harness.controller.observe(Self.typed(String(character), keyCode: character == " " ? 49 : 0)) }
-        harness.controller.noteFixTyped(leaving: "I saw the ")
+        harness.controller.noteFixTyped("the ", replacing: "teh ", after: "I saw ")
 
         // #then a late report of the unfixed word is an earlier state, not new text
         XCTAssertTrue(harness.controller.isBehindTheKeys("I saw teh "))
@@ -1096,7 +1105,7 @@ final class WordPredictionControllerTests: XCTestCase {
 
     // MARK: - A field that is not what the strip was drawn for
 
-    func test_pickWhileTheHostHasNotPublishedTheLastKey_waits_andTypesOnceTheFieldShowsIt() {
+    func test_pickWhileTheHostHasNotPublishedTheLastKey_isTypedFromTheKeysAtOnce() {
         // #given a strip for `I want to g`, an `e` typed since, and a host that still reports the old text
         let harness = makeHarness(precedingText: "I want to g")
         harness.note("I want to g")
@@ -1107,51 +1116,48 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertTrue(harness.controller.observe(Self.key(48)))
         flushMainQueue()
 
-        // #then no letter is deleted yet: one backspace counted against the old text would take the `e`
-        XCTAssertTrue(harness.typedNothing)
-
-        // #when the host publishes the `e`
-        harness.focus.setPrecedingText("I want to ge")
-        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
-
-        // #then the pick is typed against the text the field now shows
-        XCTAssertEqual(harness.inserter.replacements.first?.deleteCount, 2)
+        // #then the pick is typed against the text the keys left, both letters deleted: one
+        // backspace counted against the old read would have taken only the `e`
+        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [2])
         XCTAssertEqual(harness.inserter.replacements.first?.text, "get ")
     }
 
-    func test_pickWhileTheHostNeverPublishesTheLastKey_typesNothing() {
-        // #given the same, and a host that never shows the `e`
+    func test_pickWhileTheHostNeverPublishedALetterTypedLongAgo_typesNothing_andTheStripGoes() {
+        // #given the same, and a host that has not shown the `e` long after it was typed: the
+        // app did something else with that key, and the field is right
         let harness = makeHarness(precedingText: "I want to g")
         harness.note("I want to g")
         _ = harness.controller.observe(Self.typed("e"))
+        RunLoop.main.run(until: Date().addingTimeInterval(1.3))
 
-        // #when Tab is pressed and the wait (1.2 s) runs out
+        // #when Tab is pressed
         _ = harness.controller.observe(Self.key(48))
-        RunLoop.main.run(until: Date().addingTimeInterval(1.6))
+        flushMainQueue()
 
-        // #then nothing was typed and the strip is gone
+        // #then nothing was typed and the strip, whose ring promised a word, is gone
         XCTAssertTrue(harness.typedNothing)
         XCTAssertTrue(harness.panel.isHidden)
     }
 
-    func test_pickWaitingForTheHost_isDroppedWhenTheWriterTypesOn() {
-        // #given a pick waiting for the host to show the last key
+    func test_pickTypedFromTheKeys_isNotTypedAgainWhenTheWriterTypesOn() {
+        // #given a pick typed while the host was behind
         let harness = makeHarness(precedingText: "I want to g")
         harness.note("I want to g")
         _ = harness.controller.observe(Self.typed("e"))
         _ = harness.controller.observe(Self.key(48))
         flushMainQueue()
 
-        // #when the writer types another letter, and the host then shows both
+        // #when the writer types the next word's first letter, and the host then shows it all
         _ = harness.controller.observe(Self.typed("t"))
-        harness.focus.setPrecedingText("I want to get")
+        harness.focus.setPrecedingText("I want to get t")
+        harness.note("I want to get t")
         RunLoop.main.run(until: Date().addingTimeInterval(0.15))
 
-        // #then the pick that was asked for before that letter is not typed over it
-        XCTAssertTrue(harness.typedNothing)
+        // #then the one pick stands, and nothing was typed over the writer's letter
+        XCTAssertEqual(harness.inserter.replacements.count, 1)
     }
 
-    func test_stripHeldBackWhileAKeyWasTyped_isNotPickedFromAgainstTheOldText() {
+    func test_stripHeldBackWhileAKeyWasTyped_isPickedFromForTheTextTheKeysLeft() {
         // #given a strip held back for the language model, a key typed during the wait, and a host
         // that still reports the text before that key
         let harness = makeHarness(precedingText: "I want to g", isLanguageModelPending: { _ in true })
@@ -1163,8 +1169,10 @@ final class WordPredictionControllerTests: XCTestCase {
         _ = harness.controller.observe(Self.key(48))
         flushMainQueue()
 
-        // #then nothing is typed
-        XCTAssertTrue(harness.typedNothing)
+        // #then whatever is typed replaces both letters the keys left, never one counted
+        // against the old read
+        XCTAssertTrue(harness.inserter.replacements.allSatisfy { $0.deleteCount == 2 })
+        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
     }
 
     func test_caretMovedWithinTheFieldSinceTheStripWasDrawn_pickTypesNothing() {
@@ -1331,7 +1339,7 @@ final class WordPredictionControllerTests: XCTestCase {
     // MARK: - Harness
 
     @MainActor
-    private struct Harness {
+    struct Harness {
         let controller: WordPredictionController
         let panel: RecordingStripPanel
         let focus: StripFocus
@@ -1348,7 +1356,7 @@ final class WordPredictionControllerTests: XCTestCase {
         }
     }
 
-    private func makeHarness(
+    func makeHarness(
         precedingText: String,
         trailingText: String = "",
         isSpellingPending: @escaping () -> Bool = { false },
@@ -1612,35 +1620,35 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.commits, 3)
     }
 
-    private func flushMainQueue() {
+    func flushMainQueue() {
         let fence = expectation(description: "flush main queue")
         DispatchQueue.main.async { fence.fulfill() }
         wait(for: [fence], timeout: 1)
     }
 
-    private static func key(_ keyCode: CGKeyCode, flags: CGEventFlags = []) -> CapturedInputEvent {
+    static func key(_ keyCode: CGKeyCode, flags: CGEventFlags = []) -> CapturedInputEvent {
         CapturedInputEvent(kind: .navigation, keyCode: keyCode, characters: "", flags: flags)
     }
 
     /// A key that types `characters`. The key code only matters for Space and the closing marks,
     /// which the controller tells apart by it; any letter can use the default.
-    private static func typed(_ characters: String, keyCode: CGKeyCode = 0) -> CapturedInputEvent {
+    static func typed(_ characters: String, keyCode: CGKeyCode = 0) -> CapturedInputEvent {
         CapturedInputEvent(kind: .textMutation, keyCode: keyCode, characters: characters, flags: [])
     }
 }
 
 @MainActor
-private final class StripCommitCounter {
+final class StripCommitCounter {
     var value = 0
 }
 
 @MainActor
-private final class LearnedSentences {
+final class LearnedSentences {
     var values: [String] = []
 }
 
 @MainActor
-private final class RecordingStripPanel: CandidateListPanelPresenting {
+final class RecordingStripPanel: CandidateListPanelPresenting {
     var onSelectIndex: ((Int) -> Void)?
     var onClickOutside: (() -> Void)?
     private(set) var isHidden = true
@@ -1668,7 +1676,7 @@ private final class RecordingStripPanel: CandidateListPanelPresenting {
 }
 
 @MainActor
-private final class StripFocus: SuggestionFocusProviding {
+final class StripFocus: SuggestionFocusProviding {
     private(set) var snapshot: FocusSnapshot
     private let subject = PassthroughSubject<FocusSnapshot, Never>()
     var snapshotPublisher: AnyPublisher<FocusSnapshot, Never> { subject.eraseToAnyPublisher() }

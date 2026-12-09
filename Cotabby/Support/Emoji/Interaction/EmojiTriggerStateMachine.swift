@@ -58,10 +58,15 @@ nonisolated struct EmojiTriggerStateMachine {
             }
             state = .idle(previousCharacter: character)
             return .ignored
-        case .backspace, .navigate, .commitKey, .escape, .focusChanged, .dismissExternally:
-            // Any non-character activity erases our knowledge of what precedes the caret, so the
-            // next `:` is treated conservatively (no boundary) unless a fresh character re-establishes
-            // one.
+        case .backspace, .navigate:
+            // A deleted character or a moved caret leaves the caret after text this machine has
+            // not seen, most often inside or at the end of a word. The next `:` is then no
+            // boundary until a typed character says so again. It used to count as one (nil reads
+            // as "start of the field"): `meet`, Backspace, `:` opened the picker at `mee:`, and
+            // the Tab meant for the word strip typed an emoji.
+            state = .idle(previousCharacter: Self.unknownCharacter)
+            return .ignored
+        case .commitKey, .escape, .focusChanged, .dismissExternally:
             state = .idle(previousCharacter: nil)
             return .ignored
         }
@@ -134,6 +139,9 @@ nonisolated struct EmojiTriggerStateMachine {
     // MARK: - Trigger rules
 
     private static let trigger: Character = ":"
+
+    /// Stands for "some character this machine did not see": never whitespace, so never a boundary.
+    private static let unknownCharacter: Character = "\u{FFFD}"
 
     /// A capture may only begin at a word boundary: the start of the field (no known preceding
     /// character) or immediately after whitespace. This keeps `http://`, `12:30`, and `foo::bar`

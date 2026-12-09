@@ -163,7 +163,12 @@ nonisolated enum NextWordPredictor {
                 by: languageModel, tableScores: scores, typed: (prefix, withheld),
                 fuzzyWords: withNearMisses(fuzzyWords, prefix: prefix, sources: sources), mix: sources.mix
             )
+            // The word just written goes before the list is cut to five, not after (`prediction`
+            // drops it too): the model likes to repeat it, and cut first, the strip showed four
+            // words with a fifth one ranked and ready.
+            let written = wordJustWritten(parsed: parsed, textBefore: textBefore)
             let ranked = wordsRanked(withWritersHabits(candidates, prefix: prefix, context: inputs.context, sources: sources))
+                .filter { $0.lowercased() != written }
             let words = inPreferredSpelling(ranked, withheld: withheld, sources: sources)
             return prediction(words, parsed: parsed, textBefore: textBefore, usualCapitals: sources.usualCapitals) {
                 languageModel.display(of: $0) ?? sources.usualCapitals($0)
@@ -296,6 +301,13 @@ nonisolated enum NextWordPredictor {
         return Array(spellings.preferring(words).filter { $0 != withheld }.prefix(maximumWords))
     }
 
+    /// The word that ends `textBefore`, in lowercase, when no letter of a new word has been typed;
+    /// nil inside a word.
+    private static func wordJustWritten(parsed: Parsed, textBefore: String) -> String? {
+        guard parsed.prefix.isEmpty, let justWritten = lastWords(of: Substring(textBefore), count: 1).last else { return nil }
+        return justWritten.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.symbols))
+    }
+
     /// The list as it is shown: recased for where the word will land. Nil for an empty list.
     ///
     /// - Parameters:
@@ -312,8 +324,7 @@ nonisolated enum NextWordPredictor {
         // model likes to repeat it, most of all after a slash (`read/` got `read` back as its
         // second suggestion), and a writer who does mean `had had` types three letters.
         var words = words
-        if parsed.prefix.isEmpty, let justWritten = lastWords(of: Substring(textBefore), count: 1).last {
-            let written = justWritten.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.symbols))
+        if let written = wordJustWritten(parsed: parsed, textBefore: textBefore) {
             words.removeAll { $0.lowercased() == written }
         }
         guard !words.isEmpty else { return nil }

@@ -43,6 +43,9 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
     case sentencePass(sentence: String, words: [SentencePassWord])
     /// Which build and models produced the events that follow, written once per launch.
     case session(version: String, stripModel: String?, hasSentenceModel: Bool, memoryGB: Int? = nil)
+    /// Something that went right or wrong around a word that none of the above says: whether an
+    /// edit Cotabby typed landed, why a pick typed nothing, why a fix was not made.
+    case note(TrainingNote)
 
     /// The event as the JSON object written to the file.
     var json: [String: Any] {
@@ -58,6 +61,10 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
                 "candidates": record.candidates.map { ["term": $0.term, "score": $0.score] as [String: Any] }
             ]
             if let confidence = record.confidence { object["confidence"] = confidence }
+            if let habit = record.habit { object["habit"] = habit }
+            if let uses = record.uses { object["uses"] = uses }
+            if let rival = record.rival { object["rival"] = rival }
+            if record.midWord { object["midWord"] = true }
             return object
         case let .strip(use):
             var object: [String: Any] = [
@@ -87,6 +94,8 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
             var object = ["event": "word", "how": how, "typed": typed, "final": final]
             if let offered { object["offered"] = offered }
             return object
+        case let .note(note):
+            return note.json
         case let .sentenceFix(original, corrected, kept):
             return ["event": "sentenceFix", "original": original, "corrected": corrected, "kept": kept]
         }
@@ -118,6 +127,8 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
             )
         case "word", "sentenceFix":
             return outcome(from: json)
+        case "note":
+            return TrainingNote(json: json).map(TrainingLogEvent.note)
         default:
             return nil
         }
@@ -161,10 +172,15 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
             guard let term = entry["term"] as? String else { return nil }
             return .init(term: term, score: (entry["score"] as? NSNumber)?.doubleValue ?? 0)
         }
-        return SpellingDecisionRecord(
+        var record = SpellingDecisionRecord(
             typed: typed, action: action, candidates: candidates,
             confidence: (json["confidence"] as? NSNumber)?.doubleValue, before: json["before"] as? String ?? ""
         )
+        record.habit = json["habit"] as? String
+        record.uses = json["uses"] as? Int
+        record.rival = json["rival"] as? Int
+        record.midWord = json["midWord"] as? Bool ?? false
+        return record
     }
 
     /// The two events that say what became of a fix: one word's, or a whole sentence's.
@@ -177,6 +193,83 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
         guard let original = json["original"] as? String, let corrected = json["corrected"] as? String,
               let kept = json["kept"] as? Bool else { return nil }
         return .sentenceFix(original: original, corrected: corrected, kept: kept)
+    }
+}
+
+/// One thing that happened around a word and is not the word's outcome: the part of the record
+/// that says how Cotabby's own machinery behaved.
+///
+/// Why this exists: the record used to hold what was decided and what the writer ended up with,
+/// and nothing about what happened in between. "A fix was made" did not say whether its keys
+/// landed, so a fix that left a letter in front of the word (`tThey`) could only be guessed at
+/// from the next word's record. "No pick" did not tell a writer who typed the word out from one
+/// whose Tab was taken and came to nothing. And why the same slip was fixed one hour and only
+/// offered the next was nowhere. Each of those is one note here, written when it happens.
+///
+/// What a note holds: a kind, a short code for what happened, the word it is about, the
+/// sentence so far (so it can be placed in its sentence, like a decision), and a few small
+/// numbers. Never more text than the events around it already hold, and no time of day.
+///
+/// The kinds, and `how` for each:
+/// - `edit`: an edit Cotabby typed blind was checked against the field. `landed`, `repaired`
+///   (letters were left in front of the word and it was typed again), `leftover` (the same,
+///   not repaired), `other` (the field holds something else) or `unverified` (no read could
+///   say). `what` is `pick`, `pickFromKeys`, `fix` or `repair`; `left` the characters left
+///   standing; `keys` what the writer had typed since; `after` the milliseconds from the edit.
+/// - `pickMiss`: the writer picked a word and nothing was typed. `how` is the reason
+///   (`fieldChanged`, `wordGone`, `hostNeverCaughtUp`, `caretInsideWord`, `editInFlight`,
+///   `keyFollowed`, `uncountable`, `notTyped`).
+/// - `fixMiss`: a fix was decided and not typed. `targetChanged` (the word was no longer what
+///   the field held), `writerTypedOn` (keys had been heard that the field did not show yet),
+///   `notTyped` (the keys could not be sent).
+/// - `habit`: the writer's own history for a slip, at the moment the engine decided about it.
+///   `how` is `settled` (their last fixes agree, so it is made for them), `lifetime` (made for
+///   them on the count of all their fixes), `leads` (shown first, not made) or `split` (they
+///   fix it two ways). `uses` and `rival` are how often they made the first and the second fix.
+/// - `myWords`: a word was offered for the writer's word list (`offered`), added (`added`) or
+///   turned down (`declined`).
+/// - `tap`: macOS switched a keyboard tap off (`timeout`: Cotabby answered a key too slowly;
+///   `userInput`), and keys went past Cotabby until it was back on.
+nonisolated struct TrainingNote: Equatable, Sendable {
+    let kind: String
+    var how: String
+    var word = ""
+    /// The sentence so far, before the word.
+    var before = ""
+    var what: String?
+    var left: Int?
+    var keys: Int?
+    var after: Int?
+    var uses: Int?
+    var rival: Int?
+
+    init(kind: String, how: String) {
+        self.kind = kind
+        self.how = how
+    }
+
+    var json: [String: Any] {
+        var object: [String: Any] = ["event": "note", "kind": kind, "how": how]
+        if !word.isEmpty { object["word"] = word }
+        if !before.isEmpty { object["before"] = before }
+        if let what { object["what"] = what }
+        for (name, value) in [("left", left), ("keys", keys), ("after", after), ("uses", uses), ("rival", rival)] {
+            if let value { object[name] = value }
+        }
+        return object
+    }
+
+    init?(json: [String: Any]) {
+        guard let kind = json["kind"] as? String, let how = json["how"] as? String else { return nil }
+        self.init(kind: kind, how: how)
+        word = json["word"] as? String ?? ""
+        before = json["before"] as? String ?? ""
+        what = json["what"] as? String
+        left = json["left"] as? Int
+        keys = json["keys"] as? Int
+        after = json["after"] as? Int
+        uses = json["uses"] as? Int
+        rival = json["rival"] as? Int
     }
 }
 
@@ -199,6 +292,17 @@ nonisolated struct SpellingDecisionRecord: Equatable, Sendable {
     let confidence: Double?
     /// The sentence so far, before the word.
     let before: String
+    /// Where the writer's own history stood for this slip when it was decided: `settled`,
+    /// `lifetime`, `leads` or `split` (`TypoGateInputs.habit`), with how often they had made
+    /// their first and second fix for it. Nil for a slip they had never fixed. With these, "why
+    /// was the same slip fixed one hour and only offered the next" can be read off the record.
+    var habit: String?
+    var uses: Int?
+    var rival: Int?
+    /// True when the word was judged while it was still being typed, false at the space after
+    /// it. The two behave very differently (a fix inside a word is undone far more often), and
+    /// until this was written they could only be told apart by guessing from the text.
+    var midWord = false
 
     static let maximumCandidates = 5
 }
@@ -259,7 +363,8 @@ nonisolated struct TrainingExample: Codable, Equatable, Sendable {
     struct Step: Codable, Equatable, Sendable {
         /// `strip` (what the word strip showed for a word), `decision` (what the spelling engine
         /// decided), `outcome` (what became of a word), `sentencePass` (what the sentence model
-        /// would change and how sure it was), `sentenceFix` (a fix to the whole sentence).
+        /// would change and how sure it was), `sentenceFix` (a fix to the whole sentence), or
+        /// the kind of a `TrainingNote` (how Cotabby's own machinery behaved around the word).
         let kind: String
         /// Milliseconds since the first step of this example; nil for events from before timing
         /// was recorded or from another launch.
@@ -301,6 +406,18 @@ nonisolated struct TrainingExample: Codable, Equatable, Sendable {
         /// `sentencePass`: each word the model would change, its probability, and whether it was
         /// `fixed`, `asked` about, or `left`.
         var changes: [SentencePassWord]?
+        /// The steps written from a `TrainingNote` (`edit`, `pickMiss`, `fixMiss`, `habit`,
+        /// `myWords`, `tap`) carry what happened in `how` and these, as that type describes them.
+        var what: String?
+        /// `decision`: where the writer's own history stood for the slip (`settled`, `lifetime`,
+        /// `leads`, `split`; with `uses` and `rival`), and true when it was judged mid-word.
+        var habit: String?
+        var midWord: Bool?
+        var left: Int?
+        var keys: Int?
+        var after: Int?
+        var uses: Int?
+        var rival: Int?
     }
 
     /// Which build and models wrote the example.
@@ -374,6 +491,8 @@ nonisolated enum TrainingExampleBuilder {
                 assembly.pendingDetails.append(Detail(decision: record, place: place))
             case let .strip(use):
                 assembly.pendingDetails.append(Detail(strip: use, place: place))
+            case let .note(note):
+                assembly.pendingDetails.append(Detail(note: note, place: place))
             case let .sentencePass(sentence, words):
                 assembly.pendingDetails.append(Detail(pass: SentencePass(sentence: sentence, words: words), place: place))
             case let .session(version, stripModel, hasSentenceModel, memoryGB):
@@ -545,6 +664,7 @@ nonisolated enum TrainingExampleBuilder {
         var decision: SpellingDecisionRecord?
         var strip: StripUse?
         var pass: SentencePass?
+        var note: TrainingNote?
         let place: Place
         var sentencesSeen = 0
 
@@ -563,10 +683,15 @@ nonisolated enum TrainingExampleBuilder {
             self.place = place
         }
 
-        var scope: String { pass != nil ? "sentencePass" : strip != nil ? "strip" : "decision" }
+        init(note: TrainingNote, place: Place) {
+            self.note = note
+            self.place = place
+        }
 
-        var before: String { decision?.before ?? strip?.before ?? "" }
-        var word: String { decision?.typed ?? strip?.word ?? "" }
+        var scope: String { pass != nil ? "sentencePass" : strip != nil ? "strip" : note != nil ? "note" : "decision" }
+
+        var before: String { decision?.before ?? strip?.before ?? note?.before ?? "" }
+        var word: String { decision?.typed ?? strip?.word ?? note?.word ?? "" }
         /// The word as typed, and what it may have become by the time the sentence was written.
         var forms: [String] { [word] + (decision?.candidates.map(\.term) ?? []) }
     }
@@ -613,6 +738,16 @@ nonisolated enum TrainingExampleBuilder {
             final = detail.pass?.sentence ?? detail.word
             details = [detail]
             looseScope = detail.scope
+        }
+
+        /// How many words stood before `word` in the sentence when it was typed, from the step
+        /// recorded for it, or nil when there is none. A fixed word is often one the sentence
+        /// holds more than once (`the cat said teh dog`), and without its place the misspelling
+        /// was put back over the first one: the exported pair then taught a model to "fix" a
+        /// word that was typed right, and the real slip was gone from its input.
+        func place(of word: WordEvent) -> Int? {
+            details.compactMap(\.decision).first { $0.typed.caseInsensitiveCompare(word.typed) == .orderedSame }
+                .map { TrainingExampleBuilder.words(of: $0.before).count }
         }
 
         /// True when `detail` was recorded while this sentence was being written: the sentence so
@@ -669,7 +804,7 @@ nonisolated enum TrainingExampleBuilder {
                         rejected.append(.init(typed: word.typed, fix: word.offered, how: "autoFix"))
                     }
                     accepted.append(.init(typed: word.typed, fix: word.final, how: Self.acceptedHow(word.how)))
-                    if !isLoose, let range = TrainingExampleBuilder.wholeWordRange(of: word.final, in: typed) {
+                    if !isLoose, let range = TrainingExampleBuilder.wholeWordRange(of: word.final, in: typed, nearWord: place(of: word)) {
                         // The word goes back as it was typed, under the capital it stands with.
                         let startsCapital = typed[range].first?.isUppercase == true && word.final.first?.isUppercase != true
                         let asTyped = startsCapital ? word.typed.prefix(1).uppercased() + word.typed.dropFirst() : word.typed
@@ -735,6 +870,22 @@ nonisolated enum TrainingExampleBuilder {
                     step.candidates = decision.candidates.map(\.term)
                     step.scores = decision.candidates.map(\.score)
                     step.confidence = decision.confidence
+                    step.habit = decision.habit
+                    step.uses = decision.uses
+                    step.rival = decision.rival
+                    step.midWord = decision.midWord ? true : nil
+                    placed.append((detail.place, step))
+                } else if let note = detail.note {
+                    var step = TrainingExample.Step(kind: note.kind)
+                    step.before = note.before.isEmpty ? nil : note.before
+                    step.word = note.word.isEmpty ? nil : note.word
+                    step.how = note.how
+                    step.what = note.what
+                    step.left = note.left
+                    step.keys = note.keys
+                    step.after = note.after
+                    step.uses = note.uses
+                    step.rival = note.rival
                     placed.append((detail.place, step))
                 } else if let pass = detail.pass {
                     var step = TrainingExample.Step(kind: "sentencePass")
@@ -812,16 +963,26 @@ nonisolated enum TrainingExampleBuilder {
     /// is not found inside `other`. `word` may itself be two words (`next door`). Capitals are
     /// not compared: a fix is recorded as the engine made it (`the`) and stands in the sentence
     /// as the writer's capitals left it (`The`).
-    private static func wholeWordRange(of word: String, in text: String) -> Range<String.Index>? {
+    /// Where `word` stands in `text` as a whole word: the first such place, or with `nearWord`
+    /// (how many words stand before the one meant) the place closest to it.
+    private static func wholeWordRange(of word: String, in text: String, nearWord: Int? = nil) -> Range<String.Index>? {
         guard !word.isEmpty else { return nil }
+        var found: [Range<String.Index>] = []
         var searchStart = text.startIndex
         while let range = text.range(of: word, options: .caseInsensitive, range: searchStart..<text.endIndex) {
             let before = range.lowerBound == text.startIndex ? nil : text[text.index(before: range.lowerBound)]
             let after = range.upperBound == text.endIndex ? nil : text[range.upperBound]
-            if !isWordCharacter(before), !isWordCharacter(after) { return range }
+            if !isWordCharacter(before), !isWordCharacter(after) {
+                guard nearWord != nil else { return range }
+                found.append(range)
+            }
             searchStart = text.index(after: range.lowerBound)
         }
-        return nil
+        guard let nearWord, found.count > 1 else { return found.first }
+        return found.min { one, other in
+            abs(words(of: String(text[..<one.lowerBound])).count - nearWord)
+                < abs(words(of: String(text[..<other.lowerBound])).count - nearWord)
+        }
     }
 
     private static func isWordCharacter(_ character: Character?) -> Bool {

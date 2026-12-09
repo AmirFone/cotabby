@@ -45,6 +45,8 @@ nonisolated struct AutoFixOutcomeTracker {
 
     /// Fixes waiting for a verdict; a writer rarely has more than one or two in flight.
     static let maximumPending = 4
+    /// As many closing marks as the spelling check itself steps over after a word.
+    static let mostMarksAfterAWord = 3
 
     private var pending: [Pending] = []
 
@@ -54,9 +56,18 @@ nonisolated struct AutoFixOutcomeTracker {
     /// the space that triggered it.
     /// Capitalization fixes (`it` → `It`) are not tracked: the words match without case, so the fix
     /// would read as undone the moment it landed.
+    ///
+    /// A fix is also made before a comma or a period (`teh. `), and the marks stay where they
+    /// are. They are stepped over here like the space: looking for the word right before the
+    /// space found `eh.`, the fix was never tracked, and undoing it taught nothing.
     mutating func noteAutoFix(typo: String, fix: String, precedingText: String, field: UInt64 = 0) {
         guard typo.lowercased() != fix.lowercased() else { return }
-        let trimmed = precedingText.reversed().drop { $0.isWhitespace }
+        var trimmed = precedingText.reversed().drop { $0.isWhitespace }
+        var marks = 0
+        while marks < Self.mostMarksAfterAWord, let mark = trimmed.first, CurrentWordExtractor.trailingPunctuation.contains(mark) {
+            trimmed = trimmed.dropFirst()
+            marks += 1
+        }
         let word = String(trimmed.prefix(typo.count).reversed())
         guard word.caseInsensitiveCompare(typo) == .orderedSame else { return }
         let textBefore = String(trimmed.dropFirst(typo.count).reversed())
@@ -77,7 +88,8 @@ nonisolated struct AutoFixOutcomeTracker {
             let rest = precedingText.dropFirst(item.textBefore.count)
             let word = rest.prefix { $0.isLetter || $0 == "'" || $0 == "’" }
             let after = rest.dropFirst(word.count)
-            return word.lowercased() == item.typo && !after.isEmpty && after.allSatisfy(\.isWhitespace)
+            return word.lowercased() == item.typo && !after.isEmpty
+                && after.allSatisfy { $0.isWhitespace || CurrentWordExtractor.trailingPunctuation.contains($0) }
         }
     }
 

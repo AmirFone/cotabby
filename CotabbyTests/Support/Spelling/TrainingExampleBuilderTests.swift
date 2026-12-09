@@ -516,4 +516,39 @@ final class TrainingExampleBuilderTests: XCTestCase {
         XCTAssertEqual(examples.count, 1)
         XCTAssertEqual(examples.first?.steps?.map(\.kind), ["sentencePass"])
     }
+
+    // MARK: - A fixed word the sentence holds more than once
+
+    func test_fixedWordThatStandsTwice_goesBackWhereItWasTyped() throws {
+        // #given `the cat said teh dog`: the slip was the second `the`, as its decision step says
+        let decision = SpellingDecisionRecord(
+            typed: "teh", action: "fixed", candidates: [.init(term: "the", score: 1.4)], confidence: 0.97, before: "The cat said"
+        )
+        let lines = [
+            line(.decision(decision), 1, ms: 0),
+            line(.word(how: "autoFixKept", typed: "teh", final: "the", offered: nil), 2, ms: 300),
+            line(.sentence(text: "The cat said the dog was out.", day: day), 3, ms: 2_000),
+        ]
+
+        // #when the examples are built
+        let example = try XCTUnwrap(TrainingExampleBuilder.examples(fromLines: lines).first)
+
+        // #then the misspelling is back at its own place, and the first `The` is as typed
+        XCTAssertEqual(example.typed, "The cat said teh dog was out.")
+        XCTAssertEqual(example.final, "The cat said the dog was out.")
+    }
+
+    func test_fixedWordThatStandsTwice_withoutAStep_goesBackAtTheFirstPlace() {
+        // #given the same fix with no decision step to place it
+        let events: [TrainingLogEvent] = [
+            .word(how: "autoFixKept", typed: "teh", final: "the", offered: nil),
+            .sentence(text: "I saw the cat and the dog.", day: day)
+        ]
+
+        // #when the examples are built
+        let example = TrainingExampleBuilder.examples(from: events).first
+
+        // #then the first place is used, as before
+        XCTAssertEqual(example?.typed, "I saw teh cat and the dog.")
+    }
 }

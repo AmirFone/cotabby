@@ -131,7 +131,9 @@ final class MacroTriggerStateMachineTests: XCTestCase {
     }
 
     func test_nonCharacterInputsWhileIdle_areIgnoredAndClearBoundaryMemory() {
-        let inputs: [MacroTriggerInput] = [.backspace, .commitKey, .escape, .navigate, .focusChanged, .dismissExternally]
+        // Backspace and the arrows are not here: they leave the caret after text nobody typed just
+        // now, and the next `/` is then no boundary (see the tests at the end of this file).
+        let inputs: [MacroTriggerInput] = [.commitKey, .escape, .focusChanged, .dismissExternally]
         for input in inputs {
             var sut = MacroTriggerStateMachine()
             _ = sut.reduce(.character("x"), hasInsertableResult: false)
@@ -158,5 +160,36 @@ final class MacroTriggerStateMachineTests: XCTestCase {
             XCTAssertFalse(output.consumesKey, "input \(input) must reach the focused app")
             XCTAssertFalse(sut.isCapturing)
         }
+    }
+
+    func test_slashRightAfterBackspaceOrArrow_doesNotOpenInsideAWord() {
+        let inputs: [MacroTriggerInput] = [.backspace, .navigate]
+        for input in inputs {
+            // #given `and`, then a Backspace or an arrow
+            var sut = MacroTriggerStateMachine()
+            for character in "and" { _ = sut.reduce(.character(character), hasInsertableResult: false) }
+            _ = sut.reduce(input, hasInsertableResult: false)
+
+            // #when a slash is typed there
+            let output = sut.reduce(.character("/"), hasInsertableResult: false)
+
+            // #then no macro capture starts
+            XCTAssertEqual(output, .ignored, "a slash after \(input) must not open a macro")
+            XCTAssertFalse(sut.isCapturing)
+        }
+    }
+
+    func test_slashAfterBackspaceThenASpace_opensAgain() {
+        // #given a Backspace, then a space
+        var sut = MacroTriggerStateMachine()
+        _ = sut.reduce(.character("a"), hasInsertableResult: false)
+        _ = sut.reduce(.backspace, hasInsertableResult: false)
+        _ = sut.reduce(.character(" "), hasInsertableResult: false)
+
+        // #when a slash follows
+        let output = sut.reduce(.character("/"), hasInsertableResult: false)
+
+        // #then the capture opens
+        XCTAssertEqual(output.actions, [.open])
     }
 }

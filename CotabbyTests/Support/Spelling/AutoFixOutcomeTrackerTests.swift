@@ -218,4 +218,59 @@ final class SentenceFixOutcomeTrackerTests: XCTestCase {
         XCTAssertFalse(tracker.isAwaitingFix(in: "I know which one and wich ", field: 7))
         XCTAssertFalse(tracker.isAwaitingFix(in: "I know wich ", field: 8))
     }
+
+    // MARK: - A fix made before a comma or a period
+
+    func test_fixBeforeAPeriod_isTrackedAndConfirmed() {
+        // #given `teh. ` fixed to `the. `: the period stays where it is
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw teh. ")
+
+        // #then the fix is waited for, and typing on confirms it
+        XCTAssertEqual(tracker.pendingCount, 1)
+        XCTAssertEqual(tracker.observe("I saw the. "), [])
+        XCTAssertEqual(tracker.observe("I saw the. Then we "), [.init(kind: .confirmed, typo: "teh", fix: "the")])
+    }
+
+    func test_fixBeforeAComma_undone_isReportedAsReverted() {
+        // #given a fix before a comma that the field has shown
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "wich", fix: "which", precedingText: "the one wich, ")
+        XCTAssertEqual(tracker.observe("the one which, "), [])
+
+        // #when the writer undoes it
+        let outcomes = tracker.observe("the one wich, ")
+
+        // #then the undo is learned from
+        XCTAssertEqual(outcomes, [.init(kind: .reverted, typo: "wich", fix: "which")])
+    }
+
+    func test_fixBeforeSeveralMarks_isTracked() {
+        // #given a fix in front of a closing quote and a period
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "he said \"teh\". ")
+
+        // #then it is waited for
+        XCTAssertEqual(tracker.pendingCount, 1)
+    }
+
+    func test_wordThatIsNotTheSlip_isStillNotTracked() {
+        // #given text that does not end in the slip at all
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw them. ")
+
+        // #then nothing is waited for
+        XCTAssertEqual(tracker.pendingCount, 0)
+    }
+
+    func test_fixBeforeAPeriodOnItsWay_isAwaited() {
+        // #given a fix typed for `wich.`, which no read of the field has shown yet
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "wich", fix: "which", precedingText: "I know wich. ", field: 7)
+
+        // #then the app's late report of the unfixed word and its period is recognized, and not
+        // fixed a second time
+        XCTAssertTrue(tracker.isAwaitingFix(in: "I know wich. ", field: 7))
+        XCTAssertFalse(tracker.isAwaitingFix(in: "I know wich. Then ", field: 7))
+    }
 }

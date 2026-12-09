@@ -15,6 +15,14 @@ final class PersonalCorrectionMemory {
     static let defaultsKey = "cotabbyPersonalCorrections"
     static let keptDefaultsKey = "cotabbyKeptWords"
     static let standingDefaultsKey = "cotabbyWordsLeftStanding"
+    static let recentDefaultsKey = "cotabbyRecentCorrections"
+    /// How many of the last outcomes of a slip are remembered in order. A slip is settled when
+    /// all of them made the same fix (`settledFix`).
+    static let recentOutcomesKept = 3
+    /// The longest slip that can be settled. Short words are where this matters and where it
+    /// was measured: a slip has to come back several times to settle, and in two recorded weeks
+    /// only slips of up to five letters did.
+    static let longestSettledSlip = 5
     /// A flagged word left standing in this many finished lines is the writer's own word (see
     /// `recordLeftStanding`).
     static let linesBeforeAWordIsKept = 3
@@ -28,6 +36,9 @@ final class PersonalCorrectionMemory {
     private var kept: [String]
     /// How many finished lines each flagged word was left standing in, for words not yet kept.
     private var leftStanding: [String: Int]
+    /// The last outcomes of each slip, oldest first: the word it was fixed to, or "" for an
+    /// automatic fix the writer undid or changed (`settledFix`).
+    private var recent: [String: [String]]
 
     init(userDefaults: UserDefaults = .standard) {
         self.userDefaults = userDefaults
@@ -35,6 +46,7 @@ final class PersonalCorrectionMemory {
         insertionOrder = Array(entries.keys)
         kept = userDefaults.stringArray(forKey: Self.keptDefaultsKey) ?? []
         leftStanding = userDefaults.dictionary(forKey: Self.standingDefaultsKey) as? [String: Int] ?? [:]
+        recent = userDefaults.dictionary(forKey: Self.recentDefaultsKey) as? [String: [String]] ?? [:]
     }
 
     /// Main-actor stores deallocated inside app-hosted tests need a nonisolated deinit; see
@@ -64,11 +76,48 @@ final class PersonalCorrectionMemory {
             insertionOrder.append(key)
         }
         entries[key, default: [:]][value, default: 0] += 1
+        noteOutcome(value, of: key)
         while entries.count > Self.maximumTypos, let oldest = insertionOrder.first {
             insertionOrder.removeFirst()
             entries.removeValue(forKey: oldest)
+            recent.removeValue(forKey: oldest)
         }
         userDefaults.set(entries, forKey: Self.defaultsKey)
+        userDefaults.set(recent, forKey: Self.recentDefaultsKey)
+    }
+
+    /// The fix the writer's last three outcomes for a short slip all made, or nil when there
+    /// are fewer, they differ, or one of them was a fix the writer did not keep.
+    ///
+    /// Why this exists next to the counts: the counts never forget, and that is the wrong
+    /// memory for "what does this writer mean by this slip now". On a recorded day one slip was
+    /// decided 155 times; the writer ended on the same word all 90 times the outcome is known,
+    /// and still got the bar for 81 of them, in runs of up to 35 in a row. The count of their
+    /// fix had been halved by one undo (`demoteHabit`), the count of the slip's other reading
+    /// had been run up weeks earlier by wrong automatic fixes that were typed past, and the
+    /// rule that a habit must outnumber its rival four to one then needed dozens of picks to
+    /// be true again. Each of those picks said the same thing, and none was heard.
+    ///
+    /// So the last three outcomes are kept in order and asked first. Replayed over two recorded
+    /// weeks, "the last three made the same fix" would have made 229 fixes that were only
+    /// offered; of the 104 whose outcome is known, 98 were the word the writer ended on. It was
+    /// compared with a longer memory that allows one exception (more fixes, as many wrong) and
+    /// with two outcomes (more wrong). And it stops by itself: an undone fix is an outcome too,
+    /// so one undo takes the slip back to asking until the writer has chosen the same word
+    /// three times running again.
+    func settledFix(for typo: String) -> String? {
+        let key = typo.lowercased()
+        guard key.count <= Self.longestSettledSlip, let outcomes = recent[key],
+              outcomes.count == Self.recentOutcomesKept, let fix = outcomes.first, fix != Self.rejected,
+              outcomes.allSatisfy({ $0 == fix }) else { return nil }
+        return fix
+    }
+
+    /// The mark for an automatic fix the writer did not keep. No fix is the empty word.
+    private static let rejected = ""
+
+    private func noteOutcome(_ outcome: String, of key: String) {
+        recent[key] = Array(((recent[key] ?? []) + [outcome]).suffix(Self.recentOutcomesKept))
     }
 
     /// The writer undid an automatic fix, or changed it into another word. Returns true when that
@@ -92,6 +141,13 @@ final class PersonalCorrectionMemory {
     @discardableResult
     func demoteHabit(typo: String, fix: String) -> Bool {
         let key = typo.lowercased(), value = fix.lowercased()
+        // Whatever the counts say, the fix was just not kept: that is the newest outcome of
+        // the slip (`settledFix`). Only for a slip with fixes on record; a guess undone once
+        // makes the word kept instead, and needs no history.
+        if entries[key] != nil {
+            noteOutcome(Self.rejected, of: key)
+            userDefaults.set(recent, forKey: Self.recentDefaultsKey)
+        }
         guard let count = entries[key]?[value], count >= SpellingCandidateRanker.habitAutoCount else { return false }
         entries[key]?[value] = count >= Self.longStandingHabitCount ? count / 2 : SpellingCandidateRanker.habitLeadCount
         userDefaults.set(entries, forKey: Self.defaultsKey)
@@ -192,6 +248,8 @@ final class PersonalCorrectionMemory {
         insertionOrder = []
         kept = []
         leftStanding = [:]
+        recent = [:]
+        userDefaults.removeObject(forKey: Self.recentDefaultsKey)
         userDefaults.removeObject(forKey: Self.defaultsKey)
         userDefaults.removeObject(forKey: Self.keptDefaultsKey)
         userDefaults.removeObject(forKey: Self.standingDefaultsKey)

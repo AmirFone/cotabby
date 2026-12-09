@@ -41,9 +41,11 @@ import Logging
 ///   already there provides.
 /// - A pick acts only when the field holds the text the strip was drawn for (`textToReplace`).
 ///   Accessibility reports a key some time after it was typed (30–400 ms in Chromium and Electron
-///   apps), so a read can be older than the strip. `keys` follows the keys themselves, and
-///   a re-read that disagrees with it drops the pick instead of counting backspaces against text
-///   the field no longer holds.
+///   apps), so a read can be older than the strip. `keys` follows the keys themselves: a field
+///   that is only behind them gets the pick typed from the keys, and one that holds other text
+///   gets none, instead of backspaces counted against text the field no longer holds.
+/// - Every blind edit is checked against the field afterwards, and one that left letters behind
+///   is put right (`checksLastEdit`).
 /// - What is remembered about a text belongs to the field it was read in (`enterField`): Escape, a
 ///   strip held back, a picked space and the line Return would learn all end with their field.
 ///
@@ -72,6 +74,38 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private struct PendingDecision {
         let keyCode: CGKeyCode
         let consume: Bool
+    }
+
+    /// A blind edit waiting to be checked against the field.
+    private struct EditToCheck {
+        let pick: PickLeftover.Pick
+        /// `pick`, `pickFromKeys`, `fix` or `repair`, for the training record.
+        let what: String
+        let typedAt: UInt64
+        /// Reads so far that showed the edit without the writer's last keys.
+        var readsOnItsWay = 0
+
+        /// A repair is checked and never repaired again: two edits that both went wrong are a
+        /// field Cotabby does not understand, and a third would be a loop.
+        var isRepair: Bool { what == "repair" }
+    }
+
+    /// Why a pick the writer asked for typed nothing. The raw values go to the training record.
+    private enum PickMiss: String {
+        /// The strip no longer listed the word when the pick ran.
+        case wordGone
+        /// The field read as text the keys did not leave, twice.
+        case fieldChanged
+        /// The field still lacks letters typed long ago: the app did something else with them.
+        case hostNeverCaughtUp
+        case caretInsideWord
+        /// The letters to delete take a number of Backspaces that depends on the app.
+        case uncountable
+        /// Another edit of Cotabby's own was still landing, also on the second try.
+        case editInFlight
+        case notTyped
+        /// The writer typed on while the pick waited for its second try.
+        case keyFollowed
     }
 
     /// One text field, by the two things that name it. Neither is reliable alone (see
@@ -124,9 +158,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// as soon as the strip shows different words.
     private(set) var arrowedSlot: Int?
     private var pendingDecision: PendingDecision?
-    /// What the last pick was meant to leave in the field, until the field has been read once
-    /// after it or a key is pressed (`PickLeftover`).
-    private var pickToCheck: PickLeftover.Pick?
+    /// The last edit typed blind (a pick, an automatic fix, a repair of one), until a read of the
+    /// field has said whether it landed (`checksLastEdit`).
+    private var editToCheck: EditToCheck?
     /// The focus provider's count of reads the app left unanswered, as last carried into the
     /// record of a word (`StripUse.Timing.missed`).
     private var unansweredReadsNoted = 0
@@ -154,6 +188,10 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// Uptime of the last key seen, kept (the one above is used up by the strip it times): how
     /// long ago the writer typed decides whether a field that lacks the last keys is only late.
     private var lastKeyUptimeForLag: UInt64?
+    /// Uptime of the last key that went on to the app and changed the text. Unlike the one
+    /// above it does not move with the key that picks, so a pick can ask how long the app has
+    /// had to show the letters before it.
+    private var lastTypingKeyUptime: UInt64?
     /// The text before the caret that the strip on screen was predicted for. It can be a key ahead
     /// of `lastNotedText` (see `predictAhead`); a redraw must predict for the same text.
     private var shownText = ""
@@ -161,9 +199,16 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private var awaited: (showing: Showing, text: String)?
     private var awaitTimeout: DispatchWorkItem?
     /// The field's text right after a pick typed a word and its space; cleared by the next key.
-    private var pickedText: String?
-    /// Counts the keys seen. A pick that is waiting for the host (`commit(word:waited:)`) belongs
-    /// to the key that asked for it and is dropped when another key follows.
+    private var pickedText: String? {
+        didSet { pickedAtUptime = DispatchTime.now().uptimeNanoseconds }
+    }
+    /// When `pickedText` was set. The next key is only treated as "the key after the pick" for
+    /// `longestPickFollowNanoseconds`: a click moves the caret without a key, and a Space typed
+    /// at the new place a while later was swallowed as the habit Space after the pick.
+    private var pickedAtUptime: UInt64 = 0
+    private static let longestPickFollowNanoseconds: UInt64 = 5_000_000_000
+    /// Counts the keys seen. A pick that is waiting for its second try (`retryPick`) belongs to
+    /// the key that asked for it and is dropped when another key follows.
     private var keysSeen: UInt64 = 0
     /// Uptime until which a key counts as held down: set by each key-down macOS repeats, a
     /// little longer than the gap to the next one (`noteKeyHeldDown`).
@@ -194,6 +239,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// record knows the strip was wrong, or right and ignored, and not only when it was used.
     var onStripUse: ((StripUse) -> Void)?
     private var stripUse = StripUseTracker()
+    /// Something the training record should know that is not a word's strip history: whether a
+    /// blind edit landed, and why a pick typed nothing (`TrainingNote`).
+    var onNote: ((TrainingNote) -> Void)?
 
     init(
         panel: any CandidateListPanelPresenting,
@@ -232,10 +280,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         panel.onSelectIndex = { [weak self] index in
             // A click on a word is the writer being there, like a key.
             self?.idle.noteActivity()
-            self?.commit(slot: index)
+            if let word = self?.word(inSlot: index) { self?.commit(word: word) }
         }
         idle.whenRunOut { [weak self] in self?.hide(because: "left alone too long") }
         panel.onClickOutside = { [weak self] in
+            // The caret may be anywhere now; the next key is no longer the one after the pick.
+            self?.pickedText = nil
             self?.hide(because: "a click outside it")
         }
         focusModel.snapshotPublisher
@@ -270,9 +320,11 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         return text + typed
     }
 
-    func noteFixTyped(leaving text: String) {
-        guard !text.isEmpty else { return }
-        keys.jump(to: text)
+    func noteFixTyped(_ typed: String, replacing replaced: String, after stem: String) {
+        let fix = PickLeftover.Pick(stem: stem, prefix: replaced, typed: typed)
+        guard !fix.expected.isEmpty else { return }
+        keys.jump(to: fix.expected, through: fix.statesOnTheWay)
+        watch(fix, what: "fix")
     }
 
     /// The slowest a host is believed to be about a key. Publishing has been measured at up to
@@ -282,7 +334,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     func noteTypedText(_ precedingText: String, caretRect: CGRect, focusChangeSequence: UInt64) {
         let read = focusModel.snapshot.context
         enterField(sequence: focusChangeSequence, element: read?.focusChangeSequence == focusChangeSequence ? read?.elementIdentifier : nil)
-        if repairsPick(in: precedingText) { return }
+        if checksLastEdit(in: precedingText) { return }
         // A slow host publishes a burst of keys one state at a time, and any of those states can
         // arrive here as "the text after the key". Taken as that, it put the strip back to a word
         // the writer had already finished (the completions of `r` standing over `read/`), and
@@ -335,24 +387,94 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         return true
     }
 
-    /// The first settled read after a pick. When it shows the picked word with some of the
-    /// writer's letters still in front of it, the app dropped Backspaces of the pick: the
-    /// leftover letters and the word are deleted and the word is typed again. True when a repair
-    /// was typed, and the read is then not taken as the text the writer left.
+    /// Asks a read of the field whether the last blind edit landed (`PickLeftover`). When it
+    /// shows the typed word with some of the replaced characters still in front of it, the app
+    /// dropped Backspaces of the edit: the leftover, the word and whatever the writer has typed
+    /// since are deleted, and the word and those keys are typed again. True when this read is
+    /// not to be taken as the text the writer left: a repair was typed, or the read shows the
+    /// edit without the writer's last keys and the next one will tell.
     ///
-    /// Tried once per pick. While the pick's own keys are still landing the field is passing
-    /// through its in-between states and the question waits for the next read.
-    private func repairsPick(in precedingText: String) -> Bool {
-        guard let pick = pickToCheck else { return false }
-        guard SyntheticEventPoster.secondsUntilSettled == 0, !keys.isEarlierState(precedingText) else { return false }
-        pickToCheck = nil
-        guard let kept = PickLeftover.lettersLeft(in: precedingText, after: pick),
-              let backspaces = PickLeftover.backspaces(removing: kept, of: pick),
-              inserter.replace(deletingUTF16Count: backspaces, with: pick.typed) else { return false }
-        CotabbyLogger.suggestion.debug("Pick repaired: \(kept) typed letter(s) were left in front of the word")
-        keys.jump(to: pick.expected)
+    /// The writer's keys since the edit do not end the check. They used to: the check was for
+    /// the first read with no key pressed, and a writer who picks a word types the next one at
+    /// once, so most picks were never looked at. The keys are known (`keys`), which is enough to
+    /// tell the edit's own result from what was typed after it.
+    ///
+    /// While the edit's own keys are still landing the field is passing through its in-between
+    /// states and the question waits for the next read.
+    func checksLastEdit(in read: String) -> Bool {
+        guard let edit = editToCheck else { return false }
+        guard SyntheticEventPoster.secondsUntilSettled == 0, !keys.isEarlierState(read) else { return false }
+        let pick = edit.pick
+        // What the writer's own keys have added since. Unknown after a key whose effect the key
+        // does not tell, or after the writer deleted into the edit: then nobody can say what
+        // the field should hold, and the edit is left as it is.
+        guard let now = keys.text, now.hasPrefix(pick.expected), now.count - pick.expected.count <= PickLeftover.longestTail,
+              DispatchTime.now().uptimeNanoseconds &- edit.typedAt < Self.longestEditCheckNanoseconds else {
+            finishCheck(of: edit, as: "unverified")
+            return false
+        }
+        let tail = String(now.dropFirst(pick.expected.count))
+        switch PickLeftover.landing(of: pick, in: read, followedBy: tail) {
+        case .landed:
+            finishCheck(of: edit, as: "landed", keys: tail.count)
+            return false
+        case .other:
+            finishCheck(of: edit, as: "other", keys: tail.count)
+            return false
+        case .onItsWay:
+            guard edit.readsOnItsWay < Self.mostReadsOnItsWay else {
+                finishCheck(of: edit, as: "unverified", keys: tail.count)
+                return false
+            }
+            editToCheck?.readsOnItsWay += 1
+            return true
+        case let .leftover(kept):
+            return repairs(edit, leaving: kept, followedBy: tail)
+        }
+    }
+
+    /// Deletes what an edit that lost Backspaces left (`kept` characters, the word, the writer's
+    /// keys since) and types the word and those keys again. False when nothing was typed.
+    private func repairs(_ edit: EditToCheck, leaving kept: Int, followedBy tail: String) -> Bool {
+        let pick = edit.pick
+        guard !edit.isRepair, let backspaces = PickLeftover.backspaces(removing: kept, of: pick, followedBy: tail),
+              inserter.replace(deletingUTF16Count: backspaces, with: pick.typed + tail) else {
+            finishCheck(of: edit, as: "leftover", left: kept, keys: tail.count)
+            return false
+        }
+        CotabbyLogger.suggestion.debug("Edit repaired: \(kept) character(s) were left in front of the word")
+        finishCheck(of: edit, as: "repaired", left: kept, keys: tail.count)
+        let repair = PickLeftover.Pick(stem: pick.stem, prefix: pick.prefix.prefix(kept) + pick.typed + tail, typed: pick.typed + tail)
+        // The field as it stands now is a state on the way too: read again before the repair
+        // shows, it is the app being behind, not a second leftover.
+        keys.jump(to: repair.expected, through: [repair.stem + repair.prefix] + repair.statesOnTheWay)
+        watch(repair, what: "repair")
         focusModel.invalidateTransientCaretCaches()
         return true
+    }
+
+    /// The longest an edit waits for a read that settles it, and the most reads that may show it
+    /// without the writer's last keys before the check is given up. Past either, a strip that
+    /// waited for the check would stand still while the writer types.
+    private static let longestEditCheckNanoseconds: UInt64 = 3_000_000_000
+    private static let mostReadsOnItsWay = 4
+
+    private func watch(_ pick: PickLeftover.Pick, what: String) {
+        if let unsettled = editToCheck { finishCheck(of: unsettled, as: "unverified") }
+        editToCheck = EditToCheck(pick: pick, what: what, typedAt: DispatchTime.now().uptimeNanoseconds)
+    }
+
+    /// The check of `edit` is over; the training record hears how it ended.
+    private func finishCheck(of edit: EditToCheck, as result: String, left: Int? = nil, keys typedSince: Int? = nil) {
+        editToCheck = nil
+        var note = TrainingNote(kind: "edit", how: result)
+        note.what = edit.what
+        note.word = edit.pick.typed.trimmingCharacters(in: .whitespaces)
+        note.before = StripUseTracker.sentenceSoFar(edit.pick.stem)
+        note.left = left
+        note.keys = typedSince
+        note.after = Int((DispatchTime.now().uptimeNanoseconds &- edit.typedAt) / 1_000_000)
+        onNote?(note)
     }
 
     /// What this controller remembers about a text belongs to the field it was read in. When
@@ -386,7 +508,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         field = sequence.map { Field(sequence: $0, element: element) }
         isSuppressed = false
         pickedText = nil
-        pickToCheck = nil
+        if let unsettled = editToCheck { finishCheck(of: unsettled, as: "unverified") }
         lastNotedText = ""
         keys.settle(on: nil)
         lastCaretRect = nil
@@ -521,6 +643,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // expected to hold moves on with the key.
         awaited?.showing.isStale = true
         keys.apply { Self.text($0, afterTyping: event) }
+        if event.kind == .textMutation { lastTypingKeyUptime = DispatchTime.now().uptimeNanoseconds }
         return false
     }
 
@@ -541,7 +664,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
               event.characters.unicodeScalars.count == 1,
               ![.control, .privateUse, .format, .lineSeparator, .paragraphSeparator].contains(scalar.properties.generalCategory)
         else { return nil }
-        return text + event.characters
+        // As a read of the field gives it back: any kind of space is the plain one
+        // (`InvisibleTextBreaks`), so Option+Space compares equal to what the field then holds.
+        return text + String(event.characters.map(InvisibleTextBreaks.readable))
     }
 
     /// The strip's own handling of a key: true when it takes the key from the app.
@@ -573,6 +698,11 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         case let code where KeyCode.arrows.contains(code) || code == KeyCode.returnKey || code == KeyCode.keypadEnter:
             hide(because: "an arrow or Return the strip does not take")
             return false
+        // Shift+Tab is the app's (it moves focus back). The ring says "Tab types this word",
+        // and it stood there while this Tab did something else.
+        case KeyCode.tab where modifiers == .shift:
+            hide(because: "Tab with Shift, which is the app's")
+            return false
         default:
             showing?.isStale = true
             predictAhead(of: event)
@@ -583,9 +713,6 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// What every key changes before anyone decides whose key it is.
     private func noteKeyHeard(_ event: CapturedInputEvent) {
         pendingDecision = nil
-        // A key after the pick: the field moves on, and a repair typed now would land among the
-        // writer's own keys.
-        pickToCheck = nil
         keysSeen &+= 1
         lastKeyUptimeNanoseconds = DispatchTime.now().uptimeNanoseconds
         lastKeyUptimeForLag = lastKeyUptimeNanoseconds
@@ -669,7 +796,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // `where` binds to one pattern only, so each key carries its own condition.
         case KeyCode.returnKey where hasArrowed, KeyCode.keypadEnter where hasArrowed:
             return claimHighlightedWord(event)
-        case KeyCode.right where hasArrowed || caretEndsItsLine:
+        case KeyCode.right where hasArrowed || nothingFollowsTheCaret:
             moveHighlight(by: 1)
             return claim(event) {}
         case KeyCode.left where hasArrowed:
@@ -694,6 +821,13 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private var caretEndsItsLine: Bool {
         guard let next = focusModel.snapshot.context?.trailingText.first else { return true }
         return next.isNewline
+    }
+
+    /// Only blank space follows the caret in the whole field, so the Right arrow has nowhere to
+    /// take it and can move the highlight. At the end of a line with text on the next one, Right
+    /// steps onto that line, and taking the key there left the caret stuck.
+    private var nothingFollowsTheCaret: Bool {
+        focusModel.snapshot.context?.trailingText.allSatisfy(\.isWhitespace) ?? true
     }
 
     /// Steps the highlight along the strip, wrapping at either end. The first Right goes to the
@@ -737,36 +871,117 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// was drawn, or the language model's answer arriving), and a slot number would then type a
     /// word the writer never chose.
     ///
-    /// The strip is drawn from the keys, so the writer can press Tab before the host has told
-    /// Accessibility about the last letter. The pick then waits for the field to show that letter
-    /// (`FieldCheck.behind`) instead of being dropped: Tab was already taken from the app, and a
-    /// pick that typed nothing left the writer with a key that did nothing at all. The wait ends
-    /// with the first read that shows the text, with any further key, or after `longestWaitForHost`.
-    private func commit(word: String, waited: TimeInterval = 0) {
+    /// By the time this runs the key that picked has been taken from the app, so a pick that
+    /// types nothing is a key that did nothing at all. Each way the field can disagree with the
+    /// strip therefore has an answer other than giving up at once:
+    ///
+    /// - The field lacks the last letters (`FieldCheck.behind`) and they were typed a moment ago:
+    ///   the app has them and has not told Accessibility yet. The pick is typed from the keys.
+    ///   Its Backspaces and letters queue behind the writer's own keys, so they reach the app in
+    ///   the right order whether or not it has published anything. This used to wait for the
+    ///   field, up to 1.2 s, and the wait ended without a word as soon as the writer typed on,
+    ///   which in an app that publishes late (the one this writer works in all day) was the
+    ///   usual way a Tab came to nothing.
+    /// - The field holds text the keys did not leave (`FieldCheck.changed`): often a read taken
+    ///   while a key was landing, with the text from before it and the caret from after. It is
+    ///   read once more a moment later.
+    /// - Another edit of Cotabby's own is still landing (`PickMiss.editInFlight`): the pick is
+    ///   tried once more when it has.
+    ///
+    /// What is left is recorded with its reason (`miss`), so a week's record says which of them
+    /// still happens.
+    private func commit(word: String, attempt: Int = 0) {
         switch refreshIfStale() {
         case .current:
-            guard let slot = showing?.prediction.words.firstIndex(of: word) else { return }
-            commit(slot: slot)
-        case .behind where waited < Self.longestWaitForHost:
-            let key = keysSeen
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.hostPollSeconds) { [weak self] in
-                guard let self, self.keysSeen == key else { return }
-                self.commit(word: word, waited: waited + Self.hostPollSeconds)
+            type(word, attempt: attempt)
+        case .behind where appMayStillPublishTheLastKeys:
+            guard bringStripUpToTheKeys() else {
+                miss(.fieldChanged, word: word)
+                return
             }
-        case .behind, .changed:
-            hide(because: "the field changed before a pick, or never showed the last keys")
+            type(word, attempt: attempt, fromKeys: true)
+        case .behind:
+            miss(.hostNeverCaughtUp, word: word)
+        case .changed where attempt == 0:
+            retryPick(of: word, after: Self.fieldRereadSeconds)
+        case .changed:
+            miss(.fieldChanged, word: word)
         }
     }
 
-    /// How long a pick waits for a host that has not published the last keys, and how often it
-    /// looks. As long as a host is believed to be behind at all (`longestHostLagNanoseconds`).
-    /// It was half a second, enough for the slowest publish measured (400 ms) when a read of the
-    /// field is free. In an app that also answers each read slowly there is time for one or two
-    /// reads in half a second, the pick gave up, and Tab, already taken from the app, did
-    /// nothing: 4 picks in 12 against a test app answering in 100 ms. A later key still ends
-    /// the wait at once.
-    private static let longestWaitForHost: TimeInterval = 1.2
-    private static let hostPollSeconds: TimeInterval = 0.02
+    private func type(_ word: String, attempt: Int, fromKeys: Bool = false) {
+        guard let slot = showing?.prediction.words.firstIndex(of: word) else {
+            miss(.wordGone, word: word)
+            return
+        }
+        switch commit(slot: slot, fromKeys: fromKeys) {
+        case nil:
+            break
+        case .editInFlight where attempt == 0:
+            retryPick(of: word, after: SyntheticEventPoster.secondsUntilSettled + 0.01)
+        case let reason?:
+            miss(reason, word: word)
+        }
+    }
+
+    /// Tries the pick of `word` once more after `delay`, unless the writer has typed on by then:
+    /// the strip is then the one for their new text, and the word was asked for before it.
+    private func retryPick(of word: String, after delay: TimeInterval) {
+        let key = keysSeen
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            guard self.keysSeen == key else {
+                self.notePickMiss(.keyFollowed, word: word)
+                return
+            }
+            self.commit(word: word, attempt: 1)
+        }
+    }
+
+    /// A pick typed nothing: the strip goes (its ring promised a word for Tab and Tab was
+    /// taken), and the record hears why.
+    private func miss(_ reason: PickMiss, word: String) {
+        notePickMiss(reason, word: word)
+        hide(because: "a pick typed nothing (\(reason.rawValue))")
+    }
+
+    private func notePickMiss(_ reason: PickMiss, word: String) {
+        CotabbyLogger.suggestion.debug("Pick typed nothing: \(reason.rawValue)")
+        var note = TrainingNote(kind: "pickMiss", how: reason.rawValue)
+        note.word = word
+        note.before = StripUseTracker.sentenceSoFar(String(shownText.dropLast(showing?.prediction.prefix.count ?? 0)))
+        onNote?(note)
+    }
+
+    /// True while a field that lacks the writer's last letters is only late with them: they were
+    /// typed within the longest time an app has been seen to take (`longestHostLagNanoseconds`).
+    /// After that the app did something else with those keys, and the field is right.
+    private var appMayStillPublishTheLastKeys: Bool {
+        guard let typed = lastTypingKeyUptime else { return false }
+        return DispatchTime.now().uptimeNanoseconds &- typed < Self.longestHostLagNanoseconds
+    }
+
+    /// Makes the strip the one for the text the keys left, when it is still the one from a key
+    /// before (a strip held back for the language model leaves the older one on screen). False
+    /// when that text is not known or has nothing to complete.
+    private func bringStripUpToTheKeys() -> Bool {
+        guard let text = keys.text, let current = showing else { return false }
+        guard text != shownText else { return true }
+        guard let prediction = predict(text) else { return false }
+        show(
+            Showing(
+                prediction: prediction, caretRect: current.caretRect,
+                focusChangeSequence: current.focusChangeSequence, isStale: true
+            ),
+            for: text
+        )
+        return true
+    }
+
+    /// How long after a read that disagreed with the keys the field is read again before a pick
+    /// is given up: longer than the gap between the two requests of one read (text, then caret)
+    /// in a slow app, far shorter than anything the writer notices.
+    private static let fieldRereadSeconds: TimeInterval = 0.03
 
     /// What a read of the field says about the strip, asked before a pick.
     private enum FieldCheck {
@@ -824,22 +1039,17 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
 
     // MARK: - Commit
 
-    private func commit(slot: Int) {
-        guard refreshIfStale() == .current else {
-            hide(because: "the field changed before a pick, or does not show the last keys yet")
-            return
-        }
-        guard let current = showing, current.prediction.words.indices.contains(slot) else { return }
+    /// Types the word in `slot` over the letters typed so far. Nil when it was typed, otherwise
+    /// why not. `fromKeys`: the field has not published the writer's last keys, and the text
+    /// they left is taken from the keys themselves (see `commit(word:attempt:)`).
+    private func commit(slot: Int, fromKeys: Bool) -> PickMiss? {
+        guard let current = showing, current.prediction.words.indices.contains(slot) else { return .wordGone }
         let word = current.prediction.words[slot]
         let prefix = current.prediction.prefix
-        guard let precedingText = textToReplace(under: current), precedingText.hasSuffix(prefix) else {
-            hide(because: "the field does not hold the text the strip was drawn for")
-            return
+        guard let precedingText = textToReplace(under: current, fromKeys: fromKeys), precedingText.hasSuffix(prefix) else {
+            return .fieldChanged
         }
-        guard !caretIsInsideAWord else {
-            hide(because: "the caret is inside a word")
-            return
-        }
+        guard !caretIsInsideAWord else { return .caretInsideWord }
         // With text already after the caret on its line, the pick types the word alone: that text
         // starts with the space or the mark that follows the word (`I want| to go` must not become
         // `I wanted  to go`).
@@ -847,10 +1057,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         let typed = addsSpace ? word + " " : word
         // Backspace keys, counted on the letters as the field holds them (`BackspaceKeyCount`): for
         // letters with a decomposed accent the number depends on the host, and then nothing is typed.
-        guard let backspaces = BackspaceKeyCount.deleting(precedingText.suffix(prefix.count)) else {
-            hide(because: "the letters typed cannot be deleted with a known number of keys")
-            return
-        }
+        guard let backspaces = BackspaceKeyCount.deleting(precedingText.suffix(prefix.count)) else { return .uncountable }
         // The word picked is the letters already in the field, as typed (`need`, offered back by
         // the strip): only the space is missing. Deleting the word and typing it again would make
         // it flash out and back in for nothing, at twice the keys.
@@ -859,21 +1066,16 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             ? inserter.insert(isAlreadyTyped ? " " : typed)
             : inserter.replace(deletingUTF16Count: backspaces, with: typed)
         guard inserted else {
-            hide(because: "the pick could not be typed")
-            return
+            return SyntheticEventPoster.secondsUntilSettled > 0 ? .editInFlight : .notTyped
         }
         onStripUse?(stripUse.picked(slot: slot, word: word, shown: current.prediction.words, textBefore: precedingText))
         // Predict the following word from the text the field is about to hold, so the next pick is
         // available before the host has even published this one.
         let stem = String(precedingText.dropLast(prefix.count))
         let expected = stem + typed
-        // The states the field passes through while the pick's own keys land: the letters typed
-        // go, a letter at a time, then the word comes, a letter at a time. A read of any of them
-        // is the host on its way, not other text.
-        let going = (1...max(prefix.count, 1)).map { String(precedingText.dropLast(min($0, prefix.count))) }
-        let coming = typed.indices.dropFirst().map { stem + typed[..<$0] }
-        keys.jump(to: expected, through: going + coming)
-        pickToCheck = PickLeftover.Pick(stem: stem, prefix: String(precedingText.suffix(prefix.count)), typed: typed)
+        let pick = PickLeftover.Pick(stem: stem, prefix: String(precedingText.suffix(prefix.count)), typed: typed)
+        keys.jump(to: expected, through: pick.statesOnTheWay)
+        watch(pick, what: fromKeys ? "pickFromKeys" : "pick")
         // Only a pick that typed a space leaves one for the next key to fight with, and only then
         // does a next word start at the caret.
         pickedText = addsSpace ? expected : nil
@@ -886,6 +1088,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
         focusModel.invalidateTransientCaretCaches()
         onCommitted?()
+        return nil
     }
 
     /// The text before the caret that a pick may delete from and type after, or nil when the field
@@ -902,9 +1105,11 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// a strip follows a space: nothing is deleted, the word is typed after keys already on their
     /// way. Planning from the lagging read instead would lose the first pick from the text the
     /// next strip and the punctuation fix are worked out from.
-    private func textToReplace(under current: Showing) -> String? {
+    private func textToReplace(under current: Showing, fromKeys: Bool) -> String? {
         guard let context = focusModel.snapshot.context, !context.isSecure,
               context.focusChangeSequence == current.focusChangeSequence else { return nil }
+        // The app is behind the writer's keys, and the strip is the one for what they left.
+        if fromKeys { return keys.text == shownText ? shownText : nil }
         if TextFromKeys.isSameText(context.precedingText, shownText) { return context.precedingText }
         let isBehindOwnPick = current.followsPick && current.prediction.prefix.isEmpty
             && shownText.hasPrefix(context.precedingText)
@@ -945,6 +1150,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private func claimPunctuationAfterPick(_ event: CapturedInputEvent, modifiers: ShortcutModifierMask) -> Bool {
         guard let picked = pickedText else { return false }
         pickedText = nil
+        guard DispatchTime.now().uptimeNanoseconds &- pickedAtUptime < Self.longestPickFollowNanoseconds else { return false }
         if event.keyCode == KeyCode.space, modifiers.isEmpty {
             return claim(event) {}
         }
@@ -954,27 +1160,67 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // the field holds is not known until it is read again; the strip on screen was predicted
         // for the text before the mark.
         showing?.isStale = true
+        // The pick's check goes with the mark: the field is about to end in the word, the mark
+        // and a space, and `movePickSpace` has that checked instead.
+        let edit = editToCheck.flatMap { $0.pick.expected == picked ? $0 : nil }
+        if edit != nil { editToCheck = nil }
         keys.settle(on: nil)
-        return claim(event) { self.movePickSpace(after: mark, expected: picked) }
+        return claim(event) { self.movePickSpace(after: mark, expected: picked, edit: edit) }
     }
 
     /// Punctuation typed right after a pick belongs against the word, not after the space the pick
     /// added: `necessary .` becomes `necessary. `, as on a phone keyboard. Waits for the pick's own
-    /// keys to land, and only moves the space if the field still ends exactly as the pick left it;
-    /// otherwise the mark is typed as is.
-    private func movePickSpace(after mark: Character, expected: String) {
+    /// keys to land, and moves the space if the field ends as the pick left it or has not caught
+    /// up with the pick yet; otherwise the mark is typed as is.
+    ///
+    /// "Has not caught up" matters in the apps that publish a key 30 to 400 ms late, and after a
+    /// slow read, when the tracker rests and `refreshNow` hands back the text from before the
+    /// pick. The read then lacks the space, and the mark used to be typed after it, every time:
+    /// `necessary .`, the very thing this exists to prevent. The mark is the first key since the
+    /// pick (`pickedText` is cleared by any key), and the Backspace that takes the space queues
+    /// behind the pick's own keys, so a read that shows a state the pick passed through says
+    /// "not yet", not "something else is there".
+    private func movePickSpace(after mark: Character, expected: String, edit: EditToCheck?) {
         DispatchQueue.main.asyncAfter(deadline: .now() + SyntheticEventPoster.secondsUntilSettled + 0.01) { [weak self] in
             guard let self else { return }
             self.focusModel.refreshNow()
             let text = self.focusModel.snapshot.context?.precedingText ?? ""
-            let moved = text.hasSuffix(" ") && expected.hasSuffix(String(text.suffix(min(text.count, 24))))
+            let endsAsPicked = text.hasSuffix(" ") && expected.hasSuffix(String(text.suffix(min(text.count, 24))))
+            let isBehindThePick = edit.map { Self.isOnTheWay(text, to: $0.pick) } ?? false
+            let moved = (endsAsPicked || isBehindThePick)
                 && self.inserter.replace(deletingUTF16Count: 1, with: String(mark) + " ")
             if !moved {
                 _ = self.inserter.insert(String(mark))
             }
+            if let edit {
+                self.recheck(edit, typedWith: mark, spaceMoved: moved)
+            }
             self.focusModel.invalidateTransientCaretCaches()
             self.onCommitted?()
         }
+    }
+
+    /// True when `read` is the field before `pick` or part-way through it.
+    private static func isOnTheWay(_ read: String, to pick: PickLeftover.Pick) -> Bool {
+        guard !read.isEmpty else { return false }
+        return ([pick.stem + pick.prefix] + pick.statesOnTheWay).contains { TextFromKeys.isSameText($0, read) }
+    }
+
+    /// After a closing mark was moved against a picked word, the field is to end in the word,
+    /// the mark and a space; the pick's check carries on for that text, so a pick that lost a
+    /// Backspace is still found and put right (`tthe. `). When the mark was typed as is, the
+    /// field was not what the pick left and nothing more can be said about it.
+    private func recheck(_ edit: EditToCheck, typedWith mark: Character, spaceMoved: Bool) {
+        guard spaceMoved else {
+            finishCheck(of: edit, as: "unverified")
+            return
+        }
+        let pick = edit.pick
+        let typed = String(pick.typed.dropLast()) + String(mark) + " "
+        let withMark = PickLeftover.Pick(stem: pick.stem, prefix: pick.prefix, typed: typed)
+        let passed = [pick.stem + pick.prefix] + pick.statesOnTheWay + [pick.expected] + withMark.statesOnTheWay
+        keys.jump(to: withMark.expected, through: passed)
+        editToCheck = EditToCheck(pick: withMark, what: edit.what, typedAt: DispatchTime.now().uptimeNanoseconds)
     }
 
     // MARK: - Learning

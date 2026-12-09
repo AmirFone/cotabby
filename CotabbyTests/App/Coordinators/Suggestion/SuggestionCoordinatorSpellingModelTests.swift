@@ -1252,6 +1252,94 @@ final class SuggestionCoordinatorSpellingModelTests: XCTestCase {
         XCTAssertFalse(proofread("He was too tired to walk home.").hasSuggestions)
         XCTAssertEqual(proofread("I could of done it better.").autoCorrected, "I could have done it better.")
     }
+
+    // MARK: - Edits checked before the spelling stages
+
+    private func makeStripRig(text: String) throws -> (rig: CoordinatorRig, strip: StripRecorder) {
+        let rig = try makeRig(text: text)
+        let strip = StripRecorder()
+        rig.coordinator.wordPredictionPresenter = strip
+        return (rig, strip)
+    }
+
+    func test_readThatIsAnEditStillLanding_typesNoFixAndShowsNoBar() async throws {
+        // #given a finished slip the engine fixes, and a strip that takes this read for an edit still landing
+        let (rig, strip) = try makeStripRig(text: "We met at the restarant ")
+        let presenter = SpellingOfferRecorder()
+        rig.coordinator.candidateOfferPresenter = presenter
+        strip.readsAsAnEditStillLanding = true
+
+        // #when the host publishes the key
+        scheduleCycleForTypedText(in: rig)
+        try await Task.sleep(nanoseconds: 150_000_000)
+
+        // #then nothing is typed and nothing is offered for that read
+        XCTAssertTrue(rig.inserter.replacements.isEmpty)
+        XCTAssertTrue(presenter.presented.isEmpty)
+    }
+
+    func test_readThatIsNotAnEditStillLanding_typesTheFixAndTellsTheStrip() async throws {
+        // #given the same slip and a strip that has no edit to check
+        let (rig, strip) = try makeStripRig(text: "We met at the restarant ")
+        strip.readsAsAnEditStillLanding = false
+
+        // #when the host publishes the key
+        scheduleCycleForTypedText(in: rig)
+        await waitUntil("The fix never reached the field") { !rig.inserter.replacements.isEmpty }
+
+        // #then the fix is typed and the strip hears the text it leaves
+        XCTAssertEqual(rig.inserter.replacements.first?.text, "restaurant ")
+        XCTAssertEqual(strip.fixesNoted, ["We met at the restaurant "])
+    }
+
+    func test_fixDecidedWhileTheFieldIsBehindTheKeys_isNotTypedAndIsNoted() async throws {
+        // #given a fix the engine decides, while the strip says the writer has typed on
+        let (rig, strip) = try makeStripRig(text: "We met at the restarant ")
+        strip.fieldIsBehindTheKeys = true
+        let notes = TrainingNoteBox()
+        rig.coordinator.onTrainingNote = { notes.notes.append($0) }
+
+        // #when the host publishes the key
+        scheduleCycleForTypedText(in: rig)
+        await waitUntil("The missed fix was never noted") { !notes.notes.isEmpty }
+
+        // #then no Backspaces go out and the training record hears why
+        XCTAssertTrue(rig.inserter.replacements.isEmpty)
+        XCTAssertEqual(notes.notes.first?.kind, "fixMiss")
+        XCTAssertEqual(notes.notes.first?.how, "writerTypedOn")
+    }
+
+    func test_decisionForAFinishedWord_isReportedAsNotMidWord() async throws {
+        // #given a finished slip and a listener for decisions
+        let rig = try makeRig(text: "We met at the restarant ")
+        let records = SpellingDecisionBox()
+        rig.coordinator.onSpellingDecision = { records.records.append($0) }
+
+        // #when the host publishes the key
+        scheduleCycleForTypedText(in: rig)
+        await waitUntil("The decision was never reported") { !records.records.isEmpty }
+
+        // #then the record says the word was finished
+        XCTAssertEqual(records.records.first?.typed, "restarant")
+        XCTAssertEqual(records.records.first?.midWord, false)
+    }
+
+    func test_decisionForAWordStillBeingTyped_isReportedAsMidWord() async throws {
+        // #given an unfinished slip and a listener for decisions
+        let text = "that was unfortunatl"
+        let rig = try makeRig(text: text)
+        rig.coordinator.candidateOfferPresenter = SpellingOfferRecorder()
+        let records = SpellingDecisionBox()
+        rig.coordinator.onSpellingDecision = { records.records.append($0) }
+
+        // #when the host publishes the key
+        rig.coordinator.prepareTypoGate(precedingText: text, textAfter: "")
+        scheduleCycleForTypedText(in: rig)
+        await waitUntil("The decision was never reported") { !records.records.isEmpty }
+
+        // #then the record says the word was still being typed
+        XCTAssertEqual(records.records.first?.midWord, true)
+    }
 }
 
 /// The word strip as the coordinator sees it: on, and recording what it was told.
@@ -1270,7 +1358,9 @@ private final class StripRecorder: WordPredictionPresenting {
         askedAbout.append(word)
         return listsWhateverIsAsked
     }
-    func isBehindTheKeys(_ precedingText: String) -> Bool { false }
+    /// True stands for a strip that knows the writer has typed on past what the field shows.
+    var fieldIsBehindTheKeys = false
+    func isBehindTheKeys(_ precedingText: String) -> Bool { fieldIsBehindTheKeys }
     /// What the strip says about a field that may already show the key; nil is "cannot say".
     var showsTheKeyAlready: Bool?
     func alreadyShows(typed: String, in precedingText: String) -> Bool? { showsTheKeyAlready }
@@ -1278,9 +1368,12 @@ private final class StripRecorder: WordPredictionPresenting {
     var textTheKeysLeft: String?
     private(set) var fixesNoted: [String] = []
     func textAfterKeys(typing typed: String) -> String? { textTheKeysLeft.map { $0 + typed } }
-    func noteFixTyped(leaving text: String) {
-        fixesNoted.append(text)
-        textTheKeysLeft = text
+    /// What the strip says about a read after an edit of Cotabby's own; true is "not text to act on".
+    var readsAsAnEditStillLanding = false
+    func checksLastEdit(in precedingText: String) -> Bool { readsAsAnEditStillLanding }
+    func noteFixTyped(_ typed: String, replacing replaced: String, after stem: String) {
+        fixesNoted.append(stem + typed)
+        textTheKeysLeft = stem + typed
     }
 }
 
@@ -1294,4 +1387,14 @@ private final class SpellingOfferRecorder: CandidateOfferPresenting {
     func disarmChoices() {}
     func dismissChoices() {}
     func flashAutoCorrection(typo: String, correction: String, caretRect: CGRect) {}
+}
+
+@MainActor
+private final class TrainingNoteBox {
+    var notes: [TrainingNote] = []
+}
+
+@MainActor
+private final class SpellingDecisionBox {
+    var records: [SpellingDecisionRecord] = []
 }

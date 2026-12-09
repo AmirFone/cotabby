@@ -459,6 +459,148 @@ final class CandidateListControllerTests: XCTestCase {
     private static func key(_ keyCode: CGKeyCode) -> CapturedInputEvent {
         CapturedInputEvent(kind: .navigation, keyCode: keyCode, characters: "", flags: [])
     }
+
+    // MARK: - A pick that finds the field behind
+
+    private func latePickRunMainLoop(for seconds: TimeInterval) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    func test_pickWhileTheFieldIsBehind_typesOnceTheLastLetterArrives() {
+        // #given a bar for "teh" while the app has only published "te"
+        let harness = makeHarness(precedingText: "I saw te")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        harness.controller.presentChoices(harness.barOffer(typo: "teh", fixes: ["the", "ten"]))
+
+        // #when Tab is pressed, and the last letter shows up right after the first try
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+        harness.focus.setPrecedingText("I saw teh")
+        latePickRunMainLoop(for: 0.25)
+
+        // #then the fix is typed once, over the whole word, and no miss is recorded
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["the "])
+        XCTAssertEqual(harness.inserter.replacements.first?.deleteCount, 3)
+        XCTAssertTrue(notes.isEmpty)
+        XCTAssertEqual(harness.commits, 1)
+    }
+
+    func test_pickWhileTheFieldNeverCatchesUp_typesNothingAndRecordsOneMiss() {
+        // #given a bar for "teh" and a field that stays at "te"
+        let harness = makeHarness(precedingText: "I saw te")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        harness.controller.presentChoices(harness.barOffer(typo: "teh", fixes: ["the", "ten"]))
+
+        // #when Tab is pressed and every re-read finds the same text
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        latePickRunMainLoop(for: 0.4)
+
+        // #then nothing is typed and the miss is written down once
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+        XCTAssertEqual(notes.count, 1)
+        XCTAssertEqual(notes.first?.kind, "pickMiss")
+        XCTAssertEqual(notes.first?.how, "wordChanged")
+        XCTAssertEqual(notes.first?.what, "bar")
+        XCTAssertEqual(notes.first?.word, "the")
+        XCTAssertEqual(harness.commits, 0)
+    }
+
+    func test_pickWhenTheWriterTypedOn_typesNothingOverTheirWord() {
+        // #given a bar for "teh" and a field that is behind at the moment of the pick
+        let harness = makeHarness(precedingText: "I saw te")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        harness.controller.presentChoices(harness.barOffer(typo: "teh", fixes: ["the", "ten"]))
+
+        // #when the writer carries on to "tehx" before a re-read can succeed
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        harness.focus.setPrecedingText("I saw tehx")
+        latePickRunMainLoop(for: 0.4)
+
+        // #then the word is left alone and one miss is recorded
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+        XCTAssertEqual(notes.count, 1)
+        XCTAssertEqual(notes.first?.kind, "pickMiss")
+    }
+
+    func test_pickWhenTheFieldIsAlreadyRight_typesAtOnceWithoutANote() {
+        // #given a bar for "teh" and a field that already ends in it
+        let harness = makeHarness(precedingText: "I saw teh")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        harness.controller.presentChoices(harness.barOffer(typo: "teh", fixes: ["the", "ten"]))
+
+        // #when Tab is pressed and only one main-queue turn passes
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the fix is already typed, with no wait and no note
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["the "])
+        XCTAssertEqual(harness.inserter.replacements.first?.deleteCount, 3)
+        XCTAssertTrue(notes.isEmpty)
+        latePickRunMainLoop(for: 0.2)
+        XCTAssertEqual(harness.inserter.replacements.count, 1)
+        XCTAssertTrue(notes.isEmpty)
+    }
+
+    func test_pickThatNeverCatchesUp_withoutANoteListener_doesNotCrash() {
+        // #given a bar with no onNote listener and a field that stays behind
+        let harness = makeHarness(precedingText: "I saw te")
+        harness.controller.presentChoices(harness.barOffer(typo: "teh", fixes: ["the", "ten"]))
+
+        // #when Tab is pressed and the re-reads run out
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        latePickRunMainLoop(for: 0.4)
+
+        // #then nothing is typed and nothing goes wrong
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+        XCTAssertEqual(harness.commits, 0)
+    }
+
+    func test_retryIsAbandoned_whenANewBarComesUpMeanwhile() {
+        // #given a pick whose first try found the field behind
+        let harness = makeHarness(precedingText: "I saw te")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        harness.controller.presentChoices(harness.barOffer(typo: "teh", fixes: ["the", "ten"]))
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #when a new bar comes up before the re-read, and the field would now match
+        harness.controller.presentChoices(harness.barOffer(typo: "wich", fixes: ["which", "with"]))
+        harness.focus.setPrecedingText("I saw teh")
+        latePickRunMainLoop(for: 0.4)
+
+        // #then the old pick is dropped quietly and the new bar is untouched
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+        XCTAssertTrue(notes.isEmpty)
+        XCTAssertTrue(harness.controller.isCapturing)
+    }
+
+    func test_keepingTheTypedWord_neverRetriesAndRecordsNoMiss() {
+        // #given a bar whose quoted slot is picked while the field does not end in the word
+        let harness = makeHarness(precedingText: "I saw te")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        harness.controller.presentChoices(harness.barOffer(typo: "teh", fixes: ["the", "ten"]))
+
+        // #when the quoted slot is chosen
+        _ = harness.controller.observe(Self.key(126))
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        latePickRunMainLoop(for: 0.3)
+
+        // #then it is settled on the first try: counted once, nothing typed, no miss
+        XCTAssertEqual(harness.commits, 1)
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+        XCTAssertTrue(notes.isEmpty)
+    }
 }
 
 @MainActor

@@ -372,6 +372,7 @@ final class CotabbyAppEnvironment {
         // The opt-in training record hears of every word event through the journal, so the call
         // sites that already report to the journal need no second line.
         let trainingLog = TrainingLog(disk: TrainingLog.backgroundDisk)
+        myWordsOffer.onNote = { trainingLog.note($0) }
         correctionJournal.onRecord = { [weak focusModel] kind, typed, final, offered in
             trainingLog.noteWord(kind, typed: typed, final: final, offered: offered)
             if let word = kind.wordCorrectedTo(typed: typed, final: final) {
@@ -504,6 +505,7 @@ final class CotabbyAppEnvironment {
             suggestionCoordinator?.schedulePredictionAfterHostPublishDelay()
         }
         candidateListController.journal = correctionJournal
+        candidateListController.onNote = { trainingLog.note($0) }
         candidateListController.onDismissedByEscape = { [weak suggestionCoordinator] in
             suggestionCoordinator?.noteSpellingBarDismissed()
         }
@@ -645,8 +647,11 @@ final class CotabbyAppEnvironment {
             trainingLog.noteSentence(sentence, textBefore: textBefore, app: focusModel?.snapshot.bundleIdentifier)
         }
         wordPredictionController.onStripUse = { trainingLog.noteStrip($0) }
+        wordPredictionController.onNote = { trainingLog.note($0) }
         trainingLog.currentApp = { [weak focusModel] in focusModel?.snapshot.bundleIdentifier }
         suggestionCoordinator.onSpellingDecision = { trainingLog.noteDecision($0) }
+        suggestionCoordinator.onTrainingNote = { trainingLog.note($0) }
+        inputMonitor.onTapDisabled = { [weak suggestionCoordinator] in suggestionCoordinator?.noteTapSwitchedOff($0) }
         suggestionCoordinator.onSentencePass = { trainingLog.noteSentencePass($0, words: $1) }
         trainingLog.session = {
             .session(

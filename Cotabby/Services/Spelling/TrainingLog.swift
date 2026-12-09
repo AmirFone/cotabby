@@ -166,6 +166,13 @@ final class TrainingLog {
         append(.strip(use))
     }
 
+    /// How Cotabby's own machinery behaved around a word (`TrainingNote`). Saved under the same
+    /// rule as the word's other events: nothing from the middle of an address or code.
+    func note(_ note: TrainingNote) {
+        guard Self.isProse(note.before, note.word) else { return }
+        append(.note(note))
+    }
+
     /// What the sentence model would change in a finished sentence and how sure it was of each
     /// word. A pass that would change nothing is not written: the sentence's own line says the
     /// same. Saved under the same rules as the sentence itself.
@@ -197,10 +204,23 @@ final class TrainingLog {
     // MARK: - For the writer
 
     /// How many sentences are saved, for the count shown in Settings.
+    ///
+    /// Counted on the bytes, without parsing: Settings asks on the main thread every time the
+    /// pane appears, and turning each line of a file that may be 100 MB into a dictionary to
+    /// count some of them froze the window for seconds. Every line is written with sorted keys
+    /// and no spaces, so a sentence line holds `"event":"sentence"` exactly once. Quotes inside
+    /// a typed text are escaped, so text cannot fake the marker.
     func sentenceCount() -> Int {
-        lines().reduce(into: 0) { count, line in
-            if case .sentence = line.event { count += 1 }
+        waitForDisk()
+        guard let fileURL, let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe) else { return 0 }
+        let marker = Data(#""event":"sentence""#.utf8)
+        var count = 0
+        var from = data.startIndex
+        while let found = data.range(of: marker, in: from..<data.endIndex) {
+            count += 1
+            from = found.upperBound
         }
+        return count
     }
 
     /// Whether the file holds anything at all. Settings goes by this, and not by the sentence
