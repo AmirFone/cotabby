@@ -113,7 +113,20 @@ nonisolated enum FinishedSentenceExtractor {
         let lowered = sentence.lowercased()
         if lowered.contains("http") || lowered.contains("www.") || lowered.contains("://") { return true }
         if sentence.contains(where: { "{}<>`=|\\".contains($0) }) { return true }
-        return sentence.split(whereSeparator: \.isWhitespace).contains { $0.contains("@") && $0.contains(".") }
+        return sentence.split(whereSeparator: \.isWhitespace).contains {
+            $0.contains("@") && $0.contains(".") || isAddressWithoutScheme($0)
+        }
+    }
+
+    /// `example.com/page`: a dot between letters and then a slash, in one token. `read/write.` and
+    /// `and/or` are not: their dot, if any, comes after the slash.
+    private static func isAddressWithoutScheme(_ chunk: Substring) -> Bool {
+        guard let slash = chunk.firstIndex(of: "/") else { return false }
+        let host = chunk[..<slash]
+        return host.indices.contains { index in
+            host[index] == "." && index > host.startIndex && host[host.index(before: index)].isLetter
+                && host[host.index(after: index)...].first?.isLetter == true
+        }
     }
 }
 

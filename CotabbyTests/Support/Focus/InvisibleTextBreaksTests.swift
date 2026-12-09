@@ -33,10 +33,11 @@ final class InvisibleTextBreaksTests: XCTestCase {
         // #given a word typed straight after a mention chip, as a web editor reports it
         let read = InvisibleTextBreaks.readable("Hi \u{FFFC}teh", joinersEndLines: false)
 
-        // #then the chip is a gap, the word is the word, and no position has moved
-        XCTAssertEqual(read, "Hi  teh")
+        // #then the word is the word, and the chip is still a chip: read as a space it would be
+        // deleted and typed again as one by the first fix of the word before it
+        XCTAssertEqual(read, "Hi \u{FFFC}teh")
         XCTAssertEqual(CurrentWordExtractor.extract(from: read)?.word, "teh")
-        XCTAssertEqual(read.utf16.count, "Hi \u{FFFC}teh".utf16.count)
+        XCTAssertNil(CurrentWordExtractor.extractTrailingWord(from: "teh\u{FFFC}"))
     }
 
     func test_emptyTextAndTextOfJoinersOnly_areReadSafely() {

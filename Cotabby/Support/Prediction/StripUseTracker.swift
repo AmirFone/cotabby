@@ -210,8 +210,22 @@ nonisolated struct StripUseTracker {
     }
 
     /// The part of `text` after its last sentence end, without the space that follows it.
+    ///
+    /// A dot ends a sentence only with a space after it. Cut at any dot, the text before a word
+    /// typed after a web address began at the address's last dot (`com/team/page and`), which no
+    /// longer looked like an address to the rule that keeps addresses out of the training record
+    /// (`TrainingLog.isProse`), so the path was saved with the word.
     static func sentenceSoFar(_ text: String) -> String {
-        let start = text.lastIndex { ".!?\n".contains($0) }.map { text.index(after: $0) } ?? text.startIndex
+        var end = text.endIndex
+        var start = text.startIndex
+        while let mark = text[..<end].lastIndex(where: { ".!?\n".contains($0) }) {
+            let next = text.index(after: mark)
+            if text[mark] != "." || (next < text.endIndex && text[next].isWhitespace) {
+                start = next
+                break
+            }
+            end = mark
+        }
         let sentence = text[start...].drop { $0.isWhitespace }
         return String(sentence.suffix(maximumBefore)).trimmingCharacters(in: .whitespaces)
     }

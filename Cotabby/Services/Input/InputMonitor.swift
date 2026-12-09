@@ -180,6 +180,8 @@ final class InputMonitor {
     private var heldKeyDowns: [CGEvent] = []
     private var isReplayingHeldKeys = false
     private var holdStartedUptime: TimeInterval = 0
+    /// One note per hold: an overdue hold with keys to replay comes through its release twice.
+    private var didNoteOverdueHold = false
     /// The two taps see the same key-down in separate callbacks, and the hold can start or end
     /// between them. These sets are their handshake, keyed by the event's timestamp: the observer
     /// notes each key it left for the active tap to hold, the active tap notes each key it held
@@ -360,6 +362,7 @@ final class InputMonitor {
         guard permissionProvider() else { return }
         if !isHoldingTyping {
             isHoldingTyping = true
+            didNoteOverdueHold = false
             holdStartedUptime = ProcessInfo.processInfo.systemUptime
             updateAcceptTapState()
         }
@@ -388,7 +391,8 @@ final class InputMonitor {
         // nothing they typed appeared. One known way there is a key the observer left for the
         // active tap that the active tap never got (it was installed a moment too late), so the
         // wait for that key never ends by itself. Recorded so a week of typing shows how often.
-        if isOverdue, !keyDownsLeftForHolding.isEmpty || SyntheticEventPoster.secondsUntilDrained > 0 {
+        if isOverdue, !didNoteOverdueHold, !keyDownsLeftForHolding.isEmpty || SyntheticEventPoster.secondsUntilDrained > 0 {
+            didNoteOverdueHold = true
             onTapDisabled?("holdOverdue")
         }
         guard !heldKeyDowns.isEmpty else {

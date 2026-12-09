@@ -224,6 +224,27 @@ final class CurrentWordExtractorTests: XCTestCase {
         }
     }
 
+    func test_wordBehindAnOpeningBracket_isTheWord() {
+        // #given a word typed straight after an opening bracket
+        // #then it is checked as that word, and the bracket is not counted among its letters
+        XCTAssertEqual(CurrentWordExtractor.extract(from: "He said (teh"), .init(word: "teh", characterCount: 3))
+        XCTAssertEqual(CurrentWordExtractor.extractTrailingWord(from: "see (teh) ")?.result.word, "teh")
+        // #and code is still code, and a word in quotes keeps its quote, which no check then
+        // reads as a misspelled word: it may be quoted for its spelling
+        XCTAssertNil(CurrentWordExtractor.extract(from: "print(teh"))
+        XCTAssertEqual(CurrentWordExtractor.extract(from: "it is called \"adress")?.word, "\"adress")
+    }
+
+    func test_fixOfAWordInBrackets_leavesBothBracketsWhereTheyAre() {
+        // #given a misspelled word in brackets, finished with a space
+        let plan = TypoCorrectionReplacementPlanner.plan(
+            precedingText: "see (teh) ", expectedTypo: "teh", correctedWord: "the", requiresTrailingSpace: true
+        )
+
+        // #then the word, the closing bracket and the space are retyped, and nothing before them
+        XCTAssertEqual(plan, TypoCorrectionReplacement(backspaceCount: 5, replacementText: "the) "))
+    }
+
     func test_wordBeforeTrailingWord_writesACurledApostropheTheWayTheTablesDo() {
         XCTAssertEqual(CurrentWordExtractor.wordBeforeTrailingWord(in: "I don’t no "), "don't")
     }

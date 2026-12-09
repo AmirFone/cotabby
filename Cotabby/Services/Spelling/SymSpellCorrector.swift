@@ -68,6 +68,13 @@ nonisolated final class SymSpellCorrector: @unchecked Sendable {
         return TypoCaseTransfer.applying(caseOf: word, to: suggestion.term)
     }
 
+    /// Whether a common word of `language` starts with these letters; false while the index is
+    /// still loading. The one question a word still being typed needs answered, without the
+    /// lookups `candidates` makes.
+    func isCommonWordPrefix(_ lowercasedLetters: String, language: SpellingDictionaryLanguage = .english) -> Bool {
+        cachedIndexOrRequestLoad(for: language)?.isCommonWordPrefix(lowercasedLetters) ?? false
+    }
+
     /// Everything the correction ranker needs for one word, or nil while the index is still loading.
     /// `isWordInProgress` is only meaningful when the caret sits directly after the word.
     func candidates(

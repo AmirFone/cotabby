@@ -3,6 +3,15 @@ import XCTest
 
 /// What the word strip showed for a word and what the writer did, as the training record keeps it.
 final class StripUseTrackerTests: XCTestCase {
+    func test_sentenceSoFar_isCutAtAFullStopAndNotAtADotInsideAToken() {
+        // #given text with a finished sentence, and text with an address and a version in it
+        // #then only a dot with a space after it starts the sentence again
+        XCTAssertEqual(StripUseTracker.sentenceSoFar("It works. I think "), "I think")
+        XCTAssertEqual(StripUseTracker.sentenceSoFar("Pushed to example.com/team and "), "Pushed to example.com/team and")
+        XCTAssertEqual(StripUseTracker.sentenceSoFar("Done! On version 2.1 we "), "On version 2.1 we")
+        XCTAssertEqual(StripUseTracker.sentenceSoFar("see users."), "see users.")
+    }
+
     func test_wordTypedOut_reportsWhatWasShownBeforeAndAtTheEnd() {
         // #given a strip shown before the word, and again after two letters
         var tracker = StripUseTracker()

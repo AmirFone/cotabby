@@ -1552,6 +1552,18 @@ final class SuggestionCoordinatorSpellingModelTests: XCTestCase {
         await waitUntil("The strip was never told the text") { strip.noted.last == "See you tomorow" }
     }
 
+    func test_lettersBeforeACaretInsideAWord_areNotJudged() throws {
+        // #given `brox|wn`: a letter being put right by hand, two letters still after the caret
+        let rig = try makeRig(text: "The brox")
+        let inside = TypoGateInputs(dependencies: rig.coordinator.spellingEngineDependencies, precedingText: "The brox", textAfter: "wn fox")
+        let atTheEnd = TypoGateInputs(dependencies: rig.coordinator.spellingEngineDependencies, precedingText: "The brox ", textAfter: "")
+        let settings = TypoGate.Settings(suppressCompletionsOnTypo: true, offerTypoCorrections: true, automaticallyFixTypos: true)
+
+        // #then nothing is offered for the front half of a word, and a finished word still is judged
+        XCTAssertEqual(inside.decide(settings: settings), .proceed)
+        XCTAssertNotEqual(atTheEnd.decide(settings: settings), .proceed)
+    }
+
     func test_wordOnTheWritersOwnList_isNotAskedAboutAsAWrongWord() throws {
         // #given a real word the context check has another word for
         let text = "I asked weather "

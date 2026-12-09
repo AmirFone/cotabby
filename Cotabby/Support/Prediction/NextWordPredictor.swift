@@ -184,9 +184,13 @@ nonisolated enum NextWordPredictor {
         }
         // Which five come from likelihood (so the strip keeps covering what comes next); their order
         // comes from value, so the Tab slot goes to the pick worth the most keys.
-        var words = scores
+        // The word just written goes before the cut here too (see above).
+        let written = wordJustWritten(parsed: parsed, textBefore: textBefore)
+        let likeliest = scores
+            .filter { $0.key.lowercased() != written }
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
             .prefix(maximumWords)
+        var words = likeliest
             .map { (word: $0.key, value: value($0.key, $0.value)) }
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.word < $1.word }
             .map(\.word)
@@ -226,7 +230,10 @@ nonisolated enum NextWordPredictor {
         let prefix = parsed.prefix.lowercased().replacingOccurrences(of: "’", with: "'")
         // Read `dont` and `becos` as the words they certainly are, so the context still matches.
         let contextWords = parsed.context.map { KnownMisspellings.fix(for: $0)?.lowercased() ?? $0 }
-        let fuzzyWords = prefix.count >= fuzzyMinimumPrefix ? sources.fuzzyCompletions(prefix, fuzzyLimit) : []
+        // Slips are forgiven in letters only. `parents'` is a finished plural with its apostrophe,
+        // and one deletion away from `parents`: offered first, a Tab took the apostrophe back out.
+        let fuzzyWords = prefix.count >= fuzzyMinimumPrefix && prefix.last?.isLetter == true
+            ? sources.fuzzyCompletions(prefix, fuzzyLimit) : []
         let fuzzy = Set(fuzzyWords.filter { !$0.hasPrefix(prefix) })
         var scores = backoffScores(context: contextWords, prefix: prefix, fuzzy: fuzzy, sources: sources)
             .filter { !UnofferedWords.contains($0.key) }
@@ -289,7 +296,7 @@ nonisolated enum NextWordPredictor {
     /// The forgiven starts for the language model's ordering: `fuzzyWords` plus the commonest
     /// words that are a slip away from the letters typed and do not start with them.
     private static func withNearMisses(_ fuzzyWords: [String], prefix: String, sources: Sources) -> [String] {
-        guard prefix.count >= fuzzyMinimumPrefix else { return fuzzyWords }
+        guard prefix.count >= fuzzyMinimumPrefix, prefix.last?.isLetter == true else { return fuzzyWords }
         return fuzzyWords + sources.nearMisses(prefix, fuzzyLimit).filter { !fuzzyWords.contains($0) }
     }
 
@@ -338,7 +345,10 @@ nonisolated enum NextWordPredictor {
             prefix: parsed.prefix,
             words: words.map {
                 guard $0 != typed else { return parsed.prefix }
-                return recase(display($0) ?? $0, typedPrefix: parsed.prefix, atSentenceStart: atSentenceStart, capitals: capitals)
+                let shown = recase(display($0) ?? $0, typedPrefix: parsed.prefix, atSentenceStart: atSentenceStart, capitals: capitals)
+                // A pick replaces the letters typed, apostrophe included: the writer's curled one
+                // stays curled (`don’` picks `don’t`, not a straight one in a curled document).
+                return parsed.prefix.contains("’") ? shown.replacingOccurrences(of: "'", with: "’") : shown
             }
         )
     }
@@ -548,7 +558,11 @@ nonisolated enum NextWordPredictor {
                 return !first.isUppercase
             }
             // After the script checks, so `5-го` is still Russian.
-            guard !first.isUppercase, !word.contains(where: \.isNumber) else { return false }
+            // A capital after the first letter is a name somebody made up (`getUserName`, `iPhone`,
+            // `macOS`), in any language's text: three function names in a chat message are not
+            // another language.
+            guard !first.isUppercase, !word.contains(where: \.isNumber),
+                  !word.dropFirst().contains(where: \.isUppercase) else { return false }
             let lowered = word.lowercased().replacingOccurrences(of: "’", with: "'")
             // Foreign only when no part is English: `e-mail` and `co-founder` have a part no list
             // has, and a writer in another language rarely joins an English word to their own twice
@@ -632,8 +646,29 @@ nonisolated enum NextWordPredictor {
             // the context, and the next word does not start with a capital.
             body = body[..<dot] + " "
         }
-        let context = contextTokens(of: body[sentenceStart(of: body)...])
-        return Parsed(context: Array(context.suffix(maximumContext)), prefix: prefix)
+        return Parsed(context: lastContextTokens(of: body[sentenceStart(of: body)...]), prefix: prefix)
+    }
+
+    /// How much of the end of a sentence is read for its last words before the whole of it is.
+    private static let contextTailCharacters = 240
+
+    /// The last `maximumContext` tokens of `contextTokens(of:)`, without making the rest.
+    ///
+    /// This runs on every key. A sentence is whatever follows the last full stop, and in a list, a
+    /// long message with no punctuation or a pasted block that is thousands of characters, each
+    /// one turned into a token, lowercased and classified so that three could be kept. The end of
+    /// the sentence gives the same three whenever it holds four tokens or more: a token's class
+    /// depends on the token and on not being the sentence's first, and none of the last three of
+    /// four is the first.
+    static func lastContextTokens(of sentence: Substring) -> [String] {
+        if let cut = sentence.index(sentence.endIndex, offsetBy: -contextTailCharacters, limitedBy: sentence.startIndex),
+           let boundary = sentence[cut...].firstIndex(where: \.isWhitespace) {
+            let tail = tokens(in: sentence[boundary...])
+            if tail.count > maximumContext {
+                return tail.suffix(maximumContext).map { classify($0, position: 1) }
+            }
+        }
+        return Array(contextTokens(of: sentence).suffix(maximumContext))
     }
 
     /// Whether the next word is suggested right after `mark`, the last character of `text`, with
@@ -655,6 +690,12 @@ nonisolated enum NextWordPredictor {
     private static func sentenceStart(of body: Substring) -> Substring.Index {
         var end = body.endIndex
         while let mark = body[..<end].lastIndex(where: { ".!?\n".contains($0) }) {
+            // The point in `2.1` or `3.14` is inside a number: `version 2.1 ` is still the
+            // sentence that began before `version`.
+            if body[mark] == ".", body[..<mark].last?.isNumber == true, body[body.index(after: mark)...].first?.isNumber == true {
+                end = mark
+                continue
+            }
             guard body[mark] == ".", let abbreviation = abbreviationStart(in: body, endingAtDot: mark) else {
                 return body.index(after: mark)
             }
@@ -829,6 +870,9 @@ nonisolated enum NextWordPredictor {
         if capitals != .none { return word.uppercased() }
         if word == "i" || word.hasPrefix("i'") { return "I" + word.dropFirst() }
         let capitalize = atSentenceStart && typedPrefix.isEmpty || typedPrefix.first?.isUppercase == true
-        return capitalize ? word.prefix(1).uppercased() + word.dropFirst() : word
+        // A word with a capital inside is written one way wherever it stands: `macOS`, `iOS`,
+        // `gRPC` at the start of a sentence, not `MacOS`, `IOS`, `GRPC`.
+        guard capitalize, !word.dropFirst().contains(where: \.isUppercase) else { return word }
+        return word.prefix(1).uppercased() + word.dropFirst()
     }
 }

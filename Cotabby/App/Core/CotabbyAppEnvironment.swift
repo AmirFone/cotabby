@@ -373,8 +373,8 @@ final class CotabbyAppEnvironment {
         // sites that already report to the journal need no second line.
         let trainingLog = TrainingLog(disk: TrainingLog.backgroundDisk)
         myWordsOffer.onNote = { trainingLog.note($0) }
-        correctionJournal.onRecord = { [weak focusModel] kind, typed, final, offered in
-            trainingLog.noteWord(kind, typed: typed, final: final, offered: offered)
+        correctionJournal.onRecord = { [weak focusModel] kind, typed, final, offered, before in
+            trainingLog.noteWord(kind, typed: typed, final: final, offered: offered, before: before)
             if let word = kind.wordCorrectedTo(typed: typed, final: final) {
                 myWordsOffer.noteCorrection(to: word, caretRect: focusModel?.snapshot.context?.caretRect)
             }
@@ -652,6 +652,9 @@ final class CotabbyAppEnvironment {
         }
         wordPredictionController.onStripUse = { trainingLog.noteStrip($0) }
         wordPredictionController.onNote = { trainingLog.note($0) }
+        wordPredictionController.isComposingIME = { [weak keyboardInputSourceMonitor] in
+            keyboardInputSourceMonitor?.isComposingIMEActive == true
+        }
         trainingLog.currentApp = { [weak focusModel] in focusModel?.snapshot.bundleIdentifier }
         suggestionCoordinator.onSpellingDecision = { trainingLog.noteDecision($0) }
         suggestionCoordinator.onTrainingNote = { trainingLog.note($0) }

@@ -39,12 +39,9 @@ import Foundation
 nonisolated enum InvisibleTextBreaks {
     private static let joiners: Set<Unicode.Scalar> = ["\u{2060}", "\u{FEFF}"]
     ///
-    /// The last one, U+FFFC, is what a web editor reports in place of something that is not text:
-    /// a mention chip, an inline picture, an emoji drawn as an image. A word typed straight after
-    /// one read as `\u{FFFC}teh`, a single token that no dictionary knows and no check starts at,
-    /// so it was neither fixed nor completed. It is one UTF-16 unit, like the space it becomes, so
-    /// no count of Backspaces changes.
-    private static let spaces: Set<Unicode.Scalar> = ["\u{200B}", "\u{00A0}", "\u{202F}", "\u{2007}", "\u{FFFC}"]
+    /// U+FFFC, which stands in for a mention chip or an inline picture, is not among them: see
+    /// `CurrentWordExtractor.attachment`.
+    private static let spaces: Set<Unicode.Scalar> = ["\u{200B}", "\u{00A0}", "\u{202F}", "\u{2007}"]
 
     /// One typed character as a field read would give it back: a space of any kind is the plain
     /// space. For the record of what the keys left (`TextFromKeys`), so that a non-breaking

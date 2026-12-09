@@ -35,6 +35,21 @@ final class PersonalPhraseModelTests: XCTestCase {
         XCTAssertLessThanOrEqual(model.contextCount, 40)
     }
 
+    func test_amongContextsUsedOnce_theOnesLearnedLongestAgoGoFirst_whateverTheirSpelling() {
+        // #given a small limit, filled with one-off sentences whose words sort late
+        let model = PersonalPhraseModel(fileURL: nil, maximumContexts: 40)
+        for filler in ["zebras", "zeniths", "zephyrs", "zippers", "zithers"] {
+            model.learn(sentence: "Yellow \(filler) yawned yesterday.")
+        }
+
+        // #when a new phrase that sorts first is learned and tips the model over the limit
+        model.learn(sentence: "Able acrobats applauded again.")
+
+        // #then the new phrase is still there to be seen a second time
+        XCTAssertEqual(model.nextWords(after: ["able", "acrobats"])?.counts, ["applauded": 1])
+        XCTAssertLessThanOrEqual(model.contextCount, 40)
+    }
+
     func test_emptyContextIsServedByPrefix() {
         let model = PersonalPhraseModel(fileURL: nil)
         model.learn(sentence: "We ship on Friday.")

@@ -94,6 +94,12 @@ final class TypoGateInputs {
     private var refiner: WordIntentRefiner? { dependencies.refiner }
 
     func decide(settings: TypoGate.Settings) -> TypoGateDecision {
+        // The caret is inside a word (`brox|wn`, a letter being put right by hand): the letters
+        // before it are not a word to judge, and a fix for them would be typed in front of the
+        // letters after it (`brownwn`). A space typed there does finish a word, and is judged.
+        if let next = textAfter.first, next.isLetter || next.isNumber, TypoGate.isMidWord(precedingText) {
+            return .proceed
+        }
         // A word joined to another by a dot or a slash (`users.nmae`) may be a name or an identifier:
         // the writer is shown a fix and decides. Nothing is changed for them there, not even a
         // capital, since a dot inside such a token is not the end of a sentence.
@@ -271,8 +277,13 @@ final class TypoGateInputs {
     /// 1,067 bundled terms had such a start), and a kept name was flagged on its way to being
     /// typed in full.
     func isWordInProgress(_ word: String) -> Bool {
-        if sources(for: word, isMidWord: true).isCommonWordPrefix { return true }
+        // Asked on its own: `sources` also looks up every word a slip, a sound or a missing letter
+        // away, a walk over thousands of dictionary words, and this runs for each letter of each
+        // word as it is typed, where the answer is nearly always yes and the rest is thrown away.
         let lowered = word.lowercased()
+        if let language = language(for: word), dependencies.symSpellCorrector.isCommonWordPrefix(lowered, language: language) {
+            return true
+        }
         return dependencies.technicalTerms.contains { $0.hasPrefix(lowered) } || memory?.isStartOfKeptWord(lowered) == true
             || dependencies.isStartOfListedWord?(lowered) == true
     }

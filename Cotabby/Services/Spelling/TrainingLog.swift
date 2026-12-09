@@ -191,8 +191,14 @@ final class TrainingLog {
     /// What happened to one word (the same events the correction journal keeps). Sentence fixes
     /// come through `noteSentenceFix` with both whole sentences, so their word-by-word journal
     /// entries are left out here.
-    func noteWord(_ kind: CorrectionJournal.Kind, typed: String, final: String, offered: String?) {
+    ///
+    /// - Parameter before: the text in front of the word, from the callers that offer a fix inside
+    ///   a token joined by a slash or a dot (the spelling bar). There the word can be a piece of a
+    ///   web address, which is saved no more than the sentence around it. Automatic fixes are
+    ///   never made inside such a token and pass nil.
+    func noteWord(_ kind: CorrectionJournal.Kind, typed: String, final: String, offered: String?, before: String? = nil) {
         guard kind != .sentenceFixKept, kind != .sentenceFixUndone, !typed.isEmpty else { return }
+        if let before, !Self.isProse(before, typed) { return }
         append(.word(how: kind.rawValue, typed: typed, final: final, offered: offered))
     }
 

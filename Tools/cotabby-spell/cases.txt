@@ -155,7 +155,8 @@ proceed	I think\n|
 auto:The	First line.\nteh |
 auto:Hello	hello, |
 auto:The	teh, |
-proceed	(teh) |
+auto:the	(teh) |
+proceed	it is called "adress |
 
 ## Contractions and apostrophes
 auto:Don't	don't |

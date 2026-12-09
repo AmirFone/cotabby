@@ -416,9 +416,12 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
             }
             correctionMemory.recordAccepted(typo: typo, replacement: choice)
             qualityMetricsStore.recordCorrectionAccepted(fromList: true)
-            journal?.record(.picked, typed: typo, final: choice)
+            journal?.record(.picked, typed: typo, final: choice, before: Self.textBefore(typo, in: precedingText))
         case .continuation:
-            guard inserter.insert(choice) else { return }
+            // With Option still down (a digit pick, held past the wait for its release) the
+            // letters would be typed as Option symbols. Nothing typed, the alternates gone: the
+            // writer sees that and picks again.
+            guard !ModifierRelease.isChangingTypedText, inserter.insert(choice) else { return }
             if pickedRunnerUp {
                 qualityMetricsStore.recordAlternatePicked()
             }
@@ -427,11 +430,21 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
         onCommitted?()
     }
 
+    /// The sentence so far in front of `word`, the last word of `precedingText` (with or without
+    /// the space or mark that finished it), for the training record's rule about addresses.
+    private static func textBefore(_ word: String, in precedingText: String) -> String {
+        guard let range = precedingText.range(of: word, options: .backwards) else { return precedingText }
+        return StripUseTracker.sentenceSoFar(String(precedingText[..<range.lowerBound]))
+    }
+
     /// The quoted slot: leave the word alone, finish it with a space if the caret is still inside
     /// it and nothing follows, and stop flagging it.
     private func keep(typo: String, offer: CandidateOffer, precedingText: String) {
         correctionMemory.recordKept(offer.keepKey ?? typo)
-        journal?.record(.keptAsTyped, typed: typo, final: typo, offered: offer.candidates.first { $0 != typo })
+        journal?.record(
+            .keptAsTyped, typed: typo, final: typo,
+            offered: offer.candidates.first { $0 != typo }, before: Self.textBefore(typo, in: precedingText)
+        )
         if precedingText.hasSuffix(typo), nothingFollowsTheCaret, inserter.insert(" ") {
             // Like the space a pick types: the Space the writer presses next out of habit is
             // then not a second one.

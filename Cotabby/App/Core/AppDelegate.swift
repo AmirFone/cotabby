@@ -85,6 +85,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.inputMonitor.refresh()
             }
             .store(in: &cancellables)
+        // `@Published` tells its subscribers just before the value is stored, and `refresh` reads
+        // the stored value: at a grant it still read "not granted", removed the taps it did not
+        // have, and nothing called it again, so Cotabby heard no key until it was relaunched.
+        // The same news one turn later finds the new value in place.
+        permissionManager.$inputMonitoringGranted
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.inputMonitor.refresh()
+            }
+            .store(in: &cancellables)
 
         suggestionSettings.$selectedEngine
             .dropFirst()

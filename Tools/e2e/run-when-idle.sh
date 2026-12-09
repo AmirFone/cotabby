@@ -10,17 +10,23 @@
 # cases, and when either one was cut short (someone came back, the screen locked) waits for the Mac
 # to be idle again and starts that part over, up to ATTEMPTS times (default 6).
 #
-# It tests the installed /Applications/Cotabby Dev.app. The sentence model is taken from inside the
-# app (a copy in Application Support is moved aside for the run and put back), the released Cotabby
-# is paused for the run, and the suite is run from a copy made at the start, so editing the scripts
-# while this waits changes nothing about the run. Results: <folder>/summary.txt, full.log,
-# training.log. Exit status 0 when both parts ran to the end with no failure.
+# It tests the installed /Applications/Cotabby Dev.app. When the app carries a sentence model inside
+# it (a packaged build), that one is tested: a copy in Application Support is moved aside for the
+# run and put back. A build from install-dev.sh carries none, and the copy in Application Support
+# stays, or every sentence-model case would be skipped. The released Cotabby is paused for the run,
+# and the suite is run from a copy made at the start, so editing the scripts while this waits
+# changes nothing about the run. Results: <folder>/summary.txt, full.log, training.log.
+#
+# Exit status 0 only when both parts ran to the end with no failure, nothing was skipped for a
+# missing model or tool (each skip is a NOT RUN line in the summary), and the installed app was
+# the same build from start to finish.
 set -uo pipefail
 OUT="${1:?usage: run-when-idle.sh <folder for the results>}"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 IDLE_SECONDS="${IDLE_SECONDS:-300}"
 ATTEMPTS="${ATTEMPTS:-6}"
 MODEL="$HOME/Library/Application Support/Cotabby Dev/SentenceModel/spelling-qwen3-0.6b-q8_0.gguf"
+BUNDLED_MODEL="/Applications/Cotabby Dev.app/Contents/Resources/$(basename "$MODEL")"
 mkdir -p "$OUT/pinned/TestHost"
 cp "$REPO/Tools/e2e/live-smoke.sh" "$REPO/Tools/e2e/build-host.sh" "$OUT/pinned/"
 # The folder's contents, not the folder: into a results folder used before, `cp -R` of the
@@ -51,7 +57,7 @@ part() {
   while :; do
     waited=$(wait_for_idle)
     echo "$name: attempt $attempt started $(date '+%H:%M:%S') after waiting $waited s" >> "$OUT/summary.txt"
-    [ -f "$MODEL" ] && mv "$MODEL" "$MODEL.aside"
+    [ -f "$BUNDLED_MODEL" ] && [ -f "$MODEL" ] && mv "$MODEL" "$MODEL.aside"
     (cd "$REPO" && env E2E_PAUSE_OTHER=1 COTABBY_REPO="$REPO" "$@" caffeinate -d -u -t 1500 bash "$OUT/pinned/live-smoke.sh") > "$log" 2>&1
     status=$?
     restore
@@ -61,15 +67,27 @@ part() {
   done
   echo "$name: exit $status: $(grep -E 'passed,|^SKIP' "$log" | tail -n 1)" >> "$OUT/summary.txt"
   grep -E "^(FAIL|WARN|TIME)" "$log" >> "$OUT/summary.txt"
+  # A case the suite could not run says so on an INFO line and counts as neither pass nor fail.
+  # Left out of the summary, a run that skipped every model case read as a clean pass.
+  grep -E "^INFO .*skipped" "$log" | sort -u | sed 's/^INFO  /NOT RUN: /' >> "$OUT/summary.txt"
   return $status
 }
 
-export COTABBY_SPELL="${COTABBY_SPELL:-$HOME/Library/Developer/Xcode/DerivedData/CotabbyFork-CLI/Build/Products/Release/cotabby-spell}"
+# The tool that says what the strip should show. Tools/check.sh builds it on every run; the other
+# folder is the one FORK.md builds by hand. Neither was looked for before: the default named a
+# folder nothing in Tools/ builds, and the strip's tense cases were skipped without a word.
+DERIVED="$HOME/Library/Developer/Xcode/DerivedData"
+if [ -z "${COTABBY_SPELL:-}" ]; then
+  COTABBY_SPELL="$DERIVED/CotabbyFork-CLI/Build/Products/Release/cotabby-spell"
+  [ -x "$COTABBY_SPELL" ] || COTABBY_SPELL="$DERIVED/CotabbyFork-CheckTool/Build/Products/Release/cotabby-spell"
+fi
+export COTABBY_SPELL
 BUILD="$(installed)"
 echo "installed build: $BUILD" > "$OUT/summary.txt"
+[ -x "$COTABBY_SPELL" ] || echo "NOT RUN: no cotabby-spell at $COTABBY_SPELL (Tools/check.sh builds it)" >> "$OUT/summary.txt"
 part "full suite" "$OUT/full.log"; full=$?
 part "training cases" "$OUT/training.log" E2E_ONLY=training; training=$?
 echo "finished $(date '+%Y-%m-%d %H:%M:%S'); installed build at the end: $(installed)" >> "$OUT/summary.txt"
 [ "$(installed)" = "$BUILD" ] || echo "WARNING: the installed app changed during the run; the result is not for one build" >> "$OUT/summary.txt"
 cat "$OUT/summary.txt"
-[ $full -eq 0 ] && [ $training -eq 0 ]
+[ $full -eq 0 ] && [ $training -eq 0 ] && [ "$(installed)" = "$BUILD" ] && ! grep -q "^NOT RUN" "$OUT/summary.txt"

@@ -142,7 +142,8 @@ def main():
             of_app = [how for name, how in routes if name == app]
             print(f"  {app}: at the key", share(of_app.count("atKey"), len(of_app)))
     for kind, title in (("pickMiss", "Picks that typed nothing, by reason"), ("fixMiss", "Fixes decided and not typed, by reason"),
-                        ("myWords", "My Words offers"), ("tap", "Keyboard taps switched off by macOS, and typing holds that ran full length (holdOverdue)")):
+                        ("myWords", "My Words offers"),
+                        ("pickTop", "Tabs that typed the first word for letters typed since the strip was drawn"), ("tap", "Keyboard taps switched off by macOS, and typing holds that ran full length (holdOverdue)")):
         counted = collections.Counter(step.get("how") for step in steps if step["kind"] == kind)
         if counted:
             print(f"{title}: {dict(counted)}")

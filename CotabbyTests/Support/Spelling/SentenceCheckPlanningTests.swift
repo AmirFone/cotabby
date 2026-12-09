@@ -19,6 +19,13 @@ final class SentenceCheckPlanningTests: XCTestCase {
         )
     }
 
+    func test_webAddressWithoutItsScheme_isMachineText_andWordsJoinedByASlashAreNot() {
+        // #then an address is one with or without `https://`, and ordinary slashes are prose
+        XCTAssertTrue(FinishedSentenceExtractor.looksMachineReadable("The page is at example.com/login today."))
+        XCTAssertFalse(FinishedSentenceExtractor.looksMachineReadable("You can read/write. It is and/or both."))
+        XCTAssertFalse(FinishedSentenceExtractor.looksMachineReadable("Version 2.1 is out, e.g. on Monday."))
+    }
+
     func test_extract_ignoresUnfinishedShortAndMachineText() {
         XCTAssertNil(FinishedSentenceExtractor.extract(from: "I recieved there email yesterday."), "no finishing space yet")
         XCTAssertNil(FinishedSentenceExtractor.extract(from: "Sounds good. "), "too short to check")

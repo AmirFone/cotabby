@@ -144,6 +144,33 @@ final class TrainingLogTests: XCTestCase {
         XCTAssertEqual(log.sentenceCount(), 0)
     }
 
+    func test_wordInsideAWebAddress_isNotSaved_withOrWithoutItsScheme() {
+        // #given a log that is on
+        let log = makeLog()
+
+        // #when a word is kept or picked on the spelling bar inside an address, and one after it
+        log.noteWord(.keptAsTyped, typed: "recieve", final: "recieve", offered: "receive", before: "see example.com/")
+        log.noteWord(.picked, typed: "recieve", final: "receive", offered: nil, before: "it is at https://example.com/")
+        log.noteStrip(StripUse(
+            before: StripUseTracker.sentenceSoFar("Pushed it to example.com/team/page and "), word: "then",
+            shownFirst: ["then"], shownLast: ["then"], lettersTyped: 0, pickedSlot: nil
+        ))
+
+        // #then nothing of the address is in the file
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+    }
+
+    func test_wordInOrdinaryProse_isSavedWhenItsTextBeforeIsKnown() throws {
+        // #given a log that is on, and a word joined by a slash that is no address
+        let log = makeLog()
+
+        // #when it is kept on the bar
+        log.noteWord(.keptAsTyped, typed: "wirte", final: "wirte", offered: "write", before: "I can read/")
+
+        // #then it is saved
+        XCTAssertEqual(try String(contentsOf: fileURL, encoding: .utf8).split(separator: "\n").count, 1)
+    }
+
     func test_sentenceFixWordEntriesFromTheJournal_areNotDoubled() throws {
         // #given a sentence fix, which the journal reports word by word and the controller reports whole
         let log = makeLog()

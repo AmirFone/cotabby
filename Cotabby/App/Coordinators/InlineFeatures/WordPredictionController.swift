@@ -250,6 +250,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// Something the training record should know that is not a word's strip history: whether a
     /// blind edit landed, and why a pick typed nothing (`TrainingNote`).
     var onNote: ((TrainingNote) -> Void)?
+    /// Whether an input method is composing (Japanese, Chinese, Korean). See `claimHighlightedWord`.
+    var isComposingIME: @MainActor () -> Bool = { false }
 
     init(
         panel: any CandidateListPanelPresenting,
@@ -876,12 +878,20 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
 
     /// Tab or Return on the highlighted word.
     private func claimHighlightedWord(_ event: CapturedInputEvent) -> Bool {
+        // While an input method is composing, the key belongs to it (Tab and Return choose among
+        // its candidates), and nothing Cotabby types would land as typed: taken here, the key
+        // did nothing at all.
+        guard !isComposingIME() else { return false }
         guard let word = word(inSlot: arrowedSlot ?? 0) else { return false }
         guard !isPickQueued else { return claim(event) {} }
         isPickQueued = true
+        // Tab on the first word, with no arrow pressed, asks for "the best word for my letters"
+        // more than for the word in that slot (see `type`); the letters it completed are kept
+        // to tell whether the writer has typed further into the same word since.
+        let lettersAtTheKey = arrowedSlot == nil ? showing?.prediction.prefix : nil
         return claim(event) {
             self.isPickQueued = false
-            self.commit(word: word)
+            self.commit(word: word, lettersAtTheKey: lettersAtTheKey)
         }
     }
 
@@ -952,16 +962,16 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     ///
     /// What is left is recorded with its reason (`miss`), so a week's record says which of them
     /// still happens.
-    private func commit(word: String, attempt: Int = 0) {
+    private func commit(word: String, attempt: Int = 0, lettersAtTheKey: String? = nil) {
         switch refreshIfStale() {
         case .current:
-            type(word, attempt: attempt)
+            type(word, attempt: attempt, lettersAtTheKey: lettersAtTheKey)
         case .behind where appMayStillPublishTheLastKeys:
             guard bringStripUpToTheKeys() else {
                 miss(.fieldChanged, word: word)
                 return
             }
-            type(word, attempt: attempt, fromKeys: true)
+            type(word, attempt: attempt, fromKeys: true, lettersAtTheKey: lettersAtTheKey)
         case .behind:
             miss(.hostNeverCaughtUp, word: word)
         case .changed where attempt == 0:
@@ -971,7 +981,10 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
     }
 
-    private func type(_ word: String, attempt: Int, fromKeys: Bool = false) {
+    /// - Parameter lettersAtTheKey: for a Tab on the first word with no arrow pressed, the
+    ///   letters the strip on screen completed when the key was pressed; nil for a pick of one
+    ///   particular word (a digit, a click, an arrowed slot).
+    private func type(_ word: String, attempt: Int, fromKeys: Bool = false, lettersAtTheKey: String? = nil) {
         guard let current = showing else {
             miss(.wordGone, word: word)
             return
@@ -980,12 +993,28 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // `bringStripUpToTheKeys`), and the word asked for may not be on it: the writer typed a
         // letter between seeing the word and pressing Tab. A word that still completes those
         // letters is what they asked for, on the strip or not (a longer prefix reorders the
-        // five that fit). A word that does not is no longer what they are typing; the strip
-        // stays up, now with the words for their letters, so the next Tab has something true
-        // to pick.
-        guard current.prediction.words.contains(word) || Self.completes(current.prediction.prefix, with: word) else {
-            notePickMiss(.wordGone, word: word)
-            return
+        // five that fit).
+        var word = word
+        if !current.prediction.words.contains(word), !Self.completes(current.prediction.prefix, with: word) {
+            // A word that does not complete them is no longer what they are typing. For a Tab
+            // on the first word that is the usual way a Tab "did nothing": the writer types
+            // `rep` and Tab in one motion, the strip for `rep` is still held back for the
+            // language model, and the one on screen is the strip for `re` with another word
+            // first. The key was taken, nothing was typed, and they pressed Tab again, which
+            // typed the first word for `rep`. That second Tab is what the first one meant, so
+            // the first one does it. Only while they are further into the same word: after a
+            // space the strip is for the next word, which nobody asked for.
+            guard let before = lettersAtTheKey, let top = current.prediction.words.first,
+                  Self.isFurtherIntoTheSameWord(current.prediction.prefix, than: before) else {
+                // A pick of one particular word: the strip stays up, now with the words for
+                // their letters, so the next key has something true to pick.
+                notePickMiss(.wordGone, word: word)
+                return
+            }
+            var note = TrainingNote(kind: "pickTop", how: "lettersSince")
+            note.word = top
+            onNote?(note)
+            word = top
         }
         switch commit(word, fromKeys: fromKeys) {
         case nil:
@@ -1124,6 +1153,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     // MARK: - Commit
 
     /// True when `word` is a longer word that begins with the letters typed (case aside).
+    /// Whether `letters` are the letters `earlier` with more typed after them (`rep` after `re`,
+    /// `re` after nothing).
+    static func isFurtherIntoTheSameWord(_ letters: String, than earlier: String) -> Bool {
+        letters.count > earlier.count && letters.lowercased().hasPrefix(earlier.lowercased())
+    }
+
     static func completes(_ prefix: String, with word: String) -> Bool {
         !prefix.isEmpty && word.count > prefix.count && word.lowercased().hasPrefix(prefix.lowercased())
     }

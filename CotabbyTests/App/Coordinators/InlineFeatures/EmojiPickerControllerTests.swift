@@ -102,6 +102,21 @@ final class EmojiPickerControllerTests: XCTestCase {
         }
     }
 
+    func test_secondEmojiPickedWhileTheFieldStillShowsTheFirstOnesName_deletesOnlyItsOwnRun() {
+        runOnMainActor {
+            // #given a field read from before the first emoji replaced `:smile`
+            let harness = Harness(precedingText: "ok :smile")
+            harness.openAndType(":sm")
+
+            // #when the second emoji is picked
+            XCTAssertTrue(harness.controller.observe(Harness.keyEvent(48)))
+            harness.flushMainQueue()
+
+            // #then three units go, `:sm`, not the six of the name the stale read ends in
+            XCTAssertEqual(harness.inserter.calls.first?.deleteCount, 3)
+        }
+    }
+
     func test_rebindingAcceptKeyIsHonoredForCommit() {
         runOnMainActor {
             let harness = Harness(precedingText: ":smile")

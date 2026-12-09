@@ -1117,7 +1117,7 @@ final class WordPredictionControllerTests: XCTestCase {
         return harness
     }
 
-    func test_tabOnAWordTheNextLetterRuledOut_typesNothing_andKeepsTheStripForThoseLetters() {
+    func test_tabOnTheFirstWordAfterALetterRuledItOut_typesTheFirstWordForThoseLetters() {
         // #given a strip that leads with `go`, held back for the language model, and an `e` typed
         // before it could be redrawn
         let harness = makeHarnessWithAStripHeldBackAfterTheNextKey()
@@ -1128,26 +1128,25 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertTrue(harness.controller.observe(Self.key(48)))
         flushMainQueue()
 
-        // #then `go` is not typed over `ge`, and the strip now offers what `ge` can become
+        // #then `go` is not typed over `ge`: the word for the letters typed replaces both of
+        // them, which is what a second Tab used to be needed for
+        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [2])
+        XCTAssertEqual(harness.inserter.replacements.first?.text, "get ")
+    }
+
+    func test_digitPickOfAWordTheNextLetterRuledOut_typesNothing_andKeepsTheStripForThoseLetters() {
+        // #given the same strip and the same `e`
+        let harness = makeHarnessWithAStripHeldBackAfterTheNextKey()
+        _ = harness.controller.observe(Self.typed("e"))
+
+        // #when the writer picks slot one by its number: that word, not "the best word"
+        XCTAssertTrue(harness.controller.observe(Self.key(18, flags: .maskAlternate)))
+        flushMainQueue()
+
+        // #then no other word is typed in its place, and the strip offers what `ge` can become
         XCTAssertTrue(harness.typedNothing)
         XCTAssertFalse(harness.panel.isHidden)
         XCTAssertEqual(harness.panel.words, ["get"])
-    }
-
-    func test_tabAgainAfterSuchAMiss_typesTheWordTheStripNowShows() {
-        // #given the same miss
-        let harness = makeHarnessWithAStripHeldBackAfterTheNextKey()
-        _ = harness.controller.observe(Self.typed("e"))
-        _ = harness.controller.observe(Self.key(48))
-        flushMainQueue()
-
-        // #when Tab is pressed again
-        XCTAssertTrue(harness.controller.observe(Self.key(48)))
-        flushMainQueue()
-
-        // #then the word for the letters typed replaces both of them
-        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [2])
-        XCTAssertEqual(harness.inserter.replacements.first?.text, "get ")
     }
 
     func test_stripHeldBackForTheModel_isNotDrawnOverTheStripThatFollowsAPick() {
@@ -1169,6 +1168,53 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then the strip is still the one for the next word, not completions of `go` again
         XCTAssertEqual(harness.panel.words, afterThePick)
+    }
+
+    func test_tabWhileAnInputMethodComposes_isLeftToTheInputMethod() {
+        // #given a strip on screen and an input method in the middle of composing
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        harness.controller.isComposingIME = { true }
+
+        // #when Tab is pressed
+        let claimed = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the key is not taken and nothing is typed
+        XCTAssertFalse(claimed)
+        XCTAssertTrue(harness.typedNothing)
+    }
+
+    func test_tabWhileTheStripForTheLastLetterIsHeldBack_typesTheFirstWordForThoseLetters() {
+        // #given the strip for `g` on screen (`go` first), and an `r` whose strip is held back
+        // for the language model: no word on screen completes `gr`
+        let harness = makeHarnessWithAStripHeldBackAfterTheNextKey(dictionary: ["great"])
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        _ = harness.controller.observe(Self.typed("r"))
+        XCTAssertEqual(harness.panel.words.first, "go")
+
+        // #when Tab is pressed in the same motion
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+
+        // #then the key that was taken types the first word for `gr`, and the record says so
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["great "])
+        XCTAssertEqual(notes.map(\.kind), ["pickTop"])
+    }
+
+    func test_tabAfterTheWordWasFinishedWithASpace_typesNoWordNobodyAskedFor() {
+        // #given the strip for `g`, then `o` and a space typed before the strip caught up
+        let harness = makeHarnessWithAStripHeldBackAfterTheNextKey()
+        _ = harness.controller.observe(Self.typed("o"))
+        _ = harness.controller.observe(Self.typed(" "))
+
+        // #when Tab lands on what is still on screen
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then nothing for the next word is typed unseen
+        XCTAssertTrue(harness.typedNothing)
     }
 
     func test_clickWhileAStripIsHeldBackForTheModel_dropsThatStrip() {

@@ -74,6 +74,10 @@ final class PersonalPhraseModel {
     /// Sum of `counts[context]`, kept alongside so a lookup on every keystroke does not re-add it.
     private var totals: [String: Int]
     private let maximumContexts: Int
+    /// In which learned text each context was last counted, since launch. Only breaks ties when
+    /// contexts are dropped, so it is not saved: after a restart every context is equally old.
+    private var lastCounted: [String: Int] = [:]
+    private var textsLearned = 0
     /// The empty context split by first letter, so completing a half-typed word scans only the
     /// writer's words with that initial instead of every word they ever used.
     private var wordsByInitial: [Character: [String: Int]] = [:]
@@ -174,6 +178,7 @@ final class PersonalPhraseModel {
     /// it already went up in this sitting.
     func learn(text sentences: [String], vouching: Vouching = .everything, at now: Date = Date()) {
         var counted = Set<String>()
+        textsLearned += 1
         for sentence in sentences {
             let written = NextWordPredictor.tokens(in: Substring(sentence))
             let tokens = NextWordPredictor.contextTokens(of: sentence)
@@ -186,6 +191,7 @@ final class PersonalPhraseModel {
                     let key = tokens[(index - length)..<index].joined(separator: " ")
                     counts[key, default: [:]][word, default: 0] += 1
                     totals[key, default: 0] += 1
+                    lastCounted[key] = textsLearned
                     if length == 0, let initial = word.first {
                         wordsByInitial[initial, default: [:]][word, default: 0] += 1
                     }
@@ -209,19 +215,23 @@ final class PersonalPhraseModel {
     /// Why a tenth at a time: sorting twenty thousand contexts is a few milliseconds, too much to
     /// do at every sentence once the limit is reached, and the room it leaves lets a new context
     /// be seen a second time before the next clear-out, which is what tells a habit from a
-    /// one-off. The empty context holds every word the writer uses and is never dropped.
+    /// one-off. Among contexts used equally often the ones counted longest ago go first: by
+    /// spelling instead, a new phrase starting with `a` was dropped at every clear-out before it
+    /// could be seen twice, and one starting with `z` never. The empty context holds every word
+    /// the writer uses and is never dropped.
     var contextCount: Int { counts.count }
 
     private func dropLeastUsedContexts() {
         let surplus = counts.count - maximumContexts * 9 / 10
         let leastUsed = counts.keys
             .filter { !$0.isEmpty && $0 != Self.spreadKey }
-            .map { (key: $0, uses: totals[$0] ?? 0) }
-            .sorted { ($0.uses, $0.key) < ($1.uses, $1.key) }
+            .map { (key: $0, uses: totals[$0] ?? 0, counted: lastCounted[$0] ?? 0) }
+            .sorted { ($0.uses, $0.counted, $0.key) < ($1.uses, $1.counted, $1.key) }
             .prefix(max(0, surplus))
         for context in leastUsed {
             counts.removeValue(forKey: context.key)
             totals.removeValue(forKey: context.key)
+            lastCounted.removeValue(forKey: context.key)
         }
     }
 
@@ -254,6 +264,7 @@ final class PersonalPhraseModel {
         counts = [:]
         totals = [:]
         wordsByInitial = [:]
+        lastCounted = [:]
         if let fileURL { PersonalDataDisk.remove(fileURL) }
     }
 

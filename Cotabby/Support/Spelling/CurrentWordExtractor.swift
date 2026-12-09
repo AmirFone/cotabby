@@ -32,16 +32,21 @@ enum CurrentWordExtractor {
         }
 
         // Walk back to the previous whitespace boundary; that is the start of the trailing word.
+        // A mention chip or an inline picture is a boundary too: a word typed straight after one
+        // read as a single token with it, which no dictionary knows and no check starts at.
         var startIndex = precedingText.endIndex
         while startIndex > precedingText.startIndex {
             let prior = precedingText.index(before: startIndex)
-            if precedingText[prior].isWhitespace {
+            if precedingText[prior].isWhitespace || precedingText[prior] == attachment {
                 break
             }
             startIndex = prior
         }
 
+        // An opening bracket in front of the word is not part of it: `(teh` is the word `teh`, to
+        // be checked like any other. Only at the very front, so `print(teh` is still code.
         let token = precedingText[startIndex..<precedingText.endIndex]
+            .drop(while: leadingOpeners.contains)
         // Words joined by a dot or a slash (`users.name`, `read/write`): the word at the caret is the
         // last of them. A hyphenated token stays whole when it has no other mark, because the
         // dictionary knows hyphenated words (`well-knwon` → well-known).
@@ -60,6 +65,19 @@ enum CurrentWordExtractor {
     /// they belong to contractions and possessives (`dogs'`). A slash or a hyphen right after a
     /// word finishes it like a comma does (`recieve/`, `teh-`), so the word is still checked.
     static let trailingPunctuation: Set<Character> = [",", ";", ":", ".", "!", "?", ")", "]", "\"", "”", "/", "-"]
+
+    /// What a web editor reports in place of something that is not text: a mention chip, an
+    /// inline picture, an emoji drawn as an image. It ends the word before it and starts the one
+    /// after it, but it is not read as a space (`InvisibleTextBreaks`): a space after a word is
+    /// something Cotabby deletes and types again when it fixes that word, and a chip deleted that
+    /// way does not come back.
+    static let attachment: Character = "\u{FFFC}"
+
+    /// Marks that open something in front of a word without being part of it. Not the quotation
+    /// marks: a word in quotes is often quoted for how it is spelled (`the field is called
+    /// "adress"`). With its quote kept, the token is no word to the spelling checker and is left
+    /// alone, which is what such a word wants.
+    static let leadingOpeners: Set<Character> = ["("]
 
     /// The marks that join words with no space between them.
     static let joiningMarks: Set<Character> = [".", "/", "-"]

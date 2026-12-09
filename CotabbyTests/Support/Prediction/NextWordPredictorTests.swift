@@ -479,6 +479,51 @@ final class NextWordPredictorTests: XCTestCase {
         XCTAssertEqual(words?.first, "Go")
     }
 
+    func test_lettersWithACurledApostrophe_areCompletedWithACurledOne() {
+        // #given `don’` typed in an app that curls apostrophes
+        let words = NextWordPredictor.predict(textBefore: "I don’", sources: sources(completions: ["don't"]))?.words
+
+        // #then the pick, which replaces those letters, keeps the writer's apostrophe
+        XCTAssertEqual(words?.first, "don’t")
+    }
+
+    func test_pointInsideANumber_doesNotEndTheSentence() {
+        // #given a version number in the middle of a sentence, and sources that note what they are asked
+        var asked: [[String]] = []
+        let sources = NextWordPredictor.Sources(
+            model: model,
+            completions: { _, _ in [] },
+            personal: { context in
+                asked.append(context)
+                return nil
+            },
+            fuzzyCompletions: { _, _ in [] },
+            languageModel: { _ in nil }
+        )
+
+        // #when the next word is predicted
+        _ = NextWordPredictor.predict(textBefore: "We ship version 2.1 ", sources: sources)
+
+        // #then the word before the number is still part of the context
+        XCTAssertTrue(asked.contains { $0.contains("version") }, "\(asked)")
+    }
+
+    func test_lastWordsOfALongSentence_areTheSameReadFromItsEndAsFromItsStart() {
+        // #given sentences of every length up to well past the part that is read first, with
+        // names, numbers and contractions in them
+        let words = ["we", "Sam", "don’t", "12", "going", "I", "NASA", "x", "well-known", "the"]
+        for length in stride(from: 0, through: 160, by: 7) {
+            let sentence = (0..<length).map { words[($0 * 7 + length) % words.count] }.joined(separator: " ") + " "
+
+            // #then the three kept are the last three of all of them
+            XCTAssertEqual(
+                NextWordPredictor.lastContextTokens(of: Substring(sentence)),
+                Array(NextWordPredictor.contextTokens(of: sentence).suffix(NextWordPredictor.maximumContext)),
+                "length \(length)"
+            )
+        }
+    }
+
     func test_typedWordWithACurlyApostrophe_isOfferedBackOnce() {
         // #given `don’t` typed with the curly apostrophe macOS substitutes
         let text = "I don’t"
@@ -724,6 +769,34 @@ final class NextWordPredictorTests: XCTestCase {
         XCTAssertTrue(NextWordPredictor.isOtherLanguage("Ich habe keine Zeit für dich ", model: model))
         XCTAssertTrue(NextWordPredictor.isOtherLanguage("Привет как ", model: model))
         XCTAssertFalse(NextWordPredictor.isOtherLanguage("I want to go to Cancún ", model: model))
+    }
+
+    func test_namesWithACapitalInside_doNotReadAsAnotherLanguage() {
+        // #given three function names in a chat message, and a brand
+        let known: Set<String> = ["use", "for", "the", "on"]
+
+        // #then the writer is still writing English
+        XCTAssertFalse(NextWordPredictor.isOtherLanguage("use getUserName setUserId fetchOrders for the ", model: model, isKnownWord: known.contains))
+        XCTAssertFalse(NextWordPredictor.isOtherLanguage("zorbling quexel iPhone ", model: model, isKnownWord: known.contains))
+    }
+
+    func test_possessiveWithItsApostrophe_isNotOfferedTheWordWithoutIt() {
+        // #given a plural possessive, finished, and a slip lookup that calls it one letter from `parents`
+        let prediction = NextWordPredictor.predict(
+            textBefore: "I want the parents'", sources: sources(completions: [], fuzzyCompletions: ["parents"])
+        )
+
+        // #then a Tab cannot take the apostrophe back out
+        XCTAssertFalse(prediction?.words.contains("parents") ?? false)
+    }
+
+    func test_wordWithACapitalInside_keepsItsSpellingAtTheStartOfASentence() {
+        // #given the likeliest word after a sentence start is one written with a capital inside
+        var sources = sources()
+        sources.usualCapitals = { $0 == "the" ? "macOS" : nil }
+
+        // #then it is not turned into `MacOS`
+        XCTAssertEqual(NextWordPredictor.predict(textBefore: "Done. ", sources: sources)?.words.first, "macOS")
     }
 
     func test_twoMisspelledWordsLeftStanding_doNotSilenceTheStrip() {

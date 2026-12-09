@@ -14,7 +14,7 @@ import Logging
 /// - `decideCaptureKey(_:)` is the closure the active tap consults to swallow navigation/commit/Escape
 ///   keys. It returns the decision `observe(_:)` just computed for the same event.
 /// - Focus snapshots reposition the panel as the caret moves and cancel capture on focus change.
-/// - On commit, the literal `:query` run is measured from Accessibility and replaced with the glyph.
+/// - On commit, the literal `:query` run, as long as the keys made it, is replaced with the glyph.
 @MainActor
 final class EmojiPickerController {
     private var machine = EmojiTriggerStateMachine()
@@ -46,8 +46,6 @@ final class EmojiPickerController {
     private let recordEmojiUsage: @MainActor (String) -> Void
 
     private var currentQuery = ""
-    /// Whether a Backspace was heard inside this capture. See `replaceEmojiQuery`.
-    private var backspacedInCapture = false
     private var matches: [EmojiMatch] = []
     private var selectedIndex = 0
     private var captureFocusSequence: UInt64?
@@ -135,9 +133,7 @@ final class EmojiPickerController {
         }
 
         let wasCapturing = machine.isCapturing
-        let input = triggerInput(for: event)
-        if wasCapturing, case .backspace = input { backspacedInCapture = true }
-        let output = machine.reduce(input, selectableMatchCount: matches.count)
+        let output = machine.reduce(triggerInput(for: event), selectableMatchCount: matches.count)
         applyActions(output.actions)
 
         // The feature was involved if we were capturing before this key (covers commit/cancel that
@@ -239,7 +235,6 @@ final class EmojiPickerController {
         }
         captureFocusSequence = context.focusChangeSequence
         lastCaretRect = context.caretRect
-        backspacedInCapture = false
         refreshMatches(query: query)
         // A bare ":" opens with an empty query and immediately shows the user's recents/popular set.
         presentPanel()
@@ -290,9 +285,8 @@ final class EmojiPickerController {
         let fallback = currentQuery.utf16.count + 1   // ":" + query
         recordUsage(for: selected)
         CotabbyLogger.suggestion.debug("emoji commit (key) glyph=\(glyph) query=\"\(currentQuery)\"")
-        let keysOnly = backspacedInCapture
         teardownCapture()
-        scheduleReplaceEmojiQuery(with: glyph, fallbackUTF16: fallback, keysOnly: keysOnly)
+        scheduleReplaceEmojiQuery(with: glyph, typedUTF16: fallback)
     }
 
     /// Mode B: the passed-through closing `:`. The field will hold `:query:` once the colon lands, so
@@ -301,11 +295,10 @@ final class EmojiPickerController {
         let query = currentQuery
         let match = bestMatchForClosingColon(query: query)
         let fallback = query.utf16.count + 2   // ":" + query + ":"
-        let keysOnly = backspacedInCapture
         teardownCapture()
         guard let match else { return }   // no match: leave the literal ":query:" untouched
         recordUsage(for: match)
-        scheduleReplaceEmojiQuery(with: match.glyph, fallbackUTF16: fallback, keysOnly: keysOnly)
+        scheduleReplaceEmojiQuery(with: match.glyph, typedUTF16: fallback)
     }
 
     /// Records a committed emoji against the user's usage history, keyed by its base primary alias so
@@ -325,7 +318,6 @@ final class EmojiPickerController {
         matches = []
         selectedIndex = 0
         currentQuery = ""
-        backspacedInCapture = false
         captureFocusSequence = nil
         lastCaretRect = nil
         pendingDecision = nil
@@ -378,31 +370,21 @@ final class EmojiPickerController {
     /// so the synthetic events are never posted re-entrantly from inside the keystroke's own tap
     /// callback (EMOJI.md §4.4, §5.5). Posting them synchronously from the observer pass was the
     /// source of the flaky "panel vanished but no emoji landed" Enter/Tab commits; deferring also
-    /// lets the field settle before we measure the run to delete.
-    private func scheduleReplaceEmojiQuery(with glyph: String, fallbackUTF16: Int, keysOnly: Bool) {
+    /// keeps the replace out of the tap callback.
+    private func scheduleReplaceEmojiQuery(with glyph: String, typedUTF16: Int) {
         DispatchQueue.main.async { [weak self] in
-            self?.replaceEmojiQuery(with: glyph, fallbackUTF16: fallbackUTF16, keysOnly: keysOnly)
+            self?.replaceEmojiQuery(with: glyph, typedUTF16: typedUTF16)
         }
     }
 
-    private func replaceEmojiQuery(with glyph: String, fallbackUTF16: Int, keysOnly: Bool) {
-        // Measure the literal run from the field and replace it. `trailingRunUTF16Length` returns nil
-        // when the field no longer ends in a `:query` run, so we fall back to the known typed length;
-        // that nil-check is what keeps a stray commit from deleting unrelated text. We deliberately do
-        // NOT force a fresh AX resolve + `focusChangeSequence` guard here: the resolve re-stamped the
-        // sequence and made the guard abort legitimate commits (the panel vanished with no emoji).
-        let preceding = focusModel.snapshot.context?.precedingText ?? ""
-        let measured = EmojiQueryRun.trailingRunUTF16Length(in: preceding)
-        // The snapshot is from the last poll and can be a key or two behind (in a chat or browser
-        // window, usually): it then ends in a shorter run than was typed, and a count taken from
-        // it left the opening colon in front of the emoji. The keys heard are never behind, so
-        // the read only counts when it shows more than they do. After a Backspace in the query
-        // a stale read is behind the other way, still showing letters already deleted, and its
-        // longer count would take the text in front of the colon too: then only the keys count.
-        let deleteCount = keysOnly ? fallbackUTF16 : max(measured ?? 0, fallbackUTF16)
-        CotabbyLogger.suggestion.debug(
-            "emoji replace glyph=\(glyph) deleteUTF16=\(deleteCount) measured=\(measured != nil)"
-        )
+    /// Deletes the `:query` run and types the glyph. The run's length is the one counted from the
+    /// keys (`typedUTF16`), never one measured in the field. The field as last read can be behind
+    /// the keys in either direction, in a chat or browser window by a third of a second: still
+    /// without the last letters (a count from it left the opening colon in front of the emoji),
+    /// still with letters since deleted, or still showing the run of the emoji picked just before
+    /// (a count from either took the text in front of the colon too). The keys are never behind.
+    private func replaceEmojiQuery(with glyph: String, typedUTF16 deleteCount: Int) {
+        CotabbyLogger.suggestion.debug("emoji replace glyph=\(glyph) deleteUTF16=\(deleteCount)")
         _ = inserter.replace(deletingUTF16Count: deleteCount, with: glyph)
         // Let the focus pipeline re-read the field so any pending suggestion uses the post-insertion
         // text instead of the stale `:query` we just removed.

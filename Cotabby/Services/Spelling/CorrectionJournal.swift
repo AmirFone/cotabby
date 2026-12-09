@@ -37,7 +37,9 @@ final class CorrectionJournal {
     /// Told of every event, whether or not the journal is switched on: the training record
     /// (`TrainingLog`) listens here and has a switch of its own. `offered` is the fix the writer
     /// turned down; it is passed on and not written to the journal, whose format stays as it was.
-    var onRecord: ((_ kind: Kind, _ typed: String, _ final: String, _ offered: String?) -> Void)?
+    /// `before` is the text in front of the word where the caller has it, for the record's rule
+    /// about addresses and code; it is not written to the journal either.
+    var onRecord: ((_ kind: Kind, _ typed: String, _ final: String, _ offered: String?, _ before: String?) -> Void)?
 
     init(fileURL: URL? = CorrectionJournal.defaultFileURL(), isEnabled: @escaping () -> Bool = CorrectionJournal.isEnabledInDefaults) {
         self.fileURL = fileURL
@@ -56,8 +58,8 @@ final class CorrectionJournal {
         UserDefaults.standard.object(forKey: enabledDefaultsKey) as? Bool ?? true
     }
 
-    func record(_ kind: Kind, typed: String, final: String, previousWord: String? = nil, offered: String? = nil) {
-        onRecord?(kind, typed, final, offered)
+    func record(_ kind: Kind, typed: String, final: String, offered: String? = nil, before: String? = nil) {
+        onRecord?(kind, typed, final, offered, before)
         guard isEnabled(), let fileURL, !typed.isEmpty else { return }
         var entry: [String: String] = [
             "time": ISO8601DateFormatter().string(from: Date()),
@@ -65,7 +67,6 @@ final class CorrectionJournal {
             "typed": typed,
             "final": final
         ]
-        if let previousWord { entry["previous"] = previousWord }
         guard let data = try? JSONSerialization.data(withJSONObject: entry, options: [.sortedKeys]) else { return }
         do {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)

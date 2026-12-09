@@ -363,6 +363,15 @@ final class SuggestionCoordinator: ObservableObject {
                 self?.handlePermissionChange()
             }
             .store(in: &cancellables)
+        // Again one turn later, when the value the publisher announced has been stored (it
+        // announces before storing, and `handlePermissionChange` reads what is stored).
+        permissionManager.inputMonitoringGrantedPublisher
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.handlePermissionChange()
+            }
+            .store(in: &cancellables)
 
         permissionManager.screenRecordingGrantedPublisher
             .sink { [weak self] _ in
