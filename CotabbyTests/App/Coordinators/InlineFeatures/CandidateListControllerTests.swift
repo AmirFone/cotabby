@@ -270,6 +270,57 @@ final class CandidateListControllerTests: XCTestCase {
         XCTAssertEqual(harness.inserter.replacements.first?.text, "with ")
     }
 
+    func test_spellingBar_pickKeyHeldUntilItRepeats_neverReachesTheApp() {
+        // #given a fix picked with Option+2, and the keys held a moment too long
+        let harness = makeHarness(precedingText: "I think wich ")
+        harness.controller.presentChoices(harness.barOffer(typo: "wich", fixes: ["which", "with"]))
+        var optionTwo = CapturedInputEvent(kind: .textMutation, keyCode: 20, characters: "£", flags: .maskAlternate)
+        _ = harness.controller.observe(optionTwo)
+        flushMainQueue()
+
+        // #when macOS repeats the key
+        optionTwo.isRepeat = true
+        let taken = harness.controller.observe(optionTwo)
+        let decision = harness.controller.decideCaptureKey(InputMonitorKeyEvent(keyCode: 20, flags: .maskAlternate))
+
+        // #then the repeat is kept from the app, where it would type the symbol Option makes
+        XCTAssertTrue(taken)
+        XCTAssertEqual(decision, .consume)
+        XCTAssertEqual(harness.inserter.replacements.count, 1)
+    }
+
+    func test_spellingBar_pickWhoseKeyReachedTheApp_typesNothing() {
+        // #given a bar, and a Tab that the app got as well because the consuming tap was off
+        let harness = makeHarness(precedingText: "I think wich ")
+        harness.controller.presentChoices(harness.barOffer(typo: "wich", fixes: ["which", "with"]))
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+
+        // #when the key monitor says so before the pick has run
+        _ = harness.controller.observe(Self.key(48))
+        harness.controller.noteClaimedKeyReachedTheApp()
+        flushMainQueue()
+
+        // #then no fix is typed after the Tab the app acted on, and the record says why
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+        XCTAssertEqual(notes.map(\.how), ["keyReachedTheApp"])
+    }
+
+    func test_spellingBar_whileAnInputMethodComposes_leavesTabToIt() {
+        // #given a bar still up when an input method starts composing
+        let harness = makeHarness(precedingText: "I think wich ")
+        harness.controller.presentChoices(harness.barOffer(typo: "wich", fixes: ["which", "with"]))
+        harness.controller.isComposingIME = { true }
+
+        // #when Tab is pressed
+        let taken = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the key is the input method's and nothing is typed
+        XCTAssertFalse(taken)
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+    }
+
     func test_spellingBar_keepingTheTypedWordRemembersIt() {
         // #given a mid-word bar
         let harness = makeHarness(precedingText: "ask Kubernets")

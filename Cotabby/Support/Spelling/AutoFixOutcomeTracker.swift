@@ -38,6 +38,14 @@ nonisolated struct AutoFixOutcomeTracker {
         /// The field the fix was made in (its focus sequence), so text in another field that
         /// happens to begin the same way is never read as a verdict on this fix.
         var field: UInt64 = 0
+        /// The field's Accessibility element, its other name. The number moves on when a message
+        /// box grows a line, and a fix made on the line before was then dropped without a
+        /// verdict: undoing it taught nothing.
+        var element: String?
+
+        func isIn(field: UInt64, element: String?) -> Bool {
+            self.field == field || (self.element != nil && self.element == element)
+        }
         /// True once the field has been seen holding the fix. Until then the typo still standing
         /// is the text from before the fix, not the writer putting it back.
         var wasSeen = false
@@ -60,7 +68,7 @@ nonisolated struct AutoFixOutcomeTracker {
     /// A fix is also made before a comma or a period (`teh. `), and the marks stay where they
     /// are. They are stepped over here like the space: looking for the word right before the
     /// space found `eh.`, the fix was never tracked, and undoing it taught nothing.
-    mutating func noteAutoFix(typo: String, fix: String, precedingText: String, field: UInt64 = 0) {
+    mutating func noteAutoFix(typo: String, fix: String, precedingText: String, field: UInt64 = 0, element: String? = nil) {
         guard typo.lowercased() != fix.lowercased() else { return }
         var trimmed = precedingText.reversed().drop { $0.isWhitespace }
         var marks = 0
@@ -71,7 +79,7 @@ nonisolated struct AutoFixOutcomeTracker {
         let word = String(trimmed.prefix(typo.count).reversed())
         guard word.caseInsensitiveCompare(typo) == .orderedSame else { return }
         let textBefore = String(trimmed.dropFirst(typo.count).reversed())
-        pending.append(Pending(typo: typo.lowercased(), fix: fix.lowercased(), textBefore: textBefore, field: field))
+        pending.append(Pending(typo: typo.lowercased(), fix: fix.lowercased(), textBefore: textBefore, field: field, element: element))
         if pending.count > Self.maximumPending { pending.removeFirst() }
     }
 
@@ -82,9 +90,10 @@ nonisolated struct AutoFixOutcomeTracker {
     /// report is fixed from the keys). The app's late report of the unfixed word then looks like
     /// a fresh misspelling, and fixing it again would type backspaces over the word that is
     /// already right: `wich` made into `which`, then five more backspaces, leaves `wwhich`.
-    func isAwaitingFix(in precedingText: String, field: UInt64 = 0) -> Bool {
+    func isAwaitingFix(in precedingText: String, field: UInt64 = 0, element: String? = nil) -> Bool {
         pending.contains { item in
-            guard !item.wasSeen, item.field == field, precedingText.hasPrefix(item.textBefore) else { return false }
+            guard !item.wasSeen, item.isIn(field: field, element: element),
+                  precedingText.hasPrefix(item.textBefore) else { return false }
             let rest = precedingText.dropFirst(item.textBefore.count)
             let word = rest.prefix { $0.isLetter || $0 == "'" || $0 == "’" }
             let after = rest.dropFirst(word.count)
@@ -98,19 +107,25 @@ nonisolated struct AutoFixOutcomeTracker {
     ///
     /// `trailingText` is the text after the caret, when the caller has it. It tells a fix the
     /// writer replaced from one they only typed in front of.
-    mutating func observe(_ precedingText: String, field: UInt64 = 0, trailingText: String = "") -> [AutoFixOutcome] {
+    mutating func observe(
+        _ precedingText: String, field: UInt64 = 0, trailingText: String = "", element: String? = nil
+    ) -> [AutoFixOutcome] {
+        // The first word after the caret. When it is the fix, the fix still stands there and
+        // the writer is typing in front of it.
+        let wordAfterCaret = trailingText.drop(while: \.isWhitespace).prefix { $0.isLetter || $0 == "'" || $0 == "’" }.lowercased()
         var outcomes: [AutoFixOutcome] = []
         // An empty field is a message that was sent, or text that was cleared: what was fixed in
         // it is gone, and nothing typed afterwards says anything about that fix. A fix at the
         // very start of a message has no text before it, so every later text "begins with" it,
         // and the same slip in the next message was read as the first fix undone.
         guard !precedingText.allSatisfy(\.isWhitespace) else {
-            pending = pending.filter { $0.field != field }
+            pending = pending.filter { !$0.isIn(field: field, element: element) }
             return []
         }
         pending = pending.compactMap { item in
             var item = item
-            guard item.field == field, precedingText.hasPrefix(item.textBefore) else { return nil }
+            guard item.isIn(field: field, element: element), precedingText.hasPrefix(item.textBefore) else { return nil }
+            item.field = field
             let rest = precedingText.dropFirst(item.textBefore.count)
             let word = rest.prefix { $0.isLetter || $0 == "'" || $0 == "’" }.lowercased()
             let wordIsFinished = rest.count > word.count
@@ -123,6 +138,8 @@ nonisolated struct AutoFixOutcomeTracker {
                 // A read from before the fix landed shows the typo too; only a fix that was seen
                 // and is gone again was undone.
                 guard item.wasSeen else { return item }
+                // The slip typed again in front of a fix that still stands is not the fix undone.
+                if wordAfterCaret == item.fix { return nil }
                 outcomes.append(AutoFixOutcome(kind: .reverted, typo: item.typo, fix: item.fix))
                 return nil
             }
@@ -137,8 +154,9 @@ nonisolated struct AutoFixOutcomeTracker {
             if item.wasSeen, wordIsFinished, !word.isEmpty, word != item.fix, word != item.typo {
                 // The caret was moved to in front of the fix and a word typed there: the fix
                 // still stands, behind the caret. Read as replaced, it took a habit down for a
-                // word the writer never touched.
-                if trailingText.drop(while: \.isWhitespace).lowercased().hasPrefix(item.fix) { return nil }
+                // word the writer never touched. The whole word is compared: `them` after the
+                // caret is not `the` still standing.
+                if wordAfterCaret == item.fix { return nil }
                 outcomes.append(AutoFixOutcome(kind: .replaced, typo: item.typo, fix: item.fix, replacement: word))
                 return nil
             }

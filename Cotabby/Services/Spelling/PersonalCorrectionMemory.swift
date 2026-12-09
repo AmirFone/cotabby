@@ -58,10 +58,15 @@ final class PersonalCorrectionMemory {
         entries[typo.lowercased()] ?? [:]
     }
 
+    /// Told the word that was just corrected to another one, so whoever learned it as the
+    /// writer's own (`PersonalVocabulary`) can forget it.
+    var onCorrected: ((_ typo: String) -> Void)?
+
     func recordAccepted(typo: String, replacement: String) {
         let key = typo.lowercased()
         let value = replacement.lowercased()
         guard !key.isEmpty, !value.isEmpty, key != value else { return }
+        onCorrected?(key)
         // Correcting a word says it was not meant as typed, whatever an earlier undo suggested.
         // Without this, undoing one wrong automatic fix (`wich` made into `with` when `which` was
         // meant) marked the slip as intended and it was never flagged again.

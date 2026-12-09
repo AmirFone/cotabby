@@ -404,7 +404,9 @@ final class InputMonitor {
         guard !heldKeyDowns.isEmpty else {
             isHoldingTyping = false
             keyDownsLeftForHolding.removeAll()
-            keyDownsAlreadyHeld.removeAll()
+            // `keyDownsAlreadyHeld` is not emptied here: the observer's turn for a key that was
+            // held can come after the release, and with its entry gone the key was acted on a
+            // second time when it was replayed. Each entry goes when that turn comes.
             updateAcceptTapState()
             return
         }
@@ -440,6 +442,8 @@ final class InputMonitor {
         let wasActedOn = !wasLeftByObserver && event.timestamp == lastActedOnKeyDownTimestamp
         guard wasLeftByObserver || (isHoldingTyping && !wasActedOn), let copy = event.copy() else { return false }
         if !wasLeftByObserver {
+            // Bounded: an observer turn that never comes would leave its entry for good.
+            if keyDownsAlreadyHeld.count >= 64 { keyDownsAlreadyHeld.removeAll() }
             keyDownsAlreadyHeld.insert(event.timestamp)
         }
         copy.setIntegerValueField(.eventSourceUserData, value: Self.replayedEventUserData)

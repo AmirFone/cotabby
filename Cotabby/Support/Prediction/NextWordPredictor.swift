@@ -186,10 +186,10 @@ nonisolated enum NextWordPredictor {
         // comes from value, so the Tab slot goes to the pick worth the most keys.
         // The word just written goes before the cut here too (see above).
         let written = wordJustWritten(parsed: parsed, textBefore: textBefore)
-        let likeliest = scores
+        let ranked = scores
             .filter { $0.key.lowercased() != written }
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
-            .prefix(maximumWords)
+        let likeliest = ranked.prefix(maximumWords)
         var words = likeliest
             .map { (word: $0.key, value: value($0.key, $0.value)) }
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.word < $1.word }
@@ -205,6 +205,10 @@ nonisolated enum NextWordPredictor {
                 words.append(word)
             }
         }
+        // Spares, behind the five: two spellings of one word among them (`favorite`,
+        // `favourite`) become one in `inPreferredSpelling`, and the strip then showed four
+        // although the table had a fifth word.
+        words += ranked.dropFirst(maximumWords).prefix(3).map(\.key).filter { !words.contains($0) }
         return prediction(
             inPreferredSpelling(words, withheld: withheld, written: written, sources: sources), parsed: parsed, textBefore: textBefore,
             usualCapitals: sources.usualCapitals, display: sources.usualCapitals

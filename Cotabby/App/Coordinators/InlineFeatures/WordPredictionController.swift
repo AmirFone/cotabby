@@ -13,8 +13,9 @@ import Logging
 /// The arrow keys move the highlight, as they do on the spelling bar and the sentence card: Right
 /// steps to the next word, Left steps back, and Tab or Return then types the highlighted word. The
 /// strip is on screen most of the time, so it only takes an arrow when the app has no use for it:
-/// Right when nothing follows the caret on its line (the caret could not move right anyway), and
-/// Left only after Right has moved the highlight. Everywhere else the arrows stay caret movement and
+/// Right when only blank space follows the caret in the whole field (`nothingFollowsTheCaret`; at
+/// the end of a line with text on the next one Right steps onto that line, and taking it there
+/// left the caret stuck), and Left only after Right has moved the highlight. Everywhere else the arrows stay caret movement and
 /// hide the strip, and Up and Down always do.
 ///
 /// Why this layout: simulated on 3,000 held-out sentences (`cotabby-spell --ksr`, `UI_COST`), one key
@@ -185,10 +186,18 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private var isTextMostlyPasted: Bool {
         keysSincePaste.map { $0 < Self.keysThatMakeTextTheWriters } ?? false
     }
+    /// Return was pressed on pasted text. If the field reads empty next, the line was sent and
+    /// the paste went with it; if not (an editor, a note), the pasted line is still the text.
+    private var isPastedLineBehindReturn = false
 
-    /// True from a closing mark typed after a pick until the next key. The mark is typed with a
-    /// space after it (`movePickSpace`), so a Space pressed next would be a second one.
-    private var isSpaceAfterMarkTyped = false
+    /// The picked text as it stood before the last closing mark was moved against it, while
+    /// `pickedText` holds the text with that mark. A read that still shows this older text is
+    /// the app being behind the first mark, and a second mark (`).`) is moved all the same.
+    private var textBeforeLastMark: String?
+    /// Counts the mouse buttons pressed. A mark waiting to be moved against a pick compares it:
+    /// a click in between may have put the caret anywhere, and no read of the field is certain
+    /// to have noticed by then (after a slow read the tracker rests and hands back the old one).
+    private var pointerDowns = 0
     /// The last edit typed blind (a pick, an automatic fix, a repair of one), until a read of the
     /// field has said whether it landed (`checksLastEdit`).
     private var editToCheck: EditToCheck?
@@ -234,7 +243,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // Stamped when a pick sets it, not when it is cleared: the key after the pick clears it
         // first and asks how old it is second, and a clock restarted by the clearing answered
         // "just now" every time, so a Space typed a minute later was still swallowed.
-        didSet { if pickedText != nil { pickedAtUptime = DispatchTime.now().uptimeNanoseconds } }
+        didSet {
+            if pickedText != nil { pickedAtUptime = DispatchTime.now().uptimeNanoseconds } else { textBeforeLastMark = nil }
+        }
     }
     /// When `pickedText` was set. The next key is only treated as "the key after the pick" for
     /// `longestPickFollowNanoseconds`: a click moves the caret without a key, and a Space typed
@@ -373,6 +384,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// A strip still held back for the language model was predicted for the old place too, and
     /// drawn a moment after the click it would take the next Tab there.
     func notePointerDown() {
+        pointerDowns &+= 1
         guard showing == nil else { return }
         awaitTimeout?.cancel()
         awaitTimeout = nil
@@ -410,6 +422,10 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // A key is being held: the field is passing through one state per repeat, and the read
         // asked for when the key is let go is the one to draw from (`noteKeyHeldDown`).
         guard !isKeyHeldDown else { return }
+        if isPastedLineBehindReturn {
+            isPastedLineBehindReturn = false
+            if precedingText.allSatisfy(\.isWhitespace) { keysSincePaste = nil }
+        }
         lastNotedText = precedingText
         keys.settle(on: precedingText)
         lastCaretRect = caretRect
@@ -422,8 +438,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // `idle.hasRunOut`: this is also called when no key was pressed (screen text became ready,
         // a setting changed), and a strip that went away because the writer stopped must not be
         // put back by that.
-        guard isEnabled(), !isSuppressed, !idle.hasRunOut, !caretIsInsideAWord else {
-            hide(because: "the strip is off, was dismissed, was left alone, or the caret is inside a word")
+        //
+        // An input method that is composing publishes its unfinished letters as field text
+        // (`ni` on the way to a Chinese word). A strip of English words for them covered the
+        // input method's own list until the next key took it down again.
+        guard isEnabled(), !isSuppressed, !idle.hasRunOut, !caretIsInsideAWord, !isComposingIME() else {
+            hide(because: "the strip is off, was dismissed, was left alone, the caret is inside a word, or an input method is composing")
             return
         }
         if confirmStripDrawnAhead(for: precedingText, caretRect: caretRect) { return }
@@ -526,7 +546,15 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private static let mostReadsOnItsWay = 4
 
     private func watch(_ pick: PickLeftover.Pick, what: String) {
-        if let unsettled = editToCheck { finishCheck(of: unsettled, as: "unverified") }
+        if let unsettled = editToCheck {
+            // A word typed after a pick that no read has confirmed yet (two Tabs in a row, in an
+            // app that publishes late) deletes nothing, so it has nothing to leave behind, and
+            // the pick before it still does. Its check used to be given up here, and a doubled
+            // first letter from that pick then stayed in the text. The check is kept, and this
+            // word counts as text typed since (`checksLastEdit` reads it from the keys).
+            if pick.prefix.isEmpty, !unsettled.pick.prefix.isEmpty, pick.stem == unsettled.pick.expected { return }
+            finishCheck(of: unsettled, as: "unverified")
+        }
         editToCheck = EditToCheck(pick: pick, what: what, typedAt: DispatchTime.now().uptimeNanoseconds)
     }
 
@@ -573,6 +601,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
         field = sequence.map { Field(sequence: $0, element: element) }
         keysSincePaste = nil
+        isPastedLineBehindReturn = false
         isSuppressed = false
         pickedText = nil
         if let unsettled = editToCheck { finishCheck(of: unsettled, as: "unverified") }
@@ -613,7 +642,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         awaited = nil
         // The focus stream only speaks when a snapshot changes, so `enterField` may not have
         // heard of a move yet; the strip was held for one field and is drawn in no other.
-        guard !idle.hasRunOut,
+        guard !idle.hasRunOut, !isComposingIME(),
               focusModel.snapshot.context?.focusChangeSequence == held.showing.focusChangeSequence else { return }
         var next = held.showing
         if let prediction = predict(held.text) {
@@ -718,7 +747,10 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private func notePasteOrTyping(_ event: CapturedInputEvent) {
         if event.keyCode == KeyCode.pasteV, event.flags.contains(.maskCommand) {
             keysSincePaste = 0
-        } else if event.kind == .textMutation, event.flags.isDisjoint(with: [.maskCommand, .maskControl]) {
+            isPastedLineBehindReturn = false
+        } else if event.kind == .textMutation, !event.isRepeat, event.flags.isDisjoint(with: [.maskCommand, .maskControl]) {
+            // A key held down is one key: its repeats used to count, and a second of Backspace
+            // made pasted text the writer's.
             keysSincePaste = keysSincePaste.map { $0 + 1 }
         }
     }
@@ -830,7 +862,10 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         if event.keyCode == KeyCode.returnKey, arrowedSlot == nil,
            event.flags.isDisjoint(with: [.maskCommand, .maskAlternate, .maskControl]) {
             learnSentLine()
-            keysSincePaste = nil
+            // The paste count is not cleared here: where Return does not empty the field (an
+            // editor, a note), the pasted line is still its text, and the next read learned it
+            // as a finished sentence. The read that shows the field empty clears it.
+            isPastedLineBehindReturn = keysSincePaste != nil
         }
     }
 
@@ -1396,20 +1431,40 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         keys.jump(to: expectedText)
     }
 
+    /// A closing mark on its way against a picked word (`movePickSpace`).
+    private struct MarkMove {
+        let mark: Character
+        /// The text the field should end in before the move, and the same text before an
+        /// earlier mark was moved, if this is the second mark in a row.
+        let expected: String
+        let earlier: String?
+        let edit: EditToCheck?
+        /// The field and the count of clicks at the key. The move runs a moment later, and a
+        /// click into another field in between would be taken for the field the mark was typed in.
+        let field: FocusedInputSnapshot?
+        let pointerDowns: Int
+
+        var afterMove: String { String(expected.dropLast()) + String(mark) + " " }
+    }
+
     /// Claims the very next key after a pick when it would fight the space the pick added: a closing
     /// mark moves in front of it (see `movePickSpace`), and a Space is swallowed, since the habit of
     /// pressing Space after a word would otherwise leave two.
+    ///
+    /// A moved mark leaves the field ending in a space again, so the text with the mark becomes
+    /// the picked text and the key after it is treated the same way: a Space is swallowed, and a
+    /// second mark (`).`, `?!`) is moved too. It used to go to the app and land behind the space,
+    /// `(see above) .`.
     private func claimPunctuationAfterPick(_ event: CapturedInputEvent, modifiers: ShortcutModifierMask) -> Bool {
-        let followsMark = isSpaceAfterMarkTyped
-        isSpaceAfterMarkTyped = false
+        let earlier = textBeforeLastMark
         let picked = pickedText
         pickedText = nil
-        guard picked != nil || followsMark, !isComposingIME(),
+        guard let picked, !isComposingIME(),
               DispatchTime.now().uptimeNanoseconds &- pickedAtUptime < longestPickFollowNanoseconds else { return false }
         if event.keyCode == KeyCode.space, modifiers.isEmpty {
             return claim(event) {}
         }
-        guard let picked else { return false }
+        guard picked.hasSuffix(" ") else { return false }
         guard modifiers.isEmpty || modifiers == .shift, event.characters.count == 1,
               let mark = event.characters.first, Self.closingPunctuation.contains(mark) else { return false }
         // The mark is typed by `movePickSpace`, a moment from now and in one of two ways, so what
@@ -1421,12 +1476,11 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         let edit = editToCheck.flatMap { $0.pick.expected == picked ? $0 : nil }
         if edit != nil { editToCheck = nil }
         keys.settle(on: nil)
-        isSpaceAfterMarkTyped = true
-        pickedAtUptime = DispatchTime.now().uptimeNanoseconds
-        // The field is named now, at the key: the move runs a turn later, and a click into
-        // another field in between would be taken for the field the mark was typed in.
-        let field = focusModel.snapshot.context
-        return claim(event) { self.movePickSpace(after: mark, expected: picked, edit: edit, in: field) }
+        let move = MarkMove(mark: mark, expected: picked, earlier: earlier, edit: edit,
+                            field: focusModel.snapshot.context, pointerDowns: pointerDowns)
+        pickedText = move.afterMove
+        textBeforeLastMark = picked
+        return claim(event) { self.movePickSpace(move) }
     }
 
     /// Punctuation typed right after a pick belongs against the word, not after the space the pick
@@ -1441,29 +1495,46 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// pick (`pickedText` is cleared by any key), and the Backspace that takes the space queues
     /// behind the pick's own keys, so a read that shows a state the pick passed through says
     /// "not yet", not "something else is there".
-    private func movePickSpace(after mark: Character, expected: String, edit: EditToCheck?, in field: FocusedInputSnapshot?) {
+    ///
+    /// A second mark waits for the first one's move to go out (`waits`): fired together, it
+    /// read the field before the first mark was in it and was typed behind the space.
+    private func movePickSpace(_ move: MarkMove, waits: Int = 0) {
         DispatchQueue.main.asyncAfter(deadline: .now() + SyntheticEventPoster.secondsUntilSettled + 0.01) { [weak self] in
             guard let self else { return }
+            if SyntheticEventPoster.secondsUntilSettled > 0, waits < 2 {
+                self.movePickSpace(move, waits: waits + 1)
+                return
+            }
+            let (mark, edit) = (move.mark, move.edit)
             self.focusModel.refreshNow()
             // The writer clicked into another field while the mark waited for the pick to land.
             // Typed now, it would go into that field, which never asked for it. The same field
             // under a new number is not another field: a message box that grows a line when the
             // picked word wraps gets one (see `enterField`), and the mark, already taken from
             // the app, was then typed nowhere.
-            guard Self.isSameField(self.focusModel.snapshot.context, field) else {
+            //
+            // A click since the key counts as another field as well. The read just asked for
+            // may not have been made (the tracker rests after a slow read and hands back the
+            // snapshot it has), and then both snapshots are the old field's while the keys
+            // would go wherever the click put the caret.
+            guard self.pointerDowns == move.pointerDowns,
+                  Self.isSameField(self.focusModel.snapshot.context, move.field) else {
                 if let edit { self.finishCheck(of: edit, as: "unverified") }
-                self.isSpaceAfterMarkTyped = false
+                if self.pickedText == move.afterMove { self.pickedText = nil }
                 self.onCommitted?()
                 return
             }
             let text = self.focusModel.snapshot.context?.precedingText ?? ""
-            let endsAsPicked = text.hasSuffix(" ") && expected.hasSuffix(String(text.suffix(min(text.count, 24))))
+            let end = String(text.suffix(min(text.count, 24)))
+            let endsAsPicked = text.hasSuffix(" ")
+                && (move.expected.hasSuffix(end) || move.earlier?.hasSuffix(end) == true)
             let isBehindThePick = edit.map { Self.isOnTheWay(text, to: $0.pick) } ?? false
             let moved = (endsAsPicked || isBehindThePick)
                 && self.inserter.replace(deletingUTF16Count: 1, with: String(mark) + " ")
             if !moved {
                 _ = self.inserter.insert(String(mark))
-                self.isSpaceAfterMarkTyped = false
+                // No space was typed after the mark, so a Space pressed next is the writer's.
+                if self.pickedText == move.afterMove { self.pickedText = nil }
             }
             if let edit {
                 self.recheck(edit, typedWith: mark, spaceMoved: moved)
@@ -1473,8 +1544,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
     }
 
+    /// A field that could not be read at the key (`before` is nil: one poll found no focused
+    /// element, which happens between two good reads) is not known to be another one, and the
+    /// mark, already taken from the app, is typed. Read as "another field", it was typed nowhere.
     private static func isSameField(_ now: FocusedInputSnapshot?, _ before: FocusedInputSnapshot?) -> Bool {
-        guard let now, let before else { return now == nil && before == nil }
+        guard let before else { return true }
+        guard let now else { return false }
         if now.focusChangeSequence == before.focusChangeSequence { return true }
         return now.processIdentifier == before.processIdentifier && now.elementIdentifier == before.elementIdentifier
     }

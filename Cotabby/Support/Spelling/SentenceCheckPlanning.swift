@@ -114,8 +114,21 @@ nonisolated enum FinishedSentenceExtractor {
         if lowered.contains("http") || lowered.contains("www.") || lowered.contains("://") { return true }
         if sentence.contains(where: { "{}<>`=|\\".contains($0) }) { return true }
         return sentence.split(whereSeparator: \.isWhitespace).contains {
-            $0.contains("@") && $0.contains(".") || isAddressWithoutScheme($0)
+            $0.contains("@") && $0.contains(".") || isAddressWithoutScheme(withoutMarksAround($0))
         }
+    }
+
+    /// The token without the quotes and brackets around it and the sentence marks after it.
+    /// A path is as often written `(~/work/notes)` or at the end of a sentence
+    /// (`Sources/App/main.swift.`) as bare, and read with the marks neither was a path: the
+    /// first did not start with `~/`, and the second ended in an empty extension.
+    private static func withoutMarksAround(_ chunk: Substring) -> Substring {
+        let inner = chunk.drop { "([{\"'“‘".contains($0) }
+        var end = inner.endIndex
+        while end > inner.startIndex, ")]}\"'”’.,;:!?".contains(inner[inner.index(before: end)]) {
+            end = inner.index(before: end)
+        }
+        return inner[..<end]
     }
 
     /// `example.com/page`: a dot between letters and then a slash, in one token. `read/write.` and

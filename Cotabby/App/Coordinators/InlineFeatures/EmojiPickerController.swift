@@ -107,6 +107,7 @@ final class EmojiPickerController {
         }
         panel.onClickOutside = { [weak self] in
             self?.cancelCapture()
+            self?.machine.noteCaretMoved()
         }
         focusModel.snapshotPublisher
             .sink { [weak self] snapshot in self?.handleFocusSnapshot(snapshot) }
@@ -133,13 +134,17 @@ final class EmojiPickerController {
         }
 
         let wasCapturing = machine.isCapturing
-        let movesTheCaret = isTheAppsOwnArrow(event, modifiers: ShortcutModifierMask(eventFlags: event.flags))
-        let output = machine.reduce(triggerInput(for: event), selectableMatchCount: matches.count)
+        let input = triggerInput(for: event)
+        let output = machine.reduce(input, selectableMatchCount: matches.count)
         applyActions(output.actions)
-        // The arrow closed the picker and moved the caret in the app, to a place this machine
-        // has not followed. Closing alone leaves the machine at "start of the field", and the
-        // next `:`, typed in the middle of a word, opened the picker again.
-        if movesTheCaret { machine.reduce(.navigate(.down), selectableMatchCount: 0) }
+        // The key closed the picker and moved the caret in the app, to a place this machine
+        // has not followed: an arrow with nothing to move along, a shortcut, a word deleted
+        // with Option. Closing alone leaves the machine at "start of the field", and the next
+        // `:`, typed in the middle of a word, opened the picker again. Only arrows with Shift
+        // or Option were covered at first.
+        if wasCapturing, !machine.isCapturing, Self.leavesTheCaretUnknown(input, keyCode: event.keyCode) {
+            machine.noteCaretMoved()
+        }
 
         // The feature was involved if we were capturing before this key (covers commit/cancel that
         // just returned to idle) or are capturing after it (covers the opening `:`). Computed after
@@ -167,6 +172,16 @@ final class EmojiPickerController {
     private func isTheAppsOwnKey(_ event: CapturedInputEvent, modifiers: ShortcutModifierMask) -> Bool {
         if modifiers.contains(.command) || modifiers.contains(.control) { return true }
         return isTheAppsOwnArrow(event, modifiers: modifiers)
+    }
+
+    /// Return is the one external dismissal that leaves the caret at a known place: the start
+    /// of a new line, or an emptied message box.
+    private static func leavesTheCaretUnknown(_ input: EmojiTriggerInput, keyCode: CGKeyCode) -> Bool {
+        switch input {
+        case .navigate: return true
+        case .dismissExternally: return keyCode != 36 && keyCode != 76
+        default: return false
+        }
     }
 
     private func isTheAppsOwnArrow(_ event: CapturedInputEvent, modifiers: ShortcutModifierMask) -> Bool {

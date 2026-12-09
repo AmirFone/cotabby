@@ -113,6 +113,9 @@ final class WordPredictionControllerTests: XCTestCase {
             harness.note("I want to ")
             if testCase.arrowRight { _ = harness.controller.observe(Self.key(124)) }
             let ringed = harness.panel.selectedIndex.map { harness.panel.words[$0] }
+            // A message box has a ring. Without this the case passed when no strip was drawn
+            // at all: no ring, no Tab taken, nothing typed, all three as "expected".
+            if testCase.name.hasPrefix("message box") { XCTAssertNotNil(ringed, testCase.name) }
 
             // #when Tab is pressed
             let claimed = harness.controller.observe(Self.key(48))
@@ -248,6 +251,51 @@ final class WordPredictionControllerTests: XCTestCase {
                        "\(harness.inserter.replacements) \(harness.inserter.insertedChunks)")
     }
 
+    func test_punctuationAfterAPick_whenTheWriterClickedSince_isNotTyped() {
+        // #given "to " was just picked, a period typed after it, and a field whose next read
+        // will still be the old one (the tracker rests after a slow read)
+        let harness = makeHarness(precedingText: "I want ")
+        harness.note("I want ")
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        harness.focus.setPrecedingText("I want to ")
+        _ = harness.controller.observe(CapturedInputEvent(kind: .textMutation, keyCode: 47, characters: ".", flags: []))
+        let typedBefore = harness.inserter.replacements.count + harness.inserter.insertedChunks.count
+
+        // #when the writer clicks somewhere before the mark is typed
+        harness.controller.notePointerDown()
+        let fence = expectation(description: "mark dropped")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { fence.fulfill() }
+        wait(for: [fence], timeout: 1)
+
+        // #then nothing is typed where the click put the caret
+        XCTAssertEqual(harness.inserter.replacements.count + harness.inserter.insertedChunks.count, typedBefore)
+    }
+
+    func test_secondClosingMarkAfterAPick_goesAgainstTheFirst() {
+        // #given "to " picked inside parentheses and closed, which leaves `to) `
+        let harness = makeHarness(precedingText: "(I want ")
+        harness.note("(I want ")
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        harness.focus.setPrecedingText("(I want to ")
+        _ = harness.controller.observe(CapturedInputEvent(kind: .textMutation, keyCode: 29, characters: ")", flags: .maskShift))
+        let first = expectation(description: "bracket moved")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { first.fulfill() }
+        wait(for: [first], timeout: 1)
+        harness.focus.setPrecedingText("(I want to) ")
+
+        // #when the sentence is ended right after it
+        let claimed = harness.controller.observe(CapturedInputEvent(kind: .textMutation, keyCode: 47, characters: ".", flags: []))
+        let second = expectation(description: "period moved")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { second.fulfill() }
+        wait(for: [second], timeout: 1)
+
+        // #then the period stands against the bracket, not behind the space
+        XCTAssertTrue(claimed)
+        XCTAssertEqual(harness.inserter.replacements.suffix(2).map(\.text), [") ", ". "])
+    }
+
     func test_spaceAfterAMarkMovedAgainstAPick_isSwallowed_once() {
         // #given "to " was picked and a period moved against it, which types `. `
         let harness = makeHarness(precedingText: "I want ")
@@ -305,6 +353,27 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.inserter.replacements.count, 2)
         XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 4)
         XCTAssertEqual(harness.inserter.replacements.last?.text, "go ")
+    }
+
+    func test_secondPickBeforeAnyRead_doesNotDropTheCheckOfTheFirst() throws {
+        // #given `g` picked as `go` in an app that did not act on the Backspace, and the next
+        // word picked from the strip that followed before the field was read once
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        let second = try XCTUnwrap(harness.inserter.insertedChunks.last, "the second Tab typed no word")
+
+        // #when the field is read, with the letter still in front of the first word
+        harness.focus.setPrecedingText("I want to ggo " + second)
+        harness.note("I want to ggo " + second)
+
+        // #then the letter, both words and nothing else are deleted, and both are typed again
+        XCTAssertEqual(harness.inserter.replacements.count, 2)
+        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 4 + second.count)
+        XCTAssertEqual(harness.inserter.replacements.last?.text, "go " + second)
     }
 
     func test_pickThatLanded_isNotTypedAgain() {
@@ -1026,6 +1095,25 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertTrue(harness.learned.values.isEmpty)
     }
 
+    func test_pastedLineThatStaysInTheFieldAfterReturn_isNotLearnedAtTheNextRead() {
+        // #given a sentence pasted into an editor, where Return starts a new line
+        let harness = makeHarness(precedingText: "")
+        harness.note("")
+        _ = harness.controller.observe(Self.key(9, flags: .maskCommand))
+        harness.note("The report is due on Monday.")
+        _ = harness.controller.observe(Self.key(36))
+
+        // #when the field is read with the pasted line still in it
+        harness.note("The report is due on Monday.\n")
+        flushMainQueue()
+        let fence = expectation(description: "learning delay")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { fence.fulfill() }
+        wait(for: [fence], timeout: 1)
+
+        // #then it is not learned as the writer's own
+        XCTAssertTrue(harness.learned.values.isEmpty)
+    }
+
     func test_lineTypedAfterAPastedLineWasSent_isLearned() {
         // #given a pasted line that was sent
         let harness = makeHarness(precedingText: "")
@@ -1033,6 +1121,7 @@ final class WordPredictionControllerTests: XCTestCase {
         _ = harness.controller.observe(Self.key(9, flags: .maskCommand))
         harness.note("the report is due on monday")
         _ = harness.controller.observe(Self.key(36))
+        harness.note("")
 
         // #when the writer types a line of their own and sends it
         harness.note("we can do it")
@@ -1399,6 +1488,18 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertFalse(taken)
         XCTAssertTrue(harness.panel.isHidden)
         XCTAssertTrue(harness.typedNothing)
+    }
+
+    func test_fieldReadWhileAnInputMethodComposes_drawsNoStrip() {
+        // #given an input method composing, which publishes its unfinished letters as text
+        let harness = makeHarness(precedingText: "I want to ")
+        harness.controller.isComposingIME = { true }
+
+        // #when the field is read with those letters in it
+        harness.note("I want to g")
+
+        // #then no strip of words is drawn over the input method's own list
+        XCTAssertTrue(harness.panel.isHidden)
     }
 
     func test_spaceAfterAPick_whileAnInputMethodComposes_reachesTheApp() {

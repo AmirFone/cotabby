@@ -33,6 +33,19 @@ final class PersonalVocabularyTests: XCTestCase {
         XCTAssertTrue(vocabulary.matches(for: "Lindqvsit").isEmpty)
     }
 
+    func test_wordTheWriterCorrected_isForgotten() {
+        // #given a misspelled name written often enough to be trusted
+        let vocabulary = PersonalVocabulary(fileURL: nil)
+        for _ in 0..<3 { learn(vocabulary, "We met Lindqvsit today.") }
+        XCTAssertFalse(vocabulary.matches(for: "Lindqvist").isEmpty)
+
+        // #when the writer corrects it to another word
+        vocabulary.unlearn("lindqvsit")
+
+        // #then it is no longer offered for the right spelling
+        XCTAssertTrue(vocabulary.matches(for: "Lindqvist").isEmpty)
+    }
+
     func test_dictionaryWordsRejectedSpellingsAndShortWordsAreNotLearned() {
         let vocabulary = PersonalVocabulary(fileURL: nil)
         for _ in 0..<3 {

@@ -129,6 +129,45 @@ final class AutoFixOutcomeTrackerTests: XCTestCase {
         XCTAssertEqual(tracker.pendingCount, 0)
     }
 
+    func test_longerWordAfterTheCaret_doesNotHideAReplacedFix() {
+        // #given `teh ` fixed to `the ` in front of the word `them`, seen in the field
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw teh ")
+        XCTAssertEqual(tracker.observe("I saw the ", trailingText: "them"), [])
+
+        // #when the writer replaces the fix with another word
+        let outcomes = tracker.observe("I saw they ", trailingText: "them")
+
+        // #then `them` after the caret is not the fix still standing
+        XCTAssertEqual(outcomes.map(\.kind), [.replaced])
+    }
+
+    func test_slipTypedInFrontOfAFixThatStillStands_isNotAnUndoneFix() {
+        // #given `teh ` fixed to `the `, seen in the field
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw teh ")
+        XCTAssertEqual(tracker.observe("I saw the "), [])
+
+        // #when the caret is moved to in front of the fix and the slip is typed there
+        let outcomes = tracker.observe("I saw teh ", trailingText: "the cat")
+
+        // #then the fix was not undone: it stands behind the caret
+        XCTAssertEqual(outcomes, [])
+    }
+
+    func test_fixInAFieldThatGotANewNumber_isStillSettled() {
+        // #given a fix in a message box, which then grows a line and is numbered anew
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "We went to teh ", field: 5, element: "box")
+        XCTAssertEqual(tracker.observe("We went to the ", field: 5, element: "box"), [])
+
+        // #when the writer undoes the fix under the new number
+        let outcomes = tracker.observe("We went to teh ", field: 6, element: "box")
+
+        // #then the undo is heard
+        XCTAssertEqual(outcomes.map(\.kind), [.reverted])
+    }
+
     func test_thirdWordWhereTheFixWas_isAReplacedFix() {
         // #given `thay ` fixed to `they `, seen in the field
         var tracker = AutoFixOutcomeTracker()

@@ -29,6 +29,12 @@ if [ -d "$STAGE" ]; then mv "$STAGE" "$HOME/.Trash/cotabby-release-stage-$(date 
 mkdir -p "$STAGE"
 APP="$STAGE/Cotabby Dev.app"
 ditto "$BUILT" "$APP"
+# The word table is fetched, not in the repository. Without it the build still succeeds and the
+# app starts with a strip that knows no words, and says nothing about why.
+[ -s "$APP/Contents/Resources/next_word_model_en.bin" ] || {
+    echo "The word table is missing from the app. Run Tools/release/fetch-models.sh first." >&2
+    exit 1
+}
 cp "$MODEL" "$APP/Contents/Resources/"
 xattr -cr "$APP"
 # Adding a file changes the bundle's seal, so the outer bundle is signed again; the frameworks

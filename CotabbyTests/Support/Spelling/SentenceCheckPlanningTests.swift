@@ -43,6 +43,16 @@ final class SentenceCheckPlanningTests: XCTestCase {
         XCTAssertFalse(FinishedSentenceExtractor.looksMachineReadable("the ratio is 3 /4 today"))
     }
 
+    func test_pathWithMarksAroundIt_isStillAPath() {
+        // #then a path in brackets or quotes, or at the end of a sentence, is machine text
+        XCTAssertTrue(FinishedSentenceExtractor.looksMachineReadable("Open the notes in (~/work/notes) today."))
+        XCTAssertTrue(FinishedSentenceExtractor.looksMachineReadable("Put it in \"/usr/local/bin\" now."))
+        XCTAssertTrue(FinishedSentenceExtractor.looksMachineReadable("Please update Sources/App/main.swift."))
+        XCTAssertTrue(FinishedSentenceExtractor.looksMachineReadable("Edit src/app/main.swift, then build."))
+        // and prose with the same marks is not
+        XCTAssertFalse(FinishedSentenceExtractor.looksMachineReadable("Ask (he/she/they) about the draft."))
+    }
+
     func test_extract_ignoresUnfinishedShortAndMachineText() {
         XCTAssertNil(FinishedSentenceExtractor.extract(from: "I recieved there email yesterday."), "no finishing space yet")
         XCTAssertNil(FinishedSentenceExtractor.extract(from: "Sounds good. "), "too short to check")

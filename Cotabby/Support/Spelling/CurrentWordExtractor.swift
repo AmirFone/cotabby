@@ -190,6 +190,10 @@ enum CurrentWordExtractor {
             punctuation.insert(last, at: punctuation.startIndex)
             text = text.dropLast()
         }
+        // Two hyphens may stand in the field as one dash, so no edit can be counted across
+        // them (`TypoCorrectionReplacementPlanner.plan` refuses). A word in front of them is
+        // not offered a fix either: the bar came up, took the key that picked, and typed nothing.
+        guard !punctuation.contains("--") else { return nil }
         guard let result = extract(from: String(text)) else { return nil }
         return TrailingWord(result: result, trailingSpace: space, trailingPunctuation: punctuation)
     }

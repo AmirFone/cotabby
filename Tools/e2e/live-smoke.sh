@@ -370,7 +370,7 @@ quick() { # label, milliseconds (may be empty), limit
 # letter (`rreport `) or a word typed twice passed the check that was written to catch it.
 tab_result() {
   case "$1" in *$'\t'*) echo leaked; return ;; "Can you send me the rep") echo dropped; return ;; esac
-  if [[ "$1" =~ ^Can\ you\ send\ me\ the\ rep[a-z\']*\ $ ]]; then echo picked; else echo garbled; fi
+  if [[ "$1" =~ ^Can\ you\ send\ me\ the\ rep([a-z\']*)\ $ ]] && [[ "${BASH_REMATCH[1]}" != *rep* ]]; then echo picked; else echo garbled; fi
 }
 busy_cases() {
   local rounds="${E2E_ROUNDS:-12}" round picked=0 leaked=0 dropped=0 garbled=0 text delays

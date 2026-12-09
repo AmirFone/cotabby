@@ -118,7 +118,9 @@ extension SuggestionCoordinator {
             // up, the bar went on taking Tab and the arrows for five seconds with nothing to fix.
             candidateOfferPresenter?.dismissChoices()
             // Fixes waiting for their verdict were made in text that is gone (`observe`).
-            _ = autoFixOutcomes.observe(rawContext.precedingText, field: rawContext.focusChangeSequence)
+            _ = autoFixOutcomes.observe(
+                rawContext.precedingText, field: rawContext.focusChangeSequence, element: rawContext.elementIdentifier
+            )
             // So is the word watched for a correction by hand. A one-word message (`thx `) has
             // nothing before it, so the first word of the next message read as that word retyped,
             // and three such starts made `thx` a slip that is fixed without a question.
@@ -635,7 +637,8 @@ extension SuggestionCoordinator {
         // is back as typed, so the writer deleted the fix and wrote their word again, faster
         // than the app reports. Fixing it a second time is the loop they were getting out of.
         // The read route has always stood down here (`carryOut`); the keys routes did not.
-        guard !autoFixOutcomes.isAwaitingFix(in: text, field: field) else { return false }
+        let element = focusModel.snapshot.context?.elementIdentifier
+        guard !autoFixOutcomes.isAwaitingFix(in: text, field: field, element: element) else { return false }
         let decision = prepared.inputs.decide(settings: typoGateSettings())
         guard case let .applyCorrection(word, correctedWord) = decision else { return false }
         // This text has been looked at; the read that shows it later must not start over.
@@ -755,7 +758,9 @@ extension SuggestionCoordinator {
         if case let .applyCorrection(word, correctedWord) = decision {
             // The fix for this word in this place was already typed and the app has not shown
             // it yet: this read is the text from before it (`AutoFixOutcomeTracker.isAwaitingFix`).
-            guard !autoFixOutcomes.isAwaitingFix(in: rawContext.precedingText, field: rawContext.focusChangeSequence) else {
+            guard !autoFixOutcomes.isAwaitingFix(
+                in: rawContext.precedingText, field: rawContext.focusChangeSequence, element: rawContext.elementIdentifier
+            ) else {
                 return true
             }
             defer { reportDecision(decision, inputs: inputs, precedingText: rawContext.precedingText) }
@@ -1027,7 +1032,8 @@ extension SuggestionCoordinator {
     private func settleAutoFixOutcomes(precedingText: String) {
         let context = focusModel.snapshot.context
         let outcomes = autoFixOutcomes.observe(
-            precedingText, field: context?.focusChangeSequence ?? 0, trailingText: context?.trailingText ?? ""
+            precedingText, field: context?.focusChangeSequence ?? 0, trailingText: context?.trailingText ?? "",
+            element: context?.elementIdentifier
         )
         for outcome in outcomes {
             switch outcome.kind {
@@ -1214,8 +1220,9 @@ extension SuggestionCoordinator {
     ) -> CompletionSeamGuard.SpellingAssessment {
         // A word on the writer's own list is spelled right whatever the system checker says. The
         // language model is told those words and completes them, and the completion was then
-        // thrown away here as a misspelling.
-        guard myWords?.contains(word) != true, spellChecker.isTypo(word) else {
+        // thrown away here as a misspelling. A word the writer chose to keep is the same.
+        guard myWords?.contains(word) != true, personalCorrectionMemory?.isKept(word) != true,
+              spellChecker.isTypo(word) else {
             return .known
         }
         return spellChecker.bestCorrection(for: word) == nil
@@ -1330,7 +1337,8 @@ extension SuggestionCoordinator {
         state = .idle
         autoFixOutcomes.noteAutoFix(
             typo: typoWord, fix: correctedWord, precedingText: livePrecedingText,
-            field: focusModel.snapshot.context?.focusChangeSequence ?? 0
+            field: focusModel.snapshot.context?.focusChangeSequence ?? 0,
+            element: focusModel.snapshot.context?.elementIdentifier
         )
         qualityMetricsStore.recordCorrectionAutoApplied()
         candidateOfferPresenter?.flashAutoCorrection(

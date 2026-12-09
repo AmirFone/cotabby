@@ -67,14 +67,22 @@ nonisolated enum SentenceCapitalization {
     static func isSentenceStart(_ textBefore: String) -> Bool {
         // An opening bracket right in front of the word is looked past like a space: `Done. (teh`
         // starts a sentence as much as `Done. teh` does.
-        let trimmedSpaces = textBefore.reversed().drop { $0 == " " || $0 == "\t" || $0 == "(" }
+        // An opening curly quote likewise. (The straight one is taken off below, where it is
+        // also the closing one.)
+        let trimmedSpaces = textBefore.reversed().drop { $0 == " " || $0 == "\t" || $0 == "(" || $0 == "“" || $0 == "‘" }
         guard let last = trimmedSpaces.first else { return true }
         if last.isNewline { return true }
         var tail = String(trimmedSpaces.reversed())
-        // Closing quotes and brackets can follow the terminal mark: `He left." then`.
-        while let character = tail.last, "\"'”’)]".contains(character) { tail.removeLast() }
+        // Closing quotes and brackets can follow the terminal mark: `He left." then`. A space
+        // goes with them: a straight quote that opens the next sentence (`He left. "then`) has
+        // one in front of it, and stopped there the word got no capital and a slip in it no fix.
+        while let character = tail.last, "\"'”’)] ".contains(character) { tail.removeLast() }
         guard let terminal = tail.last, ".!?".contains(terminal) else { return false }
-        if tail.hasSuffix("..") { return false }
+        // Dots that trail off end no sentence, unless a question or exclamation mark stands in
+        // front of them (`Really?..`), which did: the strip offers a capital there as well.
+        if tail.hasSuffix("..") {
+            return tail.reversed().drop { $0 == "." }.first.map { "!?".contains($0) } ?? false
+        }
         guard terminal == "." else { return true }
         // `(vs.` and `"e.g.` are the abbreviation behind an opening mark, as the strip reads
         // them (`NextWordPredictor.abbreviationStart`). Read with the mark, `(vs.` was no

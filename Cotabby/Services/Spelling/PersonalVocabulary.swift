@@ -85,6 +85,18 @@ final class PersonalVocabulary {
         save()
     }
 
+    /// The writer corrected `word` to something else, so it was a slip however often it was
+    /// written: it is forgotten in every casing. A misspelled name left standing in two lines
+    /// was trusted from then on and offered as the fix for the right spelling.
+    func unlearn(_ word: String) {
+        let lowered = word.lowercased()
+        let before = uses.count
+        uses = uses.filter { $0.key.lowercased() != lowered }
+        guard uses.count != before else { return }
+        rebuildIndex()
+        save()
+    }
+
     /// The writer's words within two edits of `typo` (case ignored), closest first.
     func matches(for typo: String) -> [Match] {
         let typed = Array(typo.lowercased())

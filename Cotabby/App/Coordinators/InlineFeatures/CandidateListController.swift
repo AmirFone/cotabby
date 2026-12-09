@@ -63,6 +63,18 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
     /// Counts every key heard, so a pick that is tried again later can tell that the writer has
     /// typed on since (`typeAgainOrGiveUp`).
     private var keysHeard: UInt64 = 0
+    /// The key that last picked a choice, until another key is pressed. Held a moment too long
+    /// it repeats, and the bar is gone by the first repeat: each one reached the app, where
+    /// Option and a digit types a symbol and Tab moves focus. The word strip keeps the same.
+    private var heldPickKey: CGKeyCode?
+    /// Numbers the keys this bar took, and remembers the one whose key reached the app anyway
+    /// (`noteClaimedKeyReachedTheApp`).
+    private var claimsMade = 0
+    private var keysHeardAtLastClaim: UInt64 = 0
+    private var claimWhoseKeyReachedTheApp: Int?
+    /// True while an input method is composing. Its Tab, arrows and Return belong to its own
+    /// list of candidates, and a pick typed into a composition is refused by the inserter anyway.
+    var isComposingIME: () -> Bool = { false }
     /// The Accessibility element of the field the list on screen was opened in: the second of a
     /// field's two names (see `handleFocusSnapshot`).
     private var shownElement: String?
@@ -203,11 +215,17 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
     func observe(_ event: CapturedInputEvent) -> Bool {
         pendingDecision = nil
         keysHeard &+= 1
+        if !event.isRepeat {
+            heldPickKey = nil
+        } else if event.keyCode == heldPickKey {
+            record(consume: true, for: event)
+            return true
+        }
         switch phase {
         case .idle:
             return false
         case .armed(let offer):
-            guard event.keyCode == KeyCode.down, ShortcutModifierMask(eventFlags: event.flags).isEmpty else {
+            guard event.keyCode == KeyCode.down, ShortcutModifierMask(eventFlags: event.flags).isEmpty, !isComposingIME() else {
                 phase = .idle
                 return false
             }
@@ -233,7 +251,7 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
 
     private func observeWhileShowing(_ event: CapturedInputEvent, offer: CandidateOffer) -> Bool {
         let modifiers = ShortcutModifierMask(eventFlags: event.flags)
-        if Self.belongsToTheApp(keyCode: event.keyCode, modifiers: modifiers) {
+        if Self.belongsToTheApp(keyCode: event.keyCode, modifiers: modifiers) || isComposingIME() {
             teardown()
             return false
         }
@@ -241,9 +259,7 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
             return commitSlot(for: event, offer: offer)
         }
         if isWordAcceptKey(InputMonitorKeyEvent(keyCode: event.keyCode, flags: event.flags)) {
-            commitSelection()
-            record(consume: true, for: event)
-            return true
+            return commit(with: event)
         }
         switch event.keyCode {
         case KeyCode.up:
@@ -281,9 +297,7 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
             teardown()
             return false
         }
-        commitSelection()
-        record(consume: true, for: event)
-        return true
+        return commit(with: event)
     }
 
     /// The spelling bar is horizontal, so Left/Right move along it; for the vertical list they are caret
@@ -304,13 +318,33 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
             return false
         }
         selectedIndex = slot
-        commitSelection()
+        return commit(with: event)
+    }
+
+    /// A key picks the highlighted choice. The key is taken first, so the pick knows its
+    /// number (`claimsMade`) when it is queued.
+    private func commit(with event: CapturedInputEvent) -> Bool {
+        heldPickKey = event.keyCode
         record(consume: true, for: event)
+        commitSelection(takenWithClaim: claimsMade)
         return true
     }
 
     private func record(consume: Bool, for event: CapturedInputEvent) {
         pendingDecision = PendingDecision(keyCode: event.keyCode, consume: consume)
+        guard consume else { return }
+        claimsMade &+= 1
+        keysHeardAtLastClaim = keysHeard
+    }
+
+    /// The key monitor saw the key this bar just took go to the app as well: macOS had switched
+    /// off the tap that keeps keys back (it does when the main thread was slow to answer it).
+    /// A pick queued for that key is dropped. Typed after a Tab the app also acted on, the word
+    /// landed in whichever control the Tab moved to. Said for the last key heard only: the same
+    /// notice goes to every panel, and this one may not be the panel that took the key.
+    func noteClaimedKeyReachedTheApp() {
+        guard keysHeardAtLastClaim == keysHeard else { return }
+        claimWhoseKeyReachedTheApp = claimsMade
     }
 
     private func moveSelection(by delta: Int, count: Int) {
@@ -322,7 +356,8 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
 
     // MARK: - Commit
 
-    private func commitSelection() {
+    /// `claim` numbers the key that picked, or is nil for a click on the bar.
+    private func commitSelection(takenWithClaim claim: Int? = nil) {
         guard case .showing(let offer) = phase, offer.candidates.indices.contains(selectedIndex) else {
             teardown()
             return
@@ -335,6 +370,13 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
         // Option+number picks must also wait for Option to be released, or the typed fix arrives as
         // Option+letters (see `ModifierRelease`).
         DispatchQueue.main.async { [weak self] in
+            if let self, let claim, self.claimWhoseKeyReachedTheApp == claim {
+                var note = TrainingNote(kind: "pickMiss", how: "keyReachedTheApp")
+                note.what = "bar"
+                note.word = choice
+                self.onNote?(note)
+                return
+            }
             ModifierRelease.perform {
                 self?.type(choice: choice, from: offer, pickedRunnerUp: pickedRunnerUp)
             }

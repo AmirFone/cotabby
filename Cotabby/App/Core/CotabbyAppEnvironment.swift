@@ -364,6 +364,7 @@ final class CotabbyAppEnvironment {
         // Built here, with the other things learned from the writer and before the settings
         // coordinator, so the button that forgets what was learned can reach it too.
         let personalCorrectionMemory = PersonalCorrectionMemory()
+        personalCorrectionMemory.onCorrected = { [weak personalVocabulary] in personalVocabulary?.unlearn($0) }
         let correctionJournal = CorrectionJournal()
         // The writer's word list, named to the word model before everything it reads. A word they
         // keep correcting is offered for it; the offer needs the caret's screen, read when it comes.
@@ -659,8 +660,12 @@ final class CotabbyAppEnvironment {
         suggestionCoordinator.onSpellingDecision = { trainingLog.noteDecision($0) }
         suggestionCoordinator.onTrainingNote = { trainingLog.note($0) }
         inputMonitor.onTapDisabled = { [weak suggestionCoordinator] in suggestionCoordinator?.noteTapSwitchedOff($0) }
-        inputMonitor.onClaimedKeyReachedTheApp = { [weak wordPredictionController] in
+        inputMonitor.onClaimedKeyReachedTheApp = { [weak wordPredictionController, weak candidateListController] in
             wordPredictionController?.noteClaimedKeyReachedTheApp()
+            candidateListController?.noteClaimedKeyReachedTheApp()
+        }
+        candidateListController.isComposingIME = { [weak keyboardInputSourceMonitor] in
+            keyboardInputSourceMonitor?.isComposingIMEActive == true
         }
         // A fix decided at the Space is typed in place of that Space (see
         // `SuggestionCoordinator.routeFixFromKeys`). Not while an input method is composing:

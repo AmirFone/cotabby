@@ -74,6 +74,21 @@ final class SentenceProofreadingTests: XCTestCase {
         XCTAssertEqual(SentenceCapitalization.capitalized("the", textBefore: "It is (done). "), "The")
     }
 
+    func test_capitalization_seesASentenceStartBehindAnOpeningQuote() {
+        // #then a quote that opens the next sentence does not hide where it starts
+        XCTAssertEqual(SentenceCapitalization.capitalized("then", textBefore: "He left. \""), "Then")
+        XCTAssertEqual(SentenceCapitalization.capitalized("then", textBefore: "He left. “"), "Then")
+        // and a quote in the middle of a sentence starts none
+        XCTAssertNil(SentenceCapitalization.capitalized("then", textBefore: "He said \""))
+    }
+
+    func test_capitalization_afterDotsBehindAQuestionMark() {
+        // #then dots after a question or exclamation mark still follow a finished sentence
+        XCTAssertEqual(SentenceCapitalization.capitalized("the", textBefore: "Really?.. "), "The")
+        // and dots that only trail off do not
+        XCTAssertNil(SentenceCapitalization.capitalized("the", textBefore: "Wait... "))
+    }
+
     func test_capitalization_leavesMidSentenceAbbreviationsAndNames() {
         XCTAssertNil(SentenceCapitalization.capitalized("the", textBefore: "I think "))
         XCTAssertNil(SentenceCapitalization.capitalized("the", textBefore: "e.g. "))

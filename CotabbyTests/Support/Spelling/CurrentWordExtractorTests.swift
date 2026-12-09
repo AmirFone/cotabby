@@ -115,6 +115,13 @@ final class CurrentWordExtractorTests: XCTestCase {
         ))
     }
 
+    func test_wordBeforeTwoHyphens_isNotAWordToCheck() {
+        // #then no fix is offered that could not be typed (see the planner's refusal above)
+        XCTAssertNil(CurrentWordExtractor.extractTrailingWord(from: "I went teh--"))
+        XCTAssertNil(CurrentWordExtractor.extractTrailingWord(from: "I went teh-- "))
+        XCTAssertNotNil(CurrentWordExtractor.extractTrailingWord(from: "I went teh- "))
+    }
+
     func test_identifiersWithACapitalInside_areNotWords() {
         // #given names from code, one of them misspelled
         for text in ["call getUserName", "set isEnabeld", "the myVarNmae", "use parseHTTPResponse"] {

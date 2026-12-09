@@ -27,6 +27,15 @@ nonisolated struct EmojiTriggerStateMachine {
         state = .idle(previousCharacter: nil)
     }
 
+    /// The caret went somewhere this machine did not follow (an arrow, a shortcut, a click), so
+    /// the character before it is not known and the next trigger is no boundary until a typed
+    /// character says so. The controller calls this after it has closed a capture for such a
+    /// key: closing goes through `reset`, which reads as "start of the field", and a trigger
+    /// typed in the middle of a word then opened the panel again.
+    mutating func noteCaretMoved() {
+        if case .idle = state { state = .idle(previousCharacter: Self.unknownCharacter) }
+    }
+
     /// Result of feeding one input: the side effects to run and whether the originating key should
     /// be swallowed before the focused app sees it.
     struct Output: Equatable {

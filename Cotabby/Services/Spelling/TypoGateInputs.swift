@@ -517,7 +517,7 @@ final class TypoGateInputs {
         // An opening bracket is looked past, as `SentenceCapitalization.isSentenceStart` does:
         // `Done. (Dont` starts a sentence, and its capital is no sign of a name.
         let before = (CurrentWordExtractor.textBeforeTrailingWord(in: precedingText) ?? "")
-            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "(")))
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "(\"“‘")))
         guard let last = before.last else { return false }
         return !".!?".contains(last)
     }

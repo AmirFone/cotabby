@@ -67,7 +67,10 @@ final class MacroController {
 
     func start() {
         panel.onClick = { [weak self] in self?.commitIfPossible() }
-        panel.onClickOutside = { [weak self] in self?.cancelCapture() }
+        panel.onClickOutside = { [weak self] in
+            self?.cancelCapture()
+            self?.machine.noteCaretMoved()
+        }
         focusModel.snapshotPublisher
             .sink { [weak self] snapshot in self?.handleFocusSnapshot(snapshot) }
             .store(in: &cancellables)
@@ -89,8 +92,16 @@ final class MacroController {
         }
 
         let wasCapturing = machine.isCapturing
-        let output = machine.reduce(triggerInput(for: event), hasInsertableResult: currentResult != nil)
+        let input = triggerInput(for: event)
+        let output = machine.reduce(input, hasInsertableResult: currentResult != nil)
         applyActions(output.actions)
+        // An arrow, a shortcut or a deleted word closed the capture and left the caret where
+        // this machine did not follow it (see `noteCaretMoved`). Return does not: the caret is
+        // then at the start of a line.
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        if wasCapturing, !machine.isCapturing, input == .navigate || (input == .dismissExternally && !isReturn) {
+            machine.noteCaretMoved()
+        }
 
         let involved = wasCapturing || machine.isCapturing
         pendingDecision = involved ? PendingDecision(keyCode: event.keyCode, consume: output.consumesKey) : nil
