@@ -113,7 +113,11 @@ struct AXTextGeometryResolver {
         // Branch 1.5: Chromium / WebKit AXTextMarker fallback.
         // Apps like Discord/Chrome fail NSRange queries but return a correct bounding box
         // when we ask for the caret via their internal AXTextMarkerRange objects.
-        if let markerRect = AXHelper.textMarkerCaretRect(on: element), !markerRect.isEmpty {
+        // A Chromium app that is scrolling or busy can answer with NaN or infinite bounds. Such
+        // a rect is not empty, and it used to leave here as an exact caret at the screen's
+        // corner, where the strip was then drawn; now the later branches get to answer.
+        if let markerRect = AXHelper.textMarkerCaretRect(on: element), AXHelper.rectHasFiniteComponents(markerRect),
+           !markerRect.isEmpty {
             let cocoaRect = AXHelper.validatedCocoaTextRect(
                 fromAccessibilityRect: markerRect,
                 anchorFrame: cocoaAnchorFrame

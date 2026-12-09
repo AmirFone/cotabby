@@ -487,6 +487,44 @@ final class CandidateListControllerTests: XCTestCase {
         XCTAssertEqual(harness.commits, 1)
     }
 
+    func test_pickRefusedWhileAnotherEditIsLanding_isTypedOnceThatEditHasLanded() {
+        // #given a bar for "teh", and keys that cannot be posted yet (an edit from a moment ago)
+        let harness = makeHarness(precedingText: "I saw teh")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        harness.controller.presentChoices(harness.barOffer(typo: "teh", fixes: ["the", "ten"]))
+        harness.inserter.shouldInsert = false
+
+        // #when Tab is pressed, and the keys can be posted by the time of the next try
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        XCTAssertEqual(harness.commits, 0)
+        harness.inserter.shouldInsert = true
+        latePickRunMainLoop(for: 0.25)
+
+        // #then the pick is typed on a later try, once: the Tab was taken, so it must not come
+        // to nothing. (How many tries were refused first depends on how long the flush took.)
+        XCTAssertEqual(harness.inserter.replacements.last?.text, "the ")
+        XCTAssertTrue(notes.isEmpty)
+        XCTAssertEqual(harness.commits, 1)
+    }
+
+    func test_pickRefusedEveryTime_recordsOneMiss() {
+        let harness = makeHarness(precedingText: "I saw teh")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        harness.controller.presentChoices(harness.barOffer(typo: "teh", fixes: ["the", "ten"]))
+        harness.inserter.shouldInsert = false
+
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        latePickRunMainLoop(for: 0.4)
+
+        XCTAssertEqual(notes.map(\.kind), ["pickMiss"])
+        XCTAssertEqual(notes.first?.how, "notTyped")
+        XCTAssertEqual(harness.commits, 0)
+    }
+
     func test_pickWhileTheFieldNeverCatchesUp_typesNothingAndRecordsOneMiss() {
         // #given a bar for "teh" and a field that stays at "te"
         let harness = makeHarness(precedingText: "I saw te")

@@ -200,16 +200,24 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private var awaitTimeout: DispatchWorkItem?
     /// The field's text right after a pick typed a word and its space; cleared by the next key.
     private var pickedText: String? {
-        didSet { pickedAtUptime = DispatchTime.now().uptimeNanoseconds }
+        // Stamped when a pick sets it, not when it is cleared: the key after the pick clears it
+        // first and asks how old it is second, and a clock restarted by the clearing answered
+        // "just now" every time, so a Space typed a minute later was still swallowed.
+        didSet { if pickedText != nil { pickedAtUptime = DispatchTime.now().uptimeNanoseconds } }
     }
     /// When `pickedText` was set. The next key is only treated as "the key after the pick" for
     /// `longestPickFollowNanoseconds`: a click moves the caret without a key, and a Space typed
     /// at the new place a while later was swallowed as the habit Space after the pick.
     private var pickedAtUptime: UInt64 = 0
-    private static let longestPickFollowNanoseconds: UInt64 = 5_000_000_000
+    private let longestPickFollowNanoseconds: UInt64
     /// Counts the keys seen. A pick that is waiting for its second try (`retryPick`) belongs to
     /// the key that asked for it and is dropped when another key follows.
     private var keysSeen: UInt64 = 0
+    /// A pick has been asked for and has not run yet (it runs a turn of the run loop later, or
+    /// when Option is let go). A second Tab in that gap, pressed because the first seemed to do
+    /// nothing while the Mac was busy, is taken and does nothing more: it used to ask for the
+    /// same word again, which by then was gone from the strip, and the strip was hidden for it.
+    private var isPickQueued = false
     /// Uptime until which a key counts as held down: set by each key-down macOS repeats, a
     /// little longer than the gap to the next one (`noteKeyHeldDown`).
     private var keyHeldUntilUptimeNanoseconds: UInt64 = 0
@@ -256,9 +264,11 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         languageModelWait: @escaping @autoclosure () -> TimeInterval = LanguageModelWait.shortest,
         isAnotherPanelUp: @escaping () -> Bool = { false },
         idle: InlinePanelIdleTimer? = nil,
-        heldKeyQuiet: TimeInterval = 0.15
+        heldKeyQuiet: TimeInterval = 0.15,
+        pickFollow: TimeInterval = 5
     ) {
         self.heldKeyQuiet = heldKeyQuiet
+        longestPickFollowNanoseconds = UInt64(pickFollow * 1_000_000_000)
         self.isAnotherPanelUp = isAnotherPanelUp
         // Built here and not as a default argument: a default is evaluated outside the main actor.
         self.idle = idle ?? InlinePanelIdleTimer()
@@ -284,8 +294,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
         idle.whenRunOut { [weak self] in self?.hide(because: "left alone too long") }
         panel.onClickOutside = { [weak self] in
-            // The caret may be anywhere now; the next key is no longer the one after the pick.
-            self?.pickedText = nil
+            self?.forgetTextFromKeys()
             self?.hide(because: "a click outside it")
         }
         focusModel.snapshotPublisher
@@ -318,6 +327,24 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
               context.focusChangeSequence == field?.sequence,
               keys.holds(context.precedingText) || keys.isEarlierState(context.precedingText) else { return nil }
         return text + typed
+    }
+
+    /// The mouse went down while no strip is up. (With a strip up the panel reports the click
+    /// itself, and tells a click on one of its words from a click anywhere else.)
+    ///
+    /// A click can put the caret somewhere else or select text, and no key says so. Until the
+    /// field is read again the keys typed before it describe a place the caret may have left:
+    /// a strip was drawn for the old place, a Backspace over a selection was counted as one
+    /// letter, and a fix typed from the keys would have gone in at the new place.
+    func notePointerDown() {
+        guard showing == nil else { return }
+        forgetTextFromKeys()
+    }
+
+    private func forgetTextFromKeys() {
+        // The next key is no longer "the key after the pick" either.
+        pickedText = nil
+        keys.settle(on: nil)
     }
 
     func noteFixTyped(_ typed: String, replacing replaced: String, after stem: String) {
@@ -844,7 +871,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// Tab or Return on the highlighted word.
     private func claimHighlightedWord(_ event: CapturedInputEvent) -> Bool {
         guard let word = word(inSlot: arrowedSlot ?? 0) else { return false }
-        return claim(event) { self.commit(word: word) }
+        guard !isPickQueued else { return claim(event) {} }
+        isPickQueued = true
+        return claim(event) {
+            self.isPickQueued = false
+            self.commit(word: word)
+        }
     }
 
     /// Option+digit on a slot. The key is taken even when the slot is empty, so the chord never
@@ -853,8 +885,11 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// is what is carried (see `commit(word:)`).
     private func claimWord(inSlot slot: Int, for event: CapturedInputEvent) -> Bool {
         let word = word(inSlot: slot)
+        guard !isPickQueued else { return claim(event) {} }
+        isPickQueued = true
         return claim(event) {
             ModifierRelease.perform {
+                self.isPickQueued = false
                 guard let word else { return }
                 self.commit(word: word)
             }
@@ -903,18 +938,29 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         case .behind:
             miss(.hostNeverCaughtUp, word: word)
         case .changed where attempt == 0:
-            retryPick(of: word, after: Self.fieldRereadSeconds)
+            retryPick(of: word, after: secondsUntilTheFieldCanBeReadAgain)
         case .changed:
             miss(.fieldChanged, word: word)
         }
     }
 
     private func type(_ word: String, attempt: Int, fromKeys: Bool = false) {
-        guard let slot = showing?.prediction.words.firstIndex(of: word) else {
+        guard let current = showing else {
             miss(.wordGone, word: word)
             return
         }
-        switch commit(slot: slot, fromKeys: fromKeys) {
+        // The strip was just made the one for the text as it stands (`refreshIfStale`,
+        // `bringStripUpToTheKeys`), and the word asked for may not be on it: the writer typed a
+        // letter between seeing the word and pressing Tab. A word that still completes those
+        // letters is what they asked for, on the strip or not (a longer prefix reorders the
+        // five that fit). A word that does not is no longer what they are typing; the strip
+        // stays up, now with the words for their letters, so the next Tab has something true
+        // to pick.
+        guard current.prediction.words.contains(word) || Self.completes(current.prediction.prefix, with: word) else {
+            notePickMiss(.wordGone, word: word)
+            return
+        }
+        switch commit(word, fromKeys: fromKeys) {
         case nil:
             break
         case .editInFlight where attempt == 0:
@@ -983,6 +1029,17 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// in a slow app, far shorter than anything the writer notices.
     private static let fieldRereadSeconds: TimeInterval = 0.03
 
+    /// When the second look at the field for a pick is taken. After a slow read the field is
+    /// left alone for twice the read's length (`FieldReadPacing`), and a second look inside that
+    /// rest is answered with the same text as the first: in an app slow enough to need the
+    /// second look, the 30 ms one never saw anything new and the pick was given up. So the
+    /// second look waits out the rest.
+    private var secondsUntilTheFieldCanBeReadAgain: TimeInterval {
+        let lastRead = UInt64(max(0, focusModel.lastReadMilliseconds)) * 1_000_000
+        let rest = TimeInterval(FieldReadPacing.rest(afterReadOf: lastRead)) / 1_000_000_000
+        return max(Self.fieldRereadSeconds, rest + 0.005)
+    }
+
     /// What a read of the field says about the strip, asked before a pick.
     private enum FieldCheck {
         /// The field holds the text the strip is for.
@@ -1039,12 +1096,16 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
 
     // MARK: - Commit
 
-    /// Types the word in `slot` over the letters typed so far. Nil when it was typed, otherwise
+    /// True when `word` is a longer word that begins with the letters typed (case aside).
+    static func completes(_ prefix: String, with word: String) -> Bool {
+        !prefix.isEmpty && word.count > prefix.count && word.lowercased().hasPrefix(prefix.lowercased())
+    }
+
+    /// Types `word` over the letters typed so far. Nil when it was typed, otherwise
     /// why not. `fromKeys`: the field has not published the writer's last keys, and the text
     /// they left is taken from the keys themselves (see `commit(word:attempt:)`).
-    private func commit(slot: Int, fromKeys: Bool) -> PickMiss? {
-        guard let current = showing, current.prediction.words.indices.contains(slot) else { return .wordGone }
-        let word = current.prediction.words[slot]
+    private func commit(_ word: String, fromKeys: Bool) -> PickMiss? {
+        guard let current = showing else { return .wordGone }
         let prefix = current.prediction.prefix
         guard let precedingText = textToReplace(under: current, fromKeys: fromKeys), precedingText.hasSuffix(prefix) else {
             return .fieldChanged
@@ -1068,6 +1129,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         guard inserted else {
             return SyntheticEventPoster.secondsUntilSettled > 0 ? .editInFlight : .notTyped
         }
+        let slot = current.prediction.words.firstIndex(of: word)
         onStripUse?(stripUse.picked(slot: slot, word: word, shown: current.prediction.words, textBefore: precedingText))
         // Predict the following word from the text the field is about to hold, so the next pick is
         // available before the host has even published this one.
@@ -1132,7 +1194,10 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
 
     /// The marks that belong against the word before them. A closing bracket is one: a word
     /// picked inside parentheses used to be closed as `(the word )`.
-    static let closingPunctuation: Set<Character> = [".", ",", "!", "?", ";", ":", ")", "]", "}"]
+    ///
+    /// The curly closing quote is one too. The straight quote is not: it also opens a quotation,
+    /// and after `say hello ` it must stay behind the space.
+    static let closingPunctuation: Set<Character> = [".", ",", "!", "?", ";", ":", ")", "]", "}", "”"]
 
     /// Another panel (the spelling bar) typed a word and its space; treat the next key like one after
     /// a strip pick.
@@ -1150,7 +1215,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private func claimPunctuationAfterPick(_ event: CapturedInputEvent, modifiers: ShortcutModifierMask) -> Bool {
         guard let picked = pickedText else { return false }
         pickedText = nil
-        guard DispatchTime.now().uptimeNanoseconds &- pickedAtUptime < Self.longestPickFollowNanoseconds else { return false }
+        guard DispatchTime.now().uptimeNanoseconds &- pickedAtUptime < longestPickFollowNanoseconds else { return false }
         if event.keyCode == KeyCode.space, modifiers.isEmpty {
             return claim(event) {}
         }

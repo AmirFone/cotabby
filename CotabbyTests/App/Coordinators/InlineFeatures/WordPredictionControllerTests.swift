@@ -1103,6 +1103,138 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertTrue(harness.typedNothing)
     }
 
+    // MARK: - A pick that must not come to nothing
+
+    /// A strip on screen for `I want to g`, and a language model that will be asked about
+    /// whatever is typed next: the strip for the next key is held back, and this one stays up.
+    private func makeHarnessWithAStripHeldBackAfterTheNextKey() -> Harness {
+        let pending = StripCommitCounter()
+        let harness = makeHarness(precedingText: "I want to g", isLanguageModelPending: { _ in pending.value > 0 })
+        harness.note("I want to g")
+        pending.value = 1
+        return harness
+    }
+
+    func test_tabOnAWordTheNextLetterRuledOut_typesNothing_andKeepsTheStripForThoseLetters() {
+        // #given a strip that leads with `go`, held back for the language model, and an `e` typed
+        // before it could be redrawn
+        let harness = makeHarnessWithAStripHeldBackAfterTheNextKey()
+        XCTAssertEqual(harness.panel.words.first, "go")
+        _ = harness.controller.observe(Self.typed("e"))
+
+        // #when Tab is pressed on the word still on screen
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+
+        // #then `go` is not typed over `ge`, and the strip now offers what `ge` can become
+        XCTAssertTrue(harness.typedNothing)
+        XCTAssertFalse(harness.panel.isHidden)
+        XCTAssertEqual(harness.panel.words, ["get"])
+    }
+
+    func test_tabAgainAfterSuchAMiss_typesTheWordTheStripNowShows() {
+        // #given the same miss
+        let harness = makeHarnessWithAStripHeldBackAfterTheNextKey()
+        _ = harness.controller.observe(Self.typed("e"))
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #when Tab is pressed again
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+
+        // #then the word for the letters typed replaces both of them
+        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [2])
+        XCTAssertEqual(harness.inserter.replacements.first?.text, "get ")
+    }
+
+    func test_wordThatStillCompletesTheLetters_countsAsAskedFor_onTheStripOrNot() {
+        XCTAssertTrue(WordPredictionController.completes("wh", with: "which"))
+        XCTAssertTrue(WordPredictionController.completes("Wh", with: "which"))
+        XCTAssertFalse(WordPredictionController.completes("wh", with: "with"))
+        XCTAssertFalse(WordPredictionController.completes("which", with: "which"))
+        XCTAssertFalse(WordPredictionController.completes("", with: "which"))
+    }
+
+    func test_secondTabBeforeTheFirstPickRan_typesTheWordOnce() {
+        // #given a strip, and a main thread too busy to run the first pick before the next key
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+
+        // #when Tab is pressed twice with nothing run in between
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+
+        // #then one word is typed and the strip for the word after it is still up
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
+        XCTAssertFalse(harness.panel.isHidden)
+    }
+
+    func test_tabAfterThePickRan_picksTheNextWord() {
+        // #given a pick that has run
+        let harness = makeHarness(precedingText: "I want ")
+        harness.note("I want ")
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #when Tab is pressed again
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+
+        // #then the next word is typed too: only a Tab ahead of its pick is dropped
+        XCTAssertEqual(harness.inserter.insertedChunks.count, 2)
+    }
+
+    func test_spaceLongAfterAPick_isLeftToTheApp() {
+        // #given a pick that typed a word and its space, and a writer who then did something else
+        let harness = makeHarness(precedingText: "I want ", pickFollow: 0.05)
+        harness.note("I want ")
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+
+        // #when a Space is typed
+        let taken = harness.controller.observe(Self.typed(" ", keyCode: 49))
+
+        // #then it is theirs: only the Space right after a pick is the habit one
+        XCTAssertFalse(taken)
+    }
+
+    func test_spaceRightAfterAPick_isStillSwallowed() {
+        let harness = makeHarness(precedingText: "I want ")
+        harness.note("I want ")
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        XCTAssertTrue(harness.controller.observe(Self.typed(" ", keyCode: 49)))
+    }
+
+    func test_clickWithNoStripUp_endsWhatTheKeysVouchFor() {
+        // #given letters typed since the last read, with no strip for them
+        let harness = makeHarness(precedingText: "I saw ")
+        harness.note("I saw ")
+        for character in "teh" { _ = harness.controller.observe(Self.typed(String(character))) }
+        XCTAssertEqual(harness.controller.textAfterKeys(typing: " "), "I saw teh ")
+
+        // #when the mouse goes down: the caret may be anywhere now
+        harness.controller.notePointerDown()
+
+        // #then nothing is typed from the keys until the field is read again
+        XCTAssertNil(harness.controller.textAfterKeys(typing: " "))
+    }
+
+    func test_readAfterAClick_isWhatTheKeysVouchForAgain() {
+        let harness = makeHarness(precedingText: "I saw ")
+        harness.note("I saw ")
+        harness.controller.notePointerDown()
+
+        harness.note("I saw ")
+
+        XCTAssertEqual(harness.controller.textAfterKeys(typing: "t"), "I saw t")
+    }
+
     // MARK: - A field that is not what the strip was drawn for
 
     func test_pickWhileTheHostHasNotPublishedTheLastKey_isTypedFromTheKeysAtOnce() {
@@ -1364,7 +1496,8 @@ final class WordPredictionControllerTests: XCTestCase {
         isLanguageModelPending: @escaping (String) -> Bool = { _ in false },
         isAnotherPanelUp: @escaping () -> Bool = { false },
         idle: InlinePanelIdleTimer? = nil,
-        dictionary: Set<String> = []
+        dictionary: Set<String> = [],
+        pickFollow: TimeInterval = 5
     ) -> Harness {
         let model = NextWordModelFixture.make([
             "": (100, [("the", 30), ("to", 20)]),
@@ -1397,7 +1530,8 @@ final class WordPredictionControllerTests: XCTestCase {
             languageModelWait: 0.03,
             isAnotherPanelUp: isAnotherPanelUp,
             idle: idle,
-            heldKeyQuiet: 0.04
+            heldKeyQuiet: 0.04,
+            pickFollow: pickFollow
         )
         controller.onCommitted = { counter.value += 1 }
         controller.start()

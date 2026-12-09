@@ -9,7 +9,7 @@ import AppKit
 /// Accessibility grant of its own: `doc.txt` and `field.txt` mirror the two texts (rewritten within
 /// 30 ms of any change, whoever made it), and each line appended to `host-commands.txt` is one of
 /// `focus-text`, `focus-field`, `clear-field`, `light`, `dark`, `busy`, `tear-read`, `late <ms>`,
-/// `slow <ms>`, `stall <ms> <every ms>`, `nudge-frame`.
+/// `slow <ms>`, `stall <ms> <every ms>`, `nudge-frame`, `autocorrect on|off`, `self-type <text>`.
 final class HostDelegate: NSObject, NSApplicationDelegate {
     var window: NSWindow!
     private var textView: NSTextView!
@@ -68,6 +68,21 @@ final class HostDelegate: NSObject, NSApplicationDelegate {
                 let parts = line.dropFirst(6).split(separator: " ").compactMap { Double($0) }
                 TearingTextView.stallDelay = (parts.first ?? 0) / 1000
                 TearingTextView.stallPeriod = (parts.dropFirst().first ?? 0) / 1000
+            // `autocorrect on`: the text view corrects spelling itself as words are finished,
+            // like a chat app with an autocorrect of its own, so that two autocorrects meet on
+            // one word. `autocorrect off` is the state every other case runs in.
+            case "autocorrect on", "autocorrect off":
+                let isOn = command == "autocorrect on"
+                textView.isContinuousSpellCheckingEnabled = isOn
+                textView.isAutomaticSpellingCorrectionEnabled = isOn
+            // `self-type teh `: the view types the text into itself, a character at a time, by
+            // the route a pressed key takes inside it. No key event is made, so Cotabby does
+            // nothing about it and whatever happens to the word is the view's own doing. The
+            // autocorrect case uses it to show that the view's autocorrect is really on.
+            case let line where line.hasPrefix("self-type "):
+                for character in line.dropFirst(10) {
+                    textView.insertText(String(character), replacementRange: textView.selectedRange())
+                }
             default: break
             }
         }

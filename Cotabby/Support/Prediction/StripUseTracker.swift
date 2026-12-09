@@ -173,7 +173,7 @@ nonisolated struct StripUseTracker {
 
     /// The writer picked `word` from slot `slot` of `shown`, with `textBefore` in the field (ending
     /// in the letters typed so far).
-    mutating func picked(slot: Int, word: String, shown: [String], textBefore: String) -> StripUse {
+    mutating func picked(slot: Int?, word: String, shown: [String], textBefore: String) -> StripUse {
         let (textBase, prefix) = Self.split(textBefore)
         let use = StripUse(
             before: Self.sentenceSoFar(textBase), word: word,

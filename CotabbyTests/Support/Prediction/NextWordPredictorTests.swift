@@ -814,6 +814,24 @@ final class NextWordPredictorTests: XCTestCase {
         XCTAssertEqual(prediction?.words, ["BECAUSE", "BECAME"])
     }
 
+    func test_acronymTypedInFull_isOfferedInThePluralWithALowercaseS() {
+        // #given an acronym typed in a sentence that is not in capitals
+        let prediction = NextWordPredictor.predict(
+            textBefore: "We ship the SDK", sources: sources(completions: ["sdks", "sdkman"])
+        )
+
+        // #then its plural keeps the small `s`; a longer word is still completed in capitals
+        XCTAssertEqual(prediction?.words, ["SDKs", "SDKMAN"])
+    }
+
+    func test_sameAcronymInACapsLockSentence_isMadePluralInCapitals() {
+        let prediction = NextWordPredictor.predict(
+            textBefore: "WE SHIP THE SDK", sources: sources(completions: ["sdks"])
+        )
+
+        XCTAssertEqual(prediction?.words, ["SDKS"])
+    }
+
     func test_twoCapitalsTyped_areAShiftHeldTooLong_notCapsLock() {
         let prediction = NextWordPredictor.predict(textBefore: "GR", sources: sources())
 

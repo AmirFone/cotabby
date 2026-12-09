@@ -37,7 +37,13 @@ nonisolated struct FieldReadPacing: Equatable, Sendable {
     mutating func noteRead(started: UInt64, ended: UInt64) {
         let cost = ended > started ? ended - started : 0
         lastReadNanoseconds = cost
-        restUntil = cost >= Self.slowReadNanoseconds ? ended + min(cost * 2, Self.longestRestNanoseconds) : 0
+        restUntil = ended + Self.rest(afterReadOf: cost)
+    }
+
+    /// How long the field is left alone after a read that took `cost` nanoseconds: nothing
+    /// after a fast one, twice its length after a slow one, never more than the longest rest.
+    static func rest(afterReadOf cost: UInt64) -> UInt64 {
+        cost >= slowReadNanoseconds ? min(cost * 2, longestRestNanoseconds) : 0
     }
 
     /// True while the field should be left alone after a slow read.

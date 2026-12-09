@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Logging
 
@@ -192,12 +193,19 @@ extension SuggestionCoordinator {
         pendingKeystrokeUptimeNanoseconds = nil
         fieldAlreadyShowsLastKey = false
         textFromKeysAtLastKey = nil
-        guard event.shouldSchedulePrediction, interactionState.activeSession == nil,
+        fixInPlaceOfLastKey = nil
+        isWordInProgressForFix = false
+        // A key held down sends thirty of these a second. None of them finishes a word the
+        // writer is thinking about, and the spelling work for each one was main-thread time
+        // taken from the next real key.
+        guard event.shouldSchedulePrediction, !event.isRepeat, interactionState.activeSession == nil,
               let suffix = Self.publishedSuffix(for: event), let baseline = focusModel.snapshot.context,
               currentDisabledReason(focusSnapshot: focusModel.snapshot) == nil else { return }
         let keystrokeUptimeNanoseconds = DispatchTime.now().uptimeNanoseconds
         pendingKeystrokeUptimeNanoseconds = keystrokeUptimeNanoseconds
         lastTypingKeystrokeUptimeNanoseconds = keystrokeUptimeNanoseconds
+        isWordInProgressForFix = settingsSnapshot.suppressCompletionsOnTypo && settingsSnapshot.automaticallyFixTypos
+            && suffix.allSatisfy(\.isLetter)
         // The observer tap only listens, so the host gets the key without waiting for this
         // callback. When the main thread was busy, the host has often published the key already and
         // the snapshot read here is the text *with* it. Waiting for "the text to change" would
@@ -221,18 +229,38 @@ extension SuggestionCoordinator {
             precedingText: fieldAlreadyShowsLastKey ? baseline.precedingText : fromKeys ?? baseline.precedingText + suffix,
             textAfter: baseline.trailingText
         )
-        // An automatic fix in an app that has been slow to show keys is typed from the keys, on
-        // the next turn of the run loop (posting keys from inside this tap callback is
-        // unreliable), and not when the app gets round to showing the word. A fix is one more
-        // key event behind the writer's own, so it lands on the word they typed whether the app
-        // has reported that word yet or not. In an app that shows keys promptly the fix still
-        // waits for the read, which is also where a host's own autocorrect would be seen.
-        let isLate = hostLateness.isLate(inApp: baseline.bundleIdentifier, lastReadMilliseconds: focusModel.lastReadMilliseconds)
-        if let fromKeys, isLate, case .applyCorrection? = decision {
-            let field = baseline.focusChangeSequence
-            DispatchQueue.main.async { [weak self] in
-                self?.typeFixFromKeys(for: fromKeys, field: field)
-            }
+        guard let fromKeys, case .applyCorrection? = decision else { return }
+        routeFixFromKeys(FixFromKeys(text: fromKeys, field: baseline.focusChangeSequence), after: event, in: baseline)
+    }
+
+    /// Chooses how an automatic fix that is already decided at the keypress gets typed.
+    ///
+    /// In place of the Space, when a key can be kept from the app: the consuming tap, a moment
+    /// from now, withholds the Space and the fix goes out as "delete the word, type the right
+    /// word and the space" (`typeFixInPlaceOfKey`). The app then never holds the misspelled word
+    /// with a space after it, which is the instant its own autocorrect acts on the word. Two
+    /// correctors editing one word within the same few milliseconds is what left the first
+    /// letter of the slip in front of the fix (`tthe`): in recorded typing most such leftovers
+    /// were fixes exactly as long as the slip, so the count was right and one Backspace had
+    /// been spent on something other than a character. With the Space withheld there is no
+    /// second corrector to race.
+    ///
+    /// Otherwise, in an app that has been slow to show keys, from the keys on the next turn of
+    /// the run loop: a fix is one more key event behind the writer's own, so it lands on the
+    /// word they typed whether the app has reported that word yet or not. In an app that shows
+    /// keys promptly the fix waits for the read, which is where a change by the host is seen.
+    private func routeFixFromKeys(_ fix: FixFromKeys, after event: CapturedInputEvent, in baseline: FocusedInputSnapshot) {
+        let isPlainSpace = event.characters == " " && !event.isRepeat
+            && event.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate])
+        if isPlainSpace, canTakeKeyForFix() {
+            fixInPlaceOfLastKey = fix
+            return
+        }
+        guard hostLateness.isLate(inApp: baseline.bundleIdentifier, lastReadMilliseconds: focusModel.lastReadMilliseconds) else {
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.typeFixFromKeys(fix)
         }
     }
 
@@ -246,6 +274,8 @@ extension SuggestionCoordinator {
         // pipeline stands down and any lingering ghost text is cleared so it does not show behind the
         // panel. Consumption still happens through the active tap's `emojiCaptureKeyDecider`.
         if emojiInputObserver?(event) == true {
+            // An inline panel is at work on this key; the Space is its business.
+            fixInPlaceOfLastKey = nil
             if overlayState.isVisible || interactionState.activeSession != nil {
                 cancelPredictionWork()
                 clearSuggestion(clearDiagnostics: true)
@@ -284,13 +314,18 @@ extension SuggestionCoordinator {
             }
         }
 
-        if event.shouldSchedulePrediction {
+        // Not for the repeats of a held key: each one started a wait for the field with a read
+        // of it on the main thread, thirty times a second. The strip already asks for one read
+        // when the key is let go (`onHeldKeyReleased`), and that read is the one that counts.
+        if event.shouldSchedulePrediction, !event.isRepeat {
             // Same Chromium AX-publish race as the with-session paths below: the CGEvent tap runs
             // *before* the host app processes the keystroke, so a synchronous `refreshNow()` here
             // reads pre-keystroke text and feeds it into generation. The result is a suggestion
             // that looks like the typed character was ignored — see
             // `schedulePredictionAfterHostPublishDelay` for the full rationale.
-            schedulePredictionAfterHostPublishDelay(expectingSuffix: Self.publishedSuffix(for: event))
+            schedulePredictionAfterHostPublishDelay(
+                expectingSuffix: Self.publishedSuffix(for: event), isTyping: event.kind != .shortcutMutation
+            )
         }
 
         return false
@@ -348,7 +383,12 @@ extension SuggestionCoordinator {
     ///   having published only once the field ends with it; otherwise a field that was already lagging
     ///   one keystroke behind (`over` read while `over ` was typed) passes the "text changed" test a
     ///   key early, and a finished word is processed as if it were still being typed.
-    func schedulePredictionAfterHostPublishDelay(expectingSuffix: String? = nil) {
+    ///
+    /// `isTyping` is false for a shortcut that changes the text (paste, cut, undo): the field is
+    /// waited for all the same, and what it then holds is not handed to the spelling stages. Text
+    /// that was pasted is not text the writer typed, and its last word used to be checked, and
+    /// fixed or given a bar, as if they had.
+    func schedulePredictionAfterHostPublishDelay(expectingSuffix: String? = nil, isTyping: Bool = true) {
         hostPublishPollGeneration &+= 1
         let pollGeneration = hostPublishPollGeneration
         // Keys are on their way to the field, so the text the spelling stages last looked at is
@@ -399,7 +439,8 @@ extension SuggestionCoordinator {
                     focusChangeSequence: baseline?.focusChangeSequence,
                     keystrokeUptimeNanoseconds: keystrokeUptimeNanoseconds,
                     expectedSuffix: expectingSuffix,
-                    alreadyShowsKey: alreadyShowsKey
+                    alreadyShowsKey: alreadyShowsKey,
+                    isTyping: isTyping
                 ),
                 pollGeneration: pollGeneration,
                 elapsedMs: Self.hostPublishFirstPollIntervalMs
@@ -422,6 +463,8 @@ extension SuggestionCoordinator {
         /// The baseline text already includes the typed character, so an unchanged field is the
         /// published state rather than a reason to keep waiting.
         var alreadyShowsKey = false
+        /// False when a shortcut changed the text (see `schedulePredictionAfterHostPublishDelay`).
+        var isTyping = true
         /// How long to keep polling, and whether to run the pipeline anyway when that time is up.
         var ceilingMs = SuggestionCoordinator.hostPublishWaitCeilingMs
         var generatesAtCeiling = true
@@ -496,7 +539,7 @@ extension SuggestionCoordinator {
             // are handed text to look at. The ceiling below schedules a prediction too, but for a
             // field that never showed the key, and that one gets ghost text only.
             noteTypedTextPublished(
-                inField: Self.fieldTheKeyWentTo(baseline: baseline, published: currentContext),
+                inField: baseline.isTyping ? Self.fieldTheKeyWentTo(baseline: baseline, published: currentContext) : nil,
                 pollGeneration: pollGeneration
             )
             if handlePreparedTypoGateWithoutQueueing(context: currentContext) {
@@ -648,7 +691,7 @@ extension SuggestionCoordinator {
                 clearDiagnostics: false
             )
             if event.shouldSchedulePrediction {
-                schedulePredictionAfterHostPublishDelay()
+                schedulePredictionAfterHostPublishDelay(isTyping: false)
             }
             return false
 

@@ -237,7 +237,7 @@ final class PersonalPhraseModel {
         totals = [:]
         wordsByInitial = [:]
         insertionOrder = []
-        if let fileURL { try? FileManager.default.removeItem(at: fileURL) }
+        if let fileURL { PersonalDataDisk.remove(fileURL) }
     }
 
     private func scheduleSave() {
@@ -250,12 +250,9 @@ final class PersonalPhraseModel {
 
     private func save() {
         saveScheduled = false
-        guard let fileURL, let data = try? JSONEncoder().encode(counts) else { return }
-        do {
-            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: fileURL, options: .atomic)
-        } catch {
-            CotabbyLogger.app.error("Could not save personal phrases: \(error.localizedDescription)")
-        }
+        guard let fileURL else { return }
+        // Up to twenty thousand contexts: encoding them is the slow part, and it used to run
+        // here, on the main thread, two seconds into the writer's next sentence.
+        PersonalDataDisk.write(counts, to: fileURL, what: "personal phrases")
     }
 }

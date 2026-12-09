@@ -344,10 +344,15 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
     /// So the field is read again, a few times, before the pick is given up, and a pick that is
     /// given up is written to the training record. Every try plans against the live text, so a
     /// writer who typed on in the meantime gets nothing typed over their word.
-    private func typeAgainOrGiveUp(choice: String, from offer: CandidateOffer, pickedRunnerUp: Bool, attempt: Int) {
+    ///
+    /// `miss` is what the record is told if this was the last try: `wordChanged` (the field never
+    /// held the word) or `notTyped` (it did, and the keys could not be sent).
+    private func typeAgainOrGiveUp(
+        choice: String, from offer: CandidateOffer, pickedRunnerUp: Bool, attempt: Int, miss: String = "wordChanged"
+    ) {
         guard attempt < Self.pickRereads else {
-            CotabbyLogger.suggestion.debug("candidate commit skipped: the word to correct changed")
-            var note = TrainingNote(kind: "pickMiss", how: "wordChanged")
+            CotabbyLogger.suggestion.debug("candidate commit skipped: \(miss)")
+            var note = TrainingNote(kind: "pickMiss", how: miss)
             note.what = "bar"
             note.word = choice
             onNote?(note)
@@ -382,7 +387,14 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
             // already there.
             let addsSpace = plan.replacementText.last?.isWhitespace != true && nothingFollowsTheCaret
             let text = addsSpace ? plan.replacementText + " " : plan.replacementText
-            guard inserter.replace(deletingUTF16Count: plan.backspaceCount, with: text) else { return }
+            // Refused, most often because an edit of Cotabby's own from a moment ago is still
+            // landing. The key that picked is gone from the app either way, so the pick is
+            // tried again shortly like one whose word could not be found, and written to the
+            // record if it still cannot be typed.
+            guard inserter.replace(deletingUTF16Count: plan.backspaceCount, with: text) else {
+                typeAgainOrGiveUp(choice: choice, from: offer, pickedRunnerUp: pickedRunnerUp, attempt: attempt, miss: "notTyped")
+                return
+            }
             if addsSpace {
                 // The planner only plans runs that take one Backspace per character, so dropping
                 // that many characters gives the text the keys leave behind.

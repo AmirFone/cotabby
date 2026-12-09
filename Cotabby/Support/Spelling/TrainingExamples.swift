@@ -222,6 +222,9 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
 /// - `fixMiss`: a fix was decided and not typed. `targetChanged` (the word was no longer what
 ///   the field held), `writerTypedOn` (keys had been heard that the field did not show yet),
 ///   `notTyped` (the keys could not be sent).
+/// - `fixRoute`: a fix was typed, and by which route. `atKey` (the Space that finished the word
+///   was kept from the app and the fix typed in its place), `fromKeys` (from the keys, after the
+///   Space had gone to the app) or `afterRead` (once the app had reported the word).
 /// - `habit`: the writer's own history for a slip, at the moment the engine decided about it.
 ///   `how` is `settled` (their last fixes agree, so it is made for them), `lifetime` (made for
 ///   them on the count of all their fixes), `leads` (shown first, not made) or `split` (they

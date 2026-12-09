@@ -92,6 +92,197 @@ final class InputMonitorTests: XCTestCase {
         }
     }
 
+    // MARK: - A spelling fix typed in place of the Space
+
+    /// A monitor whose spelling side says `ready` when asked and counts the fixes it types.
+    @MainActor
+    private func makeFixingMonitor(ready: Bool, types: Bool = true) -> (monitor: InputMonitor, typed: () -> Int) {
+        let monitor = makeMonitor()
+        var typed = 0
+        monitor.onEvent = { _ in true }
+        monitor.fixInPlaceOfKey = FixInPlaceOfKey(mayComeAtNextKey: { false }, isReady: { ready }, type: { typed += 1; return types })
+        return (monitor, { typed })
+    }
+
+    func test_spaceWithAFixReady_isKeptFromTheApp_andTheFixIsTypedOnce() throws {
+        try runOnMainActor {
+            // #given a fix ready in place of the space
+            let (monitor, typed) = makeFixingMonitor(ready: true)
+            let space = try Self.keyDown(49, timestamp: 2_001)
+
+            // #when the space passes the observer and then the consuming tap
+            _ = monitor.handleObserverTap(type: .keyDown, event: space)
+            let delivered = monitor.handleAcceptTap(type: .keyDown, event: space)
+
+            // #then the app never gets the space and the fix is typed once
+            XCTAssertNil(delivered)
+            XCTAssertEqual(typed(), 1)
+        }
+    }
+
+    func test_consumingTapHandedTheSpaceFirst_stillTypesTheFix() throws {
+        try runOnMainActor {
+            // #given the consuming tap's turn comes before the observer's
+            let (monitor, typed) = makeFixingMonitor(ready: true)
+            let space = try Self.keyDown(49, timestamp: 2_002)
+
+            // #when it handles the key, and the observer sees it afterwards
+            let delivered = monitor.handleAcceptTap(type: .keyDown, event: space)
+            _ = monitor.handleObserverTap(type: .keyDown, event: space)
+
+            // #then the result is the same: one fix, no space for the app
+            XCTAssertNil(delivered)
+            XCTAssertEqual(typed(), 1)
+        }
+    }
+
+    func test_keyWithNoFixReady_goesToTheApp() throws {
+        try runOnMainActor {
+            let (monitor, typed) = makeFixingMonitor(ready: false)
+            let space = try Self.keyDown(49, timestamp: 2_003)
+
+            _ = monitor.handleObserverTap(type: .keyDown, event: space)
+            let delivered = monitor.handleAcceptTap(type: .keyDown, event: space)
+
+            XCTAssertNotNil(delivered)
+            XCTAssertEqual(typed(), 0)
+        }
+    }
+
+    func test_fixThatCanNoLongerBeTyped_letsTheSpaceThrough() throws {
+        try runOnMainActor {
+            // #given a fix that was ready when the key was heard and cannot be typed any more
+            let (monitor, typed) = makeFixingMonitor(ready: true, types: false)
+            let space = try Self.keyDown(49, timestamp: 2_004)
+
+            _ = monitor.handleObserverTap(type: .keyDown, event: space)
+            let delivered = monitor.handleAcceptTap(type: .keyDown, event: space)
+
+            // #then the space reaches the app: a space is never lost to a fix that did not go out
+            XCTAssertNotNil(delivered)
+            XCTAssertEqual(typed(), 1)
+        }
+    }
+
+    func test_fixReadyForOneKey_isNotTypedInPlaceOfAnother() throws {
+        try runOnMainActor {
+            // #given a fix ready for a space the consuming tap never got
+            let (monitor, typed) = makeFixingMonitor(ready: true)
+            let space = try Self.keyDown(49, timestamp: 2_005)
+            _ = monitor.handleObserverTap(type: .keyDown, event: space)
+
+            // #when another key reaches the consuming tap without having been heard as typing
+            monitor.shouldProcessEventsProvider = { false }
+            let other = try Self.keyDown(48, timestamp: 2_006)
+            let delivered = monitor.handleAcceptTap(type: .keyDown, event: other)
+
+            // #then that key is not taken for the fix
+            XCTAssertNotNil(delivered)
+            XCTAssertEqual(typed(), 0)
+        }
+    }
+
+    func test_keyAPanelTook_isNotOfferedToSpelling() throws {
+        try runOnMainActor {
+            // #given a panel that takes the key, and a fix that says it is ready
+            let (monitor, typed) = makeFixingMonitor(ready: true)
+            monitor.emojiCaptureKeyDecider = { _ in .consume }
+            let space = try Self.keyDown(49, timestamp: 2_007)
+
+            _ = monitor.handleObserverTap(type: .keyDown, event: space)
+            let delivered = monitor.handleAcceptTap(type: .keyDown, event: space)
+
+            // #then the panel's answer stands and no fix is typed on top of it
+            XCTAssertNil(delivered)
+            XCTAssertEqual(typed(), 0)
+        }
+    }
+
+    func test_keyAPanelLetsThrough_isNotTakenForAFix() throws {
+        try runOnMainActor {
+            let (monitor, typed) = makeFixingMonitor(ready: true)
+            monitor.emojiCaptureKeyDecider = { _ in .passThrough }
+            let space = try Self.keyDown(49, timestamp: 2_008)
+
+            _ = monitor.handleObserverTap(type: .keyDown, event: space)
+            let delivered = monitor.handleAcceptTap(type: .keyDown, event: space)
+
+            XCTAssertNotNil(delivered)
+            XCTAssertEqual(typed(), 0)
+        }
+    }
+
+    func test_spaceHeldBackDuringAnEdit_isNotTakenUntilItIsReplayed() throws {
+        try runOnMainActor {
+            // #given an edit of Cotabby's still going out
+            let (monitor, typed) = makeFixingMonitor(ready: true)
+            monitor.isHoldingTyping = true
+            let space = try Self.keyDown(49, timestamp: 2_009)
+
+            // #when the space arrives
+            _ = monitor.handleObserverTap(type: .keyDown, event: space)
+            let delivered = monitor.handleAcceptTap(type: .keyDown, event: space)
+
+            // #then it is held for replay like any key, and no fix is typed into the running edit
+            XCTAssertNil(delivered)
+            XCTAssertEqual(typed(), 0)
+        }
+    }
+
+    /// A monitor without the permission to install taps, so asking for one installs nothing.
+    @MainActor
+    private func makeTaplessMonitor(wordInProgress: @escaping @MainActor () -> Bool) -> InputMonitor {
+        let monitor = InputMonitor(permissionProvider: { false }, suppressionController: InputSuppressionController())
+        Self.retainedMonitors.append(monitor)
+        monitor.onEvent = { _ in true }
+        monitor.fixInPlaceOfKey = FixInPlaceOfKey(mayComeAtNextKey: wordInProgress, isReady: { false }, type: { false })
+        return monitor
+    }
+
+    func test_wordBeingTyped_keepsTheConsumingTapWanted_forTheSpaceThatMayFollow() throws {
+        try runOnMainActor {
+            // #given a writer in the middle of a word that may be fixed at its space
+            let monitor = makeTaplessMonitor { true }
+
+            // #when a letter is heard
+            _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(34, timestamp: 3_001))
+
+            // #then the consuming tap is wanted, whether or not a panel is up
+            XCTAssertTrue(monitor.fixInterceptionActive)
+        }
+    }
+
+    func test_wordFinished_theTapIsNoLongerWantedForIt() throws {
+        try runOnMainActor {
+            // #given a word in progress
+            var inWord = true
+            let monitor = makeTaplessMonitor { inWord }
+            _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(34, timestamp: 3_002))
+
+            // #when the next key ends it
+            inWord = false
+            _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(49, timestamp: 3_003))
+
+            // #then nothing keeps the tap for spelling
+            XCTAssertFalse(monitor.fixInterceptionActive)
+        }
+    }
+
+    func test_keyInAnAppCotabbyLeavesAlone_dropsTheTapKeptForAWord() throws {
+        try runOnMainActor {
+            // #given a word in progress in one app
+            let monitor = makeTaplessMonitor { true }
+            _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(34, timestamp: 3_004))
+
+            // #when the next key is typed where Cotabby does not act
+            monitor.shouldProcessEventsProvider = { false }
+            _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(34, timestamp: 3_005))
+
+            // #then no consuming tap is kept waiting in that app
+            XCTAssertFalse(monitor.fixInterceptionActive)
+        }
+    }
+
     private static func keyDown(_ keyCode: CGKeyCode, timestamp: UInt64) throws -> CGEvent {
         let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true))
         event.timestamp = timestamp

@@ -192,6 +192,7 @@ targets:
       - Cotabby/Services/Spelling/WordIntentRefiner.swift
       - Cotabby/Services/Spelling/JevWordIntentClient.swift
       - Cotabby/Services/Spelling/PersonalCorrectionMemory.swift
+      - Cotabby/Services/Spelling/PersonalDataDisk.swift
       - Cotabby/Services/Spelling/PersonalVocabulary.swift
       - Cotabby/Support/Spelling/SymSpell.swift
       - Cotabby/Support/Spelling/SpellingCandidateRanker.swift

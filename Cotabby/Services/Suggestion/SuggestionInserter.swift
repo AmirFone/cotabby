@@ -178,6 +178,16 @@ final class SuggestionInserter {
             return false
         }
 
+        // An input method that composes (kana, pinyin, hangul) takes typed text into its own
+        // composition, the word of this edit included, so the letters deleted here would not be
+        // replaced by what the writer picked. `insert` has paste to fall back on; a delete and
+        // replace has nothing as safe, so the edit is not made.
+        guard !isComposingIMEActiveProvider() else {
+            lastErrorMessage = "An input method is composing."
+            CotabbyLogger.suggestion.debug("Replace refused: an input method is composing")
+            return false
+        }
+
         var events: [CGEvent] = []
         events.reserveCapacity(plan.backspaceCount * 2 + 2)
 
@@ -438,7 +448,10 @@ nonisolated enum SyntheticEventPoster {
     private static let queue = DispatchQueue(label: "com.cotabby.synthetic-events", qos: .userInteractive)
     private static let lock = NSLock()
     /// Guarded by `lock`: when the last queued key will have been posted.
-    nonisolated(unsafe) private static var drainedAt = DispatchTime.now()
+    /// Starts at zero, "long ago", and not at the moment this is first asked: nothing has been
+    /// posted yet then, and a first question answered with "keys were posted just now" made the
+    /// first edit after launch wait a tenth of a second for keys that never existed.
+    nonisolated(unsafe) private static var drainedAt = DispatchTime(uptimeNanoseconds: 0)
 
     private struct Batch: @unchecked Sendable {
         let events: [CGEvent]

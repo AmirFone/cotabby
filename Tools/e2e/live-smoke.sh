@@ -21,6 +21,7 @@
 #   E2E_ONLY=speed          only time fixes: misspelled words typed at E2E_PACE ms per key (default 45)
 #   E2E_ONLY=tornread       Backspace through long lines and count torn reads of the field (E2E_ROUNDS, default 4)
 #   E2E_ONLY=steady         the strip in a slow app, after a hyphen or slash, left alone, and in a field that changes its frame
+#   E2E_ONLY=autocorrect    slips typed into a view that has an autocorrect of its own, switched on
 #   E2E_ONLY=busy           Tab on the strip in an app that answers Accessibility slowly (E2E_ROUNDS, default 12;
 #                           E2E_SLOW_MS per query, default 30, about 100 ms per read of the field): counts Tabs
 #                           that reached the app and reports strip timing; then the same in an app that now
@@ -408,6 +409,37 @@ SLIPS
   echo "TIME  busy app: key to automatic fix, median $(printf '%s\n' "$fixes" | awk '{ v[NR] = $1 } END { if (NR) print v[int((NR + 1) / 2)] }') ms, slowest $(printf '%s\n' "$fixes" | tail -n 1) ms ($(printf '%s\n' "$fixes" | grep -c .) fixes)"
   check "busy app: every slip is fixed, once, and the words after it stand" "$slips" "$fixed"
   host_command "slow 0"; host_command "late 0"; sleep 0.3
+}
+
+# Slips typed into a view whose own autocorrect is on (a chat app's, a browser editor's). Two
+# autocorrects on one word is where a letter was left in front of a fix (`tthe`): the app changed
+# the word at the Space, and Cotabby's first Backspace took the app's change back instead of
+# deleting a letter. Cotabby now keeps the Space from the app and types the fix in its place, so
+# the app never sees the slip finished. Every slip must end as its fix, once, with the words
+# typed after it intact. Reported with it: whether the view's autocorrect acted on a word typed
+# with no key at all (if it did not, this Mac shows nothing about the race), and how many of the
+# fixes were typed in place of the Space.
+autocorrect_cases() {
+  local fixed=0 slips=0 line expected probe
+  host_command "autocorrect on"; sleep 0.3
+  clear_doc; host_command "self-type teh "; sleep 1.5
+  probe=$(doc)
+  echo "INFO  host autocorrect: a word the view typed into itself, [teh ], became [$probe]"
+  mark
+  while IFS='|' read -r line expected; do
+    slips=$((slips + 1))
+    clear_doc; type_text "$line"
+    wait_doc "$expected" 40; sleep 0.8
+    if [ "$(doc)" = "$expected" ]; then fixed=$((fixed + 1)); else echo "INFO  host autocorrect: [$line] became [$(doc)]"; fi
+  done <<'SLIPS'
+I think teh plan is fine |I think the plan is fine 
+it broke becuase of that |It broke because of that 
+we got it wich is good |We got it which is good 
+I will chekc it now |I will check it now 
+SLIPS
+  echo "TIME  host autocorrect: fixes typed in place of the Space: $(since_mark | grep -c "decided (in place of the space)") of $slips"
+  check "host autocorrect: every slip is fixed, once, and the words after it stand" "$slips" "$fixed"
+  host_command "autocorrect off"; sleep 0.3
 }
 
 # Tab on the strip in an app that now and then does not answer a read at all. Cotabby gives a
@@ -874,6 +906,11 @@ if [ "${E2E_ONLY:-}" = busy ]; then
   echo "$pass passed, $fail failed  (log: $LOG)"; [ $fail -eq 0 ]; exit
 fi
 
+if [ "${E2E_ONLY:-}" = autocorrect ]; then
+  autocorrect_cases
+  echo "$pass passed, $fail failed  (log: $LOG)"; [ $fail -eq 0 ]; exit
+fi
+
 if [ "${E2E_ONLY:-}" = steady ]; then
   steady_cases
   echo "$pass passed, $fail failed  (log: $LOG)"; [ $fail -eq 0 ]; exit
@@ -968,6 +1005,7 @@ steady_cases
 # Six rounds in the full run; E2E_ONLY=busy runs twelve.
 E2E_ROUNDS="${E2E_ROUNDS:-6}" E2E_SLOW_MS="${E2E_SLOW_MS:-30}" busy_cases
 E2E_ROUNDS="${E2E_ROUNDS:-6}" stall_cases
+autocorrect_cases
 tense_cases
 model_cases
 toggle_cases

@@ -536,6 +536,7 @@ final class CotabbyAppEnvironment {
             isEnabled: {
                 let snapshot = suggestionSettings.snapshot
                 return snapshot.isSentenceCheckEnabled && snapshot.usesCloudEndpoint && snapshot.isGloballyEnabled
+                    && snapshot.suppressCompletionsOnTypo
             },
             knownTerms: {
                 let notes = suggestionSettings.extendedContext.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -556,7 +557,10 @@ final class CotabbyAppEnvironment {
             // proofreading, so the local second look could not be switched off at all.
             isLocalEnabled: {
                 let snapshot = suggestionSettings.snapshot
-                return snapshot.isGloballyEnabled && snapshot.isSentenceCheckEnabled
+                // With Hide Suggestions on Typo off, the Writing pane hides every correction
+                // setting, and the ones under it keep their stored values: the second look went
+                // on fixing sentences with no switch left on screen to stop it.
+                return snapshot.isGloballyEnabled && snapshot.isSentenceCheckEnabled && snapshot.suppressCompletionsOnTypo
                     && (snapshot.offerTypoCorrections || snapshot.automaticallyFixTypos)
             },
             appliesLocalFixes: { suggestionSettings.snapshot.automaticallyFixTypos }
@@ -652,6 +656,17 @@ final class CotabbyAppEnvironment {
         suggestionCoordinator.onSpellingDecision = { trainingLog.noteDecision($0) }
         suggestionCoordinator.onTrainingNote = { trainingLog.note($0) }
         inputMonitor.onTapDisabled = { [weak suggestionCoordinator] in suggestionCoordinator?.noteTapSwitchedOff($0) }
+        // A fix decided at the Space is typed in place of that Space (see
+        // `SuggestionCoordinator.routeFixFromKeys`). Not while an input method is composing:
+        // there the Space belongs to the composition.
+        suggestionCoordinator.canTakeKeyForFix = { [weak inputMonitor, weak keyboardInputSourceMonitor] in
+            inputMonitor?.isConsumingTapInstalled == true && keyboardInputSourceMonitor?.isComposingIMEActive != true
+        }
+        inputMonitor.fixInPlaceOfKey = FixInPlaceOfKey(
+            mayComeAtNextKey: { [weak suggestionCoordinator] in suggestionCoordinator?.isWordInProgressForFix ?? false },
+            isReady: { [weak suggestionCoordinator] in suggestionCoordinator?.fixInPlaceOfLastKey != nil },
+            type: { [weak suggestionCoordinator] in suggestionCoordinator?.typeFixInPlaceOfKey() ?? false }
+        )
         suggestionCoordinator.onSentencePass = { trainingLog.noteSentencePass($0, words: $1) }
         trainingLog.session = {
             .session(
@@ -670,6 +685,11 @@ final class CotabbyAppEnvironment {
         wordPredictionController.onCommitted = { [weak suggestionCoordinator] in
             qualityMetricsStore.recordWordPredictionPicked()
             suggestionCoordinator?.schedulePredictionAfterHostPublishDelay()
+        }
+        let notePointerDownElsewhere = inputMonitor.onPointerDown
+        inputMonitor.onPointerDown = { [weak wordPredictionController] point in
+            notePointerDownElsewhere?(point)
+            wordPredictionController?.notePointerDown()
         }
         wordPredictionController.onHeldKeyReleased = { [weak suggestionCoordinator] in
             suggestionCoordinator?.schedulePredictionAfterHostPublishDelay()

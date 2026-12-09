@@ -311,7 +311,7 @@ nonisolated enum NextWordPredictor {
     /// The list as it is shown: recased for where the word will land. Nil for an empty list.
     ///
     /// - Parameters:
-    ///   - usualCapitals: `Sources.usualCapitals`, by which `isShouting` tells words always written
+    ///   - usualCapitals: `Sources.usualCapitals`, by which `capitalsInUse` tells words always written
     ///     in capitals from caps lock. Not `display`: that also knows what this text wrote in
     ///     capitals, which in a shouted text is every word.
     ///   - display: the writer's own spelling of a word found in the text (`Priyanka`, `ETL`),
@@ -329,7 +329,7 @@ nonisolated enum NextWordPredictor {
         }
         guard !words.isEmpty else { return nil }
         let atSentenceStart = parsed.context.last == NextWordModel.sentenceStart
-        let shouting = isShouting(textBefore, typedPrefix: parsed.prefix, usualCapitals: usualCapitals)
+        let capitals = capitalsInUse(textBefore, typedPrefix: parsed.prefix, usualCapitals: usualCapitals)
         // The word typed in full, offered back, is shown exactly as typed: its capitals, its
         // apostrophe. Respelled from the text (`Will`, a name the text uses) or the lists, a pick
         // of it would turn `I will` into `I Will`; as typed, the pick only adds the space.
@@ -338,7 +338,7 @@ nonisolated enum NextWordPredictor {
             prefix: parsed.prefix,
             words: words.map {
                 guard $0 != typed else { return parsed.prefix }
-                return recase(display($0) ?? $0, typedPrefix: parsed.prefix, atSentenceStart: atSentenceStart, shouting: shouting)
+                return recase(display($0) ?? $0, typedPrefix: parsed.prefix, atSentenceStart: atSentenceStart, capitals: capitals)
             }
         )
     }
@@ -722,7 +722,7 @@ nonisolated enum NextWordPredictor {
     /// Capitals typed in the current word that are caps lock on their own. Two are not: that is
     /// Shift held one letter too long (`THe`, see `CaseSlip`).
     private static let capitalsTypedThatShout = 3
-    /// How many finished words in capitals `isShouting` asks for, and the most it reads to find
+    /// How many finished words in capitals `wordsBeforeAreInCapitals` asks for, and the most it reads to find
     /// them (one-letter capitals are read and passed over).
     private static let wordsInCapitalsThatShout = 2...3
     private static let wordsReadForShouting = 6
@@ -742,10 +742,27 @@ nonisolated enum NextWordPredictor {
     ///   after a lowercase word (`the REST API `). A capital standing alone (`I`, `A`, the letters
     ///   of `U.S.`) is a capital in any sentence, so it is passed over. And words that are always
     ///   written in capitals (`JSON API `) say nothing about caps lock when they are all there is.
-    private static func isShouting(_ textBefore: String, typedPrefix: String, usualCapitals: (String) -> String?) -> Bool {
+    ///
+    /// The two kinds of evidence are told apart in the answer. Words in capitals before the caret
+    /// are caps lock, and everything is completed in capitals. Three capitals typed with nothing
+    /// in capitals before them may as well be an acronym the writer is about to make plural
+    /// (`SDK`, then `s`): the acronym with an `s` is offered that way, as `SDKs`, and no longer as
+    /// `SDKS`. Every other word is still completed in capitals (`BEC` → `BECAUSE`).
+    private static func capitalsInUse(_ textBefore: String, typedPrefix: String, usualCapitals: (String) -> String?) -> CapitalsInUse {
         let typed = typedPrefix.filter(\.isLetter)
-        guard typed == typed.uppercased() else { return false }
-        if typed.count >= capitalsTypedThatShout { return true }
+        guard typed == typed.uppercased() else { return .none }
+        if wordsBeforeAreInCapitals(textBefore, typedPrefix: typedPrefix, usualCapitals: usualCapitals) { return .capsLock }
+        return typed.count >= capitalsTypedThatShout ? .typedOnly : .none
+    }
+
+    private enum CapitalsInUse {
+        case none
+        /// Three or more capitals in the word being typed, and no caps lock before it.
+        case typedOnly
+        case capsLock
+    }
+
+    private static func wordsBeforeAreInCapitals(_ textBefore: String, typedPrefix: String, usualCapitals: (String) -> String?) -> Bool {
         let body = textBefore.dropLast(typedPrefix.count)
         let isWordCharacter: (Character) -> Bool = { $0.isLetter || $0 == "'" }
         // Read from the end, a word at a time: this runs on every key, and splitting the whole
@@ -785,8 +802,9 @@ nonisolated enum NextWordPredictor {
         return words.reversed()
     }
 
-    private static func recase(_ word: String, typedPrefix: String, atSentenceStart: Bool, shouting: Bool) -> String {
-        if shouting { return word.uppercased() }
+    private static func recase(_ word: String, typedPrefix: String, atSentenceStart: Bool, capitals: CapitalsInUse) -> String {
+        if capitals == .typedOnly, word.lowercased() == typedPrefix.lowercased() + "s" { return typedPrefix + "s" }
+        if capitals != .none { return word.uppercased() }
         if word == "i" || word.hasPrefix("i'") { return "I" + word.dropFirst() }
         let capitalize = atSentenceStart && typedPrefix.isEmpty || typedPrefix.first?.isUppercase == true
         return capitalize ? word.prefix(1).uppercased() + word.dropFirst() : word

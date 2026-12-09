@@ -105,7 +105,7 @@ final class PersonalVocabulary {
     func reset() {
         uses = [:]
         byLowercase = [:]
-        if let fileURL { try? FileManager.default.removeItem(at: fileURL) }
+        if let fileURL { PersonalDataDisk.remove(fileURL) }
     }
 
     private func rebuildIndex() {
@@ -122,13 +122,10 @@ final class PersonalVocabulary {
         byLowercase = index
     }
 
+    /// Called on every finished sentence and every Return that taught a word, so the file is
+    /// written off the main thread (`PersonalDataDisk`).
     private func save() {
-        guard let fileURL, let data = try? JSONEncoder().encode(uses) else { return }
-        do {
-            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: fileURL, options: .atomic)
-        } catch {
-            CotabbyLogger.app.error("Could not save personal words: \(error.localizedDescription)")
-        }
+        guard let fileURL else { return }
+        PersonalDataDisk.write(uses, to: fileURL, what: "personal words")
     }
 }

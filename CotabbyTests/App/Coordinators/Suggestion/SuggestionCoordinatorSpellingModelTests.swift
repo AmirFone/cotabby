@@ -736,6 +736,34 @@ final class SuggestionCoordinatorSpellingModelTests: XCTestCase {
         XCTAssertNil(appliedFix(decision))
     }
 
+    func test_capitalizedWordInsideASentence_spelledLikeAKnownSlip_isNotChangedWithoutAsking() throws {
+        // #given a brand name whose letters are a key of the certain-misspellings table
+        let text = "We bought a Shure "
+        let rig = try makeRig(text: text)
+
+        // #when it is typed with its capital inside a sentence
+        let decision = gateDecision(for: text, in: rig)
+
+        // #then it is a name first: nothing is typed for the writer
+        XCTAssertNil(appliedFix(decision))
+    }
+
+    func test_sameLettersInLowercase_areStillFixedForTheWriter() throws {
+        let text = "I am not shure "
+        let rig = try makeRig(text: text)
+
+        XCTAssertEqual(appliedFix(gateDecision(for: text, in: rig)), "sure")
+    }
+
+    func test_capitalizedKnownSlipThatStartsItsLine_isStillFixed() throws {
+        // #given a second line of a message whose first line has no full stop
+        let text = "see the list below\nWat "
+        let rig = try makeRig(text: text)
+
+        // #then the capital is the line's, and the slip is fixed as at the start of a sentence
+        XCTAssertEqual(appliedFix(gateDecision(for: text, in: rig)), "What")
+    }
+
     func test_habit_isStillAppliedToTheSameSlipAtTheStartOfASentence() throws {
         // #given the same writer
 
@@ -1173,6 +1201,292 @@ final class SuggestionCoordinatorSpellingModelTests: XCTestCase {
 
         // #then nothing is typed blind: the read is waited for, as before
         XCTAssertTrue(rig.inserter.replacements.isEmpty)
+    }
+
+    // MARK: - A fix typed in place of the Space
+
+    /// A field that reads `I saw teh`, the keys agreeing, and a tap that can keep the Space.
+    private func makeTakingRig() throws -> (rig: CoordinatorRig, strip: StripRecorder) {
+        let rig = try makeRig(text: "I saw teh")
+        let strip = StripRecorder()
+        strip.textTheKeysLeft = "I saw teh"
+        strip.showsTheKeyAlready = false
+        rig.coordinator.wordPredictionPresenter = strip
+        rig.coordinator.canTakeKeyForFix = { true }
+        return (rig, strip)
+    }
+
+    func test_spaceThatCanBeKept_armsTheFix_andTypesNothingYet() throws {
+        // #given a slip, and a tap that can keep a key from the app
+        let (rig, strip) = try makeTakingRig()
+
+        // #when the space that finishes the slip is heard
+        pressSpace(in: rig, strip: strip)
+
+        // #then the fix waits for the tap to hand over that very key
+        XCTAssertEqual(rig.coordinator.fixInPlaceOfLastKey?.text, "I saw teh ")
+        XCTAssertTrue(rig.inserter.replacements.isEmpty)
+    }
+
+    func test_fixInPlaceOfTheSpace_deletesTheWordOnly_andTypesTheSpaceItself() throws {
+        // #given a fix armed for the space
+        let (rig, strip) = try makeTakingRig()
+        pressSpace(in: rig, strip: strip)
+
+        // #when the tap asks whether the space is Cotabby's
+        let taken = rig.coordinator.typeFixInPlaceOfKey()
+
+        // #then it is: three backspaces for `teh` (the space never reached the app) and `the `
+        XCTAssertTrue(taken)
+        XCTAssertEqual(rig.inserter.replacements.first?.deleteCount, 3)
+        XCTAssertEqual(rig.inserter.replacements.first?.text, "the ")
+    }
+
+    func test_fixInPlaceOfTheSpace_tellsTheStripTheTextItLeaves() throws {
+        let (rig, strip) = try makeTakingRig()
+        pressSpace(in: rig, strip: strip)
+
+        _ = rig.coordinator.typeFixInPlaceOfKey()
+
+        XCTAssertEqual(strip.fixesNoted, ["I saw the "])
+    }
+
+    func test_fixInPlaceOfTheSpace_isAskedForOnce() throws {
+        // #given a fix typed in place of the space
+        let (rig, strip) = try makeTakingRig()
+        pressSpace(in: rig, strip: strip)
+        XCTAssertTrue(rig.coordinator.typeFixInPlaceOfKey())
+
+        // #when the tap asks again
+        let takenAgain = rig.coordinator.typeFixInPlaceOfKey()
+
+        // #then nothing more is typed and no second key is kept
+        XCTAssertFalse(takenAgain)
+        XCTAssertEqual(rig.inserter.replacements.count, 1)
+    }
+
+    func test_fixInPlaceOfTheSpace_isNotedAsItsOwnRoute() throws {
+        let (rig, strip) = try makeTakingRig()
+        let notes = TrainingNoteBox()
+        rig.coordinator.onTrainingNote = { notes.notes.append($0) }
+        pressSpace(in: rig, strip: strip)
+
+        _ = rig.coordinator.typeFixInPlaceOfKey()
+
+        XCTAssertEqual(notes.notes.first { $0.kind == "fixRoute" }?.how, "atKey")
+    }
+
+    func test_noTapToKeepTheKey_nothingIsArmed_andTheSpaceIsNotTaken() throws {
+        // #given the same slip with no consuming tap installed
+        let (rig, strip) = try makeTakingRig()
+        rig.coordinator.canTakeKeyForFix = { false }
+
+        // #when the space is heard and the tap, were there one, asked
+        pressSpace(in: rig, strip: strip)
+        let taken = rig.coordinator.typeFixInPlaceOfKey()
+
+        // #then the space is the app's and the fix waits for the read, as before
+        XCTAssertNil(rig.coordinator.fixInPlaceOfLastKey)
+        XCTAssertFalse(taken)
+        XCTAssertTrue(rig.inserter.replacements.isEmpty)
+    }
+
+    func test_wordSpelledRight_armsNothing() throws {
+        let rig = try makeRig(text: "I saw the")
+        let strip = StripRecorder()
+        strip.textTheKeysLeft = "I saw the"
+        strip.showsTheKeyAlready = false
+        rig.coordinator.wordPredictionPresenter = strip
+        rig.coordinator.canTakeKeyForFix = { true }
+
+        pressSpace(in: rig, strip: strip)
+
+        XCTAssertNil(rig.coordinator.fixInPlaceOfLastKey)
+        XCTAssertFalse(rig.coordinator.typeFixInPlaceOfKey())
+    }
+
+    func test_nextKeyHeard_disarmsTheFix() throws {
+        // #given a fix armed for the space, whose tap turn never came
+        let (rig, strip) = try makeTakingRig()
+        pressSpace(in: rig, strip: strip)
+
+        // #when the next key is heard
+        _ = rig.coordinator.handleInputEvent(CapturedInputEvent(kind: .textMutation, keyCode: 45, characters: "n", flags: []))
+
+        // #then that key is not taken for the fix of the word before it
+        XCTAssertFalse(rig.coordinator.typeFixInPlaceOfKey())
+        XCTAssertTrue(rig.inserter.replacements.isEmpty)
+    }
+
+    func test_keysMovedOnSinceTheSpace_theSpaceIsNotTaken() throws {
+        // #given a fix armed for the space, and a key since that the coordinator was not told of
+        let (rig, strip) = try makeTakingRig()
+        pressSpace(in: rig, strip: strip)
+        strip.textTheKeysLeft = "I saw teh n"
+
+        // #when the tap asks
+        let taken = rig.coordinator.typeFixInPlaceOfKey()
+
+        // #then the fix is not typed over text it was not planned for
+        XCTAssertFalse(taken)
+        XCTAssertTrue(rig.inserter.replacements.isEmpty)
+    }
+
+    func test_keysThatCouldNotBeSent_leaveTheSpaceToTheApp() throws {
+        // #given a fix armed for the space, and keys that cannot be posted
+        let (rig, strip) = try makeTakingRig()
+        rig.inserter.shouldInsert = false
+        pressSpace(in: rig, strip: strip)
+
+        // #when the tap asks
+        let taken = rig.coordinator.typeFixInPlaceOfKey()
+
+        // #then the space is not kept: a word left unfixed, never a space lost
+        XCTAssertFalse(taken)
+    }
+
+    func test_letterOfAWord_saysAFixMayComeAtTheNextKey() throws {
+        // #given a writer in a field where slips are fixed for them
+        let rig = try makeRig(text: "I saw te")
+
+        // #when a letter is heard
+        _ = rig.coordinator.handleInputEvent(CapturedInputEvent(kind: .textMutation, keyCode: 4, characters: "h", flags: []))
+
+        // #then the tap is asked to stay for the space that may follow
+        XCTAssertTrue(rig.coordinator.isWordInProgressForFix)
+    }
+
+    func test_spaceOrMark_saysNoFixIsComingAfterIt() throws {
+        let rig = try makeRig(text: "I saw the")
+        _ = rig.coordinator.handleInputEvent(CapturedInputEvent(kind: .textMutation, keyCode: 4, characters: "n", flags: []))
+
+        _ = rig.coordinator.handleInputEvent(CapturedInputEvent(kind: .textMutation, keyCode: 49, characters: " ", flags: []))
+
+        XCTAssertFalse(rig.coordinator.isWordInProgressForFix)
+    }
+
+    func test_arrowKeyAfterALetter_saysNoFixIsComing() throws {
+        let rig = try makeRig(text: "I saw te")
+        _ = rig.coordinator.handleInputEvent(CapturedInputEvent(kind: .textMutation, keyCode: 4, characters: "h", flags: []))
+
+        _ = rig.coordinator.handleInputEvent(CapturedInputEvent(kind: .navigation, keyCode: 123, characters: "", flags: []))
+
+        XCTAssertFalse(rig.coordinator.isWordInProgressForFix)
+    }
+
+    func test_fixDeletedAndTheWordTypedAgain_beforeTheAppShowedTheFix_isNotFixedASecondTime() throws {
+        // #given a fix typed in place of the space, in a field that has not shown it yet
+        let (rig, strip) = try makeTakingRig()
+        pressSpace(in: rig, strip: strip)
+        XCTAssertTrue(rig.coordinator.typeFixInPlaceOfKey())
+
+        // #when the writer deletes the fix and types their word and the space again
+        strip.textTheKeysLeft = "I saw teh"
+        pressSpace(in: rig, strip: strip)
+        let takenAgain = rig.coordinator.typeFixInPlaceOfKey()
+
+        // #then the word is theirs: the space goes to the app and nothing more is typed
+        XCTAssertFalse(takenAgain)
+        XCTAssertEqual(rig.inserter.replacements.count, 1)
+    }
+
+    func test_repeatOfAHeldKey_startsNoReadOfTheField() async throws {
+        // #given a field and a letter held down
+        let rig = try makeRig(text: "I saw te")
+        var held = CapturedInputEvent(kind: .textMutation, keyCode: 4, characters: "h", flags: [])
+        held.isRepeat = true
+
+        // #when its repeats are heard
+        for _ in 0..<5 { _ = rig.coordinator.handleInputEvent(held) }
+        try await Task.sleep(nanoseconds: 120_000_000)
+
+        // #then none of them started the wait for the field, which reads it on the main thread
+        XCTAssertEqual(rig.focusProvider.refreshCount, 0)
+        XCTAssertFalse(rig.coordinator.isWordInProgressForFix)
+    }
+
+    func test_keyThatIsNotARepeat_stillReadsTheField() async throws {
+        let rig = try makeRig(text: "I saw te")
+
+        _ = rig.coordinator.handleInputEvent(CapturedInputEvent(kind: .textMutation, keyCode: 4, characters: "h", flags: []))
+        await waitUntil("The field was never read after the key") { rig.focusProvider.refreshCount > 0 }
+    }
+
+    func test_pastedTextEndingInASlip_isNotFixed() async throws {
+        // #given a field, and text pasted into it whose last word is a slip
+        let rig = try makeRig(text: "Notes: ")
+        _ = rig.coordinator.handleInputEvent(
+            CapturedInputEvent(kind: .shortcutMutation, keyCode: 9, characters: "", flags: .maskCommand)
+        )
+        setText("Notes: I saw teh ", in: rig)
+
+        // #when the field shows it
+        try await Task.sleep(nanoseconds: 300_000_000)
+
+        // #then nobody typed that word, and it is left as it was pasted
+        XCTAssertTrue(rig.inserter.replacements.isEmpty)
+    }
+
+    func test_typedSpaceAfterASlip_isStillFixedWhenTheFieldShowsIt() async throws {
+        // #given the same text arriving because the writer typed its last key
+        let rig = try makeRig(text: "Notes: I saw teh")
+        _ = rig.coordinator.handleInputEvent(CapturedInputEvent(kind: .textMutation, keyCode: 49, characters: " ", flags: []))
+        setText("Notes: I saw teh ", in: rig)
+
+        // #then the slip is fixed
+        await waitUntil("The typed slip was never fixed") { !rig.inserter.replacements.isEmpty }
+    }
+
+    func test_spaceWithOptionHeld_isNotTaken() throws {
+        let (rig, strip) = try makeTakingRig()
+
+        _ = rig.coordinator.handleInputEvent(
+            CapturedInputEvent(kind: .textMutation, keyCode: 49, characters: " ", flags: [.maskAlternate])
+        )
+        strip.textTheKeysLeft = "I saw teh "
+
+        XCTAssertNil(rig.coordinator.fixInPlaceOfLastKey)
+    }
+
+    func test_spaceHeldDown_isNotTaken() throws {
+        let (rig, strip) = try makeTakingRig()
+        var repeated = CapturedInputEvent(kind: .textMutation, keyCode: 49, characters: " ", flags: [])
+        repeated.isRepeat = true
+
+        _ = rig.coordinator.handleInputEvent(repeated)
+        strip.textTheKeysLeft = "I saw teh "
+
+        XCTAssertNil(rig.coordinator.fixInPlaceOfLastKey)
+    }
+
+    func test_lateAppWithATap_isNotFixedBlindAsWell() async throws {
+        // #given a late app, where the fix used to be typed from the keys a turn later
+        let (rig, strip) = try makeLateRig()
+        rig.coordinator.canTakeKeyForFix = { true }
+
+        // #when the space is heard and a few turns of the run loop pass
+        pressSpace(in: rig, strip: strip)
+        try await Task.sleep(nanoseconds: 100_000_000)
+
+        // #then only the armed fix exists: two routes typing one fix would double it
+        XCTAssertTrue(rig.inserter.replacements.isEmpty)
+        XCTAssertTrue(rig.coordinator.typeFixInPlaceOfKey())
+        XCTAssertEqual(rig.inserter.replacements.first?.deleteCount, 3)
+    }
+
+    func test_fixInPlaceOfTheSpace_theWordReadWithoutItsSpaceAfterwards_isNotFixedAgain() async throws {
+        // #given a slip fixed in place of the space
+        let (rig, strip) = try makeTakingRig()
+        pressSpace(in: rig, strip: strip)
+        XCTAssertTrue(rig.coordinator.typeFixInPlaceOfKey())
+
+        // #when the fixed text is read back and acted on
+        setText("I saw the ", in: rig)
+        scheduleCycleForTypedText(in: rig)
+        try await Task.sleep(nanoseconds: 300_000_000)
+
+        // #then nothing more is typed
+        XCTAssertEqual(rig.inserter.replacements.count, 1)
     }
 
     func test_lateApp_keysTheStripCannotVouchFor_typeNoFix() async throws {

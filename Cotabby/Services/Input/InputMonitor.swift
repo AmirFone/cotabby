@@ -43,6 +43,21 @@ enum InputMonitorAcceptTapDecision: Equatable {
     case consume
 }
 
+/// Spelling's claim on the Space that finishes a misspelled word, as three questions the monitor
+/// asks the coordinator. With them the fix is typed in place of the Space: the app never holds
+/// the misspelled word with a space after it, so its own autocorrect has nothing to change while
+/// Cotabby's Backspaces are on their way.
+struct FixInPlaceOfKey {
+    /// Asked after every key heard: is a word being typed that may be fixed at the Space after
+    /// it? While it is, the consuming tap stays installed, so it is there when that Space comes.
+    var mayComeAtNextKey: @MainActor () -> Bool
+    /// Asked right after a key has been heard: can a fix be typed in place of this key?
+    var isReady: @MainActor () -> Bool
+    /// Called by the consuming tap for that same key, when no panel wanted it. Types the fix,
+    /// space included, and returns true; the key is then kept from the app.
+    var type: @MainActor () -> Bool
+}
+
 /// Installs two taps:
 /// - A steady-state `.listenOnly` observer at the head of the chain. Listen-only taps do not gate
 ///   event delivery on the callback's return, so a slow main actor cannot stall input in unrelated
@@ -78,6 +93,21 @@ final class InputMonitor {
     /// to its normal accept-key logic. The decision is computed by the observer pass for the same
     /// event, so this closure is a fast, side-effect-free read.
     var emojiCaptureKeyDecider: (@MainActor (InputMonitorKeyEvent) -> InputMonitorAcceptTapDecision)?
+
+    /// See `FixInPlaceOfKey`. Hearing a key and deciding its fate can be two callbacks (see
+    /// `observeKeyDown`), and "ready" has to be about the same key that is then taken, so the
+    /// answer is kept with the key's timestamp in `keyWithFixReady`.
+    var fixInPlaceOfKey: FixInPlaceOfKey?
+    private var keyWithFixReady: CGEventTimestamp?
+    /// The third reason to keep the consuming tap installed, next to a visible suggestion and
+    /// an open panel: a word is being typed whose Space may be taken for a fix. Without it the
+    /// tap was only there while a panel happened to be up, which in an app that is slow to
+    /// report text (where the strip shows least) is rarely.
+    /// Readable from tests, which have no real tap to look at.
+    private(set) var fixInterceptionActive = false
+
+    /// True while the tap that can keep a key from the app is installed.
+    var isConsumingTapInstalled: Bool { acceptTap != nil }
 
     /// Reads the current word-accept binding atomically at event time.
     var acceptanceBindingProvider: @MainActor () -> (keyCode: CGKeyCode, modifiers: ShortcutModifierMask) = {
@@ -265,12 +295,24 @@ final class InputMonitor {
         updateAcceptTapState()
     }
 
+    private func setFixInterceptionActive(_ active: Bool) {
+        guard fixInterceptionActive != active else { return }
+        fixInterceptionActive = active
+        updateAcceptTapState()
+    }
+
+    /// Whether anything wants the consuming tap installed right now.
+    private var wantsConsumingTap: Bool {
+        permissionProvider()
+            && (suggestionInterceptionActive || captureInterceptionActive || isHoldingTyping || fixInterceptionActive)
+    }
+
     /// Installs the active tap when either reason wants it and tears it down otherwise. Recomputes
     /// accept-key ownership: only a visible suggestion claims the accept key at the observer layer.
     /// When the tap exists solely for emoji capture, the observer must keep routing the accept key
     /// (Tab) to the coordinator so the emoji controller — not the suggestion accept path — acts on it.
     private func updateAcceptTapState() {
-        let wantsTap = permissionProvider() && (suggestionInterceptionActive || captureInterceptionActive || isHoldingTyping)
+        let wantsTap = wantsConsumingTap
         // Only a visible suggestion claims the accept key at the observer layer. When the tap exists
         // solely for emoji capture, the observer must keep routing the accept key (Tab) to the
         // coordinator so the emoji controller — not the suggestion accept path — acts on it. Setting
@@ -298,9 +340,7 @@ final class InputMonitor {
         )
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
-            let stillWanted = self.permissionProvider()
-                && (self.suggestionInterceptionActive || self.captureInterceptionActive || self.isHoldingTyping)
-            guard !stillWanted else { return }
+            guard !self.wantsConsumingTap else { return }
             let keyboardQuiet = ProcessInfo.processInfo.systemUptime - self.lastKeyDownUptime >= Self.acceptTapIdleTeardownSeconds
             guard SyntheticEventPoster.secondsUntilDrained == 0, keyboardQuiet else {
                 self.scheduleAcceptTapTeardown()
@@ -684,6 +724,8 @@ final class InputMonitor {
         // current app. Even though this tap is listen-only, classification still does work
         // on the main actor that we should skip when nothing will use the result.
         guard shouldProcessEventsProvider() else {
+            // Cotabby does nothing in this app: no tap is kept waiting for a Space here.
+            setFixInterceptionActive(false)
             return
         }
 
@@ -694,7 +736,10 @@ final class InputMonitor {
         )
         keyEvent.heardAfterMilliseconds = Self.millisecondsWaited(since: event.timestamp)
         keyEvent.isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-        guard routeObserverKeyDown(keyEvent) != nil, let emojiCaptureKeyDecider else { return }
+        let heard = routeObserverKeyDown(keyEvent)
+        keyWithFixReady = fixInPlaceOfKey?.isReady() == true ? event.timestamp : nil
+        setFixInterceptionActive(fixInPlaceOfKey?.mayComeAtNextKey() == true)
+        guard heard != nil, let emojiCaptureKeyDecider else { return }
         // The panels have just heard the key, so whether one of them takes it from the app is
         // asked now, in the same turn, and kept for the consuming tap. Asked later, at that
         // tap's own turn, the answer could be gone: a panel that claimed Tab and then came down
@@ -774,20 +819,37 @@ final class InputMonitor {
             guard shouldProcessEventsProvider() else {
                 return Unmanaged.passUnretained(event)
             }
-
-            let keyEvent = InputMonitorKeyEvent(keyCode: keyCode(from: event), flags: event.flags)
-            let decided = captureDecision.flatMap { $0.timestamp == event.timestamp ? $0.decision : nil }
-            captureDecision = nil
-            switch resolveAcceptKeyDown(keyEvent, captureDecision: decided) {
-            case .consume:
-                return nil
-            case .notHandled, .passThrough:
-                return Unmanaged.passUnretained(event)
-            }
+            return isTakenFromTheApp(event) ? nil : Unmanaged.passUnretained(event)
 
         default:
             return Unmanaged.passUnretained(event)
         }
+    }
+
+    /// Whether a key-down the app's handlers have heard is kept from the host: a panel took it,
+    /// the accept logic took it, or a spelling fix is typed in its place. In that order, so a
+    /// fix is only ever typed for a key nothing else wanted.
+    private func isTakenFromTheApp(_ event: CGEvent) -> Bool {
+        let keyEvent = InputMonitorKeyEvent(keyCode: keyCode(from: event), flags: event.flags)
+        let decided = captureDecision.flatMap { $0.timestamp == event.timestamp ? $0.decision : nil }
+        captureDecision = nil
+        switch resolveAcceptKeyDown(keyEvent, captureDecision: decided) {
+        case .consume:
+            return true
+        case .notHandled:
+            return typesFixInPlace(ofKeyAt: event.timestamp)
+        case .passThrough:
+            return false
+        }
+    }
+
+    /// The last step for a key no panel took: if a spelling fix was ready in place of exactly
+    /// this key, it is typed now and the key is Cotabby's (`fixInPlaceOfKey`). Internal so
+    /// tests can drive it without a CoreGraphics event.
+    func typesFixInPlace(ofKeyAt timestamp: CGEventTimestamp) -> Bool {
+        guard keyWithFixReady == timestamp else { return false }
+        keyWithFixReady = nil
+        return fixInPlaceOfKey?.type() == true
     }
 
     /// Testable resolution of a keydown at the active tap: the emoji decider wins while a capture is

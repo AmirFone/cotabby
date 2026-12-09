@@ -32,7 +32,7 @@ enum TypoGate {
     struct Settings {
         let suppressCompletionsOnTypo: Bool
         let offerTypoCorrections: Bool
-        let automaticallyFixTypos: Bool
+        var automaticallyFixTypos: Bool
         /// Auto-apply needs a top score at least this high...
         var autoApplyMinimumScore = Settings.baseAutoApplyMinimumScore
         /// ...and at least this far ahead of the runner-up, so "wich" (which/with) never auto-fixes.

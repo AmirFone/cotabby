@@ -227,11 +227,21 @@ final class WordLanguageModelService {
         return latest?.key != context.key
     }
 
+    /// The text whose answer was asked for last and has not come back.
+    private var answerOnItsWay: LanguageModelContext.Key?
+
     private func request(_ key: LanguageModelContext.Key) {
         // The worker drops an exact pass that is still waiting when a new text is asked about, so
         // that pass will never report back.
         refinementAsked = nil
         refinementDeclined = nil
+        // The strip asks again for the same text while the answer is being worked out (when its
+        // wait for the model runs out, and on every redraw). Each of those used to queue the
+        // same pass once more behind the one running, and the writer's next key then waited
+        // for a pass nobody needed: on a slow Mac that is the difference between the model's
+        // order arriving inside the strip's wait and the words swapping after they are drawn.
+        guard key != answerOnItsWay else { return }
+        answerOnItsWay = key
         worker.request(.answer(key)) { [weak self] in self?.accept($0) }
     }
 
@@ -261,6 +271,7 @@ final class WordLanguageModelService {
 
     private func accept(_ scores: LanguageModelScores?) {
         isAnswering = scores != nil
+        if scores == nil || scores?.key == answerOnItsWay { answerOnItsWay = nil }
         guard let scores else { return }
         // The same answer the look-ahead already gave the strip: nothing new to draw.
         if let latest, latest.key == scores.key, awaited == scores.key { return }

@@ -68,10 +68,13 @@ final class PersonalVocabularyTests: XCTestCase {
         let vocabulary = PersonalVocabulary(fileURL: url)
         learn(vocabulary, "My name is Lindqvist.")
         learn(vocabulary, "My name is Lindqvist.")
+        // The file is written off the main thread (`PersonalDataDisk`).
+        PersonalDataDisk.waitUntilWritten()
 
         XCTAssertEqual(PersonalVocabulary(fileURL: url).matches(for: "Lindqvsit").first?.word, "Lindqvist")
 
         vocabulary.reset()
+        PersonalDataDisk.waitUntilWritten()
         XCTAssertTrue(PersonalVocabulary(fileURL: url).matches(for: "Lindqvsit").isEmpty)
     }
 }

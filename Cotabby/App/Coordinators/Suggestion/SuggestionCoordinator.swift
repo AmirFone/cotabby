@@ -107,6 +107,26 @@ final class SuggestionCoordinator: ObservableObject {
     /// for this text and not for "the last read plus one character", which in an app that is
     /// behind is the text of several keys ago. Consumed by the publish wait.
     var textFromKeysAtLastKey: String?
+    /// A fix typed from the record of the keys instead of from a read of the field.
+    struct FixFromKeys {
+        /// The text before the caret that the keys have left, ending in the word and its space.
+        let text: String
+        /// The field the keys were typed in (its focus sequence).
+        let field: UInt64
+        /// The Space that finished the word is kept from the app and typed with the fix, so
+        /// the app never holds the misspelled word with a space after it (see
+        /// `typeFixInPlaceOfKey`).
+        var inPlaceOfLastKey = false
+    }
+    /// The fix that can be typed in place of the last key, when that key was a Space ending a
+    /// word the gate fixes on its own. For that one key only: cleared by the next key heard.
+    var fixInPlaceOfLastKey: FixFromKeys?
+    /// The last key heard was a letter of a word that may be fixed at the Space after it.
+    /// While true the consuming tap is kept installed (`FixInPlaceOfKey.mayComeAtNextKey`).
+    var isWordInProgressForFix = false
+    /// Whether a key can be kept from the app right now: the consuming tap is installed and
+    /// no input method is composing (`CotabbyAppEnvironment`). False where no monitor is wired.
+    var canTakeKeyForFix: @MainActor () -> Bool = { false }
     /// How long the app in front has been taking to show a typed key, smoothed over its last
     /// few keys, and which app that was (`HostLateness`).
     var hostLateness = HostLateness()

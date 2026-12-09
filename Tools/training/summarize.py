@@ -132,6 +132,15 @@ def main():
                                            if step["kind"] == "edit" and step.get("how") in ("repaired", "leftover"))))
             waits = sorted(step.get("after", 0) for step in left)
             print(f"  ... noticed after (ms): median {waits[len(waits) // 2]}, longest {waits[-1]}")
+    # Recorded since 0.4.23: by which route each fix was typed. `atKey` is the one an app's own
+    # autocorrect cannot get in front of, so the share per app says where that still can happen.
+    routes = [(example.get("app", "?"), step.get("how")) for example in examples for step in example.get("steps") or []
+              if step["kind"] == "fixRoute"]
+    if routes:
+        print("Fixes typed, by route:", dict(collections.Counter(how for _, how in routes)))
+        for app in sorted({app for app, _ in routes}):
+            of_app = [how for name, how in routes if name == app]
+            print(f"  {app}: at the key", share(of_app.count("atKey"), len(of_app)))
     for kind, title in (("pickMiss", "Picks that typed nothing, by reason"), ("fixMiss", "Fixes decided and not typed, by reason"),
                         ("myWords", "My Words offers"), ("tap", "Times macOS switched a keyboard tap off")):
         counted = collections.Counter(step.get("how") for step in steps if step["kind"] == kind)

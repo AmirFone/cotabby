@@ -113,7 +113,7 @@ final class TypoGateInputs {
         if let slip = caseSlipDecision(settings: settings) { return slip }
         let decision = TypoGate.resolve(
             precedingText: precedingText,
-            settings: settings,
+            settings: leavingNamesToTheWriter(settings),
             isTypo: isTypo,
             isWordInProgress: isWordInProgress,
             candidates: candidates(_:isMidWord:),
@@ -121,6 +121,26 @@ final class TypoGateInputs {
             autoFixConfidence: autoFixConfidence
         )
         return settings.automaticallyFixTypos ? capitalizingIfNeeded(decision) : decision
+    }
+
+    /// The settings without the automatic fix, for a capitalized word inside a sentence that is
+    /// also a key of the certain-misspellings table.
+    ///
+    /// That table says "nobody means these letters", which holds for the lowercase word and not
+    /// for a name: a brand or a surname spelled like a common slip was replaced at the space
+    /// with no offer, because a fix from the table skips the model and is always certain. With a
+    /// capital in the middle of a sentence the writer is shown the fix and decides. A word that
+    /// starts its line keeps the automatic fix: a new line in a chat message or a list starts
+    /// with a capital and often follows a line with no full stop.
+    private func leavingNamesToTheWriter(_ settings: TypoGate.Settings) -> TypoGate.Settings {
+        guard settings.automaticallyFixTypos,
+              let word = CurrentWordExtractor.extractTrailingWord(from: precedingText)?.result.word,
+              KnownMisspellings.fix(for: word) != nil, isCapitalizedMidSentence(word) else { return settings }
+        let before = CurrentWordExtractor.textBeforeTrailingWord(in: precedingText) ?? ""
+        guard !before.reversed().prefix(while: \.isWhitespace).contains(where: \.isNewline) else { return settings }
+        var offered = settings
+        offered.automaticallyFixTypos = false
+        return offered
     }
 
     /// A finished word with a Shift-key slip (`THe`, `kKing`): fixed by shape before the spell

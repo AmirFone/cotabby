@@ -114,6 +114,9 @@ extension SuggestionCoordinator {
 
         guard SuggestionRequestFactory.shouldGenerateSuggestion(for: rawContext.precedingText) else {
             wordPredictionPresenter?.hidePredictions()
+            // The word the spelling bar was offered for is gone with the rest of the text. Left
+            // up, the bar went on taking Tab and the arrows for five seconds with nothing to fix.
+            candidateOfferPresenter?.dismissChoices()
             clearSuggestion()
             hideOverlay(reason: "Overlay hidden because the field has no typed text yet.")
             state = .idle
@@ -594,31 +597,56 @@ extension SuggestionCoordinator {
     /// asked of the word strip's record of the keys, twice: when the work was prepared and again
     /// here, after the key itself was applied. Everything the read-based route checks that does
     /// not need the new text is checked here too.
-    func typeFixFromKeys(for text: String, field: UInt64) {
+    @discardableResult
+    func typeFixFromKeys(_ fix: FixFromKeys) -> Bool {
+        let text = fix.text
+        let field = fix.field
         guard let prepared = preparedTypoGate, prepared.precedingText == text,
               let context = focusModel.snapshot.context, context.focusChangeSequence == field,
               prepared.textAfter == context.trailingText,
               wordPredictionPresenter?.textAfterKeys(typing: "") == text,
               dismissedTypo == nil, pendingCacheReset == nil, SyntheticEventPoster.secondsUntilSettled <= 0,
               interactionState.activeSession == nil,
-              currentDisabledReason(focusSnapshot: focusModel.snapshot) == nil else { return }
+              currentDisabledReason(focusSnapshot: focusModel.snapshot) == nil else { return false }
         // Same order as the other routes: a fix the writer just undid counts as kept before the
         // gate decides about the word again.
         settleAutoFixOutcomes(precedingText: text)
         noticeSelfCorrections(precedingText: text)
+        // This word in this place was fixed a moment ago and no read has shown the fix yet. It
+        // is back as typed, so the writer deleted the fix and wrote their word again, faster
+        // than the app reports. Fixing it a second time is the loop they were getting out of.
+        // The read route has always stood down here (`carryOut`); the keys routes did not.
+        guard !autoFixOutcomes.isAwaitingFix(in: text, field: field) else { return false }
         let decision = prepared.inputs.decide(settings: typoGateSettings())
-        guard case let .applyCorrection(word, correctedWord) = decision else { return }
+        guard case let .applyCorrection(word, correctedWord) = decision else { return false }
         // This text has been looked at; the read that shows it later must not start over.
         typedTextCheck = TypedTextCheck(field: field, pollGeneration: hostPublishPollGeneration, checkedPrecedingText: text)
         lastGatedPrecedingText = text
         preparedTypoGate = nil
         heldSpellingBar?.cancel()
         heldSpellingBar = nil
-        traceTyping("decided (from the keys)")
-        applyAutomaticCorrection(
-            typoWord: word, correctedWord: correctedWord, rawContext: context, workID: currentWorkID, textFromKeys: text
+        traceTyping(fix.inPlaceOfLastKey ? "decided (in place of the space)" : "decided (from the keys)")
+        let wasTyped = applyAutomaticCorrection(
+            typoWord: word, correctedWord: correctedWord, rawContext: context, workID: currentWorkID, fromKeys: fix
         )
         reportDecision(decision, inputs: prepared.inputs, precedingText: text)
+        return wasTyped
+    }
+
+    /// Types the fix for the word the last key finished and reports whether that key, a Space,
+    /// is now Cotabby's: true means the fix went out with the space in it and the caller must
+    /// keep the key from the app. Called by the consuming tap, for the very key the fix was
+    /// prepared for (`InputMonitor.typeFixInPlaceOfKey`), and nowhere else: taking the key and
+    /// typing the fix have to be one decision, or a Space is lost or typed twice.
+    ///
+    /// False for anything that is not exactly "the fix prepared at this key is still the right
+    /// thing to type". The Space then goes to the app and the word takes the route it always
+    /// took, when the field reads it.
+    func typeFixInPlaceOfKey() -> Bool {
+        guard var fix = fixInPlaceOfLastKey else { return false }
+        fixInPlaceOfLastKey = nil
+        fix.inPlaceOfLastKey = true
+        return typeFixFromKeys(fix)
     }
 
     /// The fast lane for spelling work that was already done at the keypress. Called the moment the
@@ -1175,13 +1203,15 @@ extension SuggestionCoordinator {
         traceTyping("panels closed")
     }
 
+    /// - Returns: whether the fix was typed.
+    @discardableResult
     private func applyAutomaticCorrection(
         typoWord: String,
         correctedWord: String,
         rawContext: FocusedInputSnapshot,
         workID: UInt64,
-        textFromKeys: String? = nil
-    ) {
+        fromKeys: FixFromKeys? = nil
+    ) -> Bool {
         let liveContext = interactionState.materializeContext(from: rawContext)
         latestGenerationNumber = liveContext.generation
         // Re-read before editing when the capture is not fresh: the host (or macOS's own autocorrect)
@@ -1192,8 +1222,8 @@ extension SuggestionCoordinator {
         // behind, and the text is the one the keys left.
         traceTyping("fix chosen")
         let livePrecedingText: String
-        if let textFromKeys {
-            livePrecedingText = textFromKeys
+        if let fromKeys {
+            livePrecedingText = fromKeys.text
         } else {
             focusModel.refreshIfStale(maxAgeMilliseconds: Self.freshSnapshotReuseWindowMilliseconds)
             livePrecedingText = focusModel.snapshot.context.map { current in
@@ -1203,7 +1233,7 @@ extension SuggestionCoordinator {
             // would be counted on this read and land after those keys, on other characters.
             guard wordPredictionPresenter?.isBehindTheKeys(livePrecedingText) != true else {
                 noteFixNotTyped("writerTypedOn", typoWord: typoWord, precedingText: livePrecedingText)
-                return
+                return false
             }
         }
         guard let replacement = TypoCorrectionReplacementPlanner.plan(
@@ -1223,11 +1253,14 @@ extension SuggestionCoordinator {
                 generation: liveContext.generation,
                 message: "Skipped automatic correction because the completed word no longer matched."
             )
-            return
+            return false
         }
 
+        // The plan counts the Space that finished the word. When that Space is being kept from
+        // the app it was never typed there, and it is one key press: one Backspace fewer.
+        let spaceWithheld = fromKeys?.inPlaceOfLastKey == true
         guard suggestionInserter.replace(
-            deletingUTF16Count: replacement.backspaceCount,
+            deletingUTF16Count: replacement.backspaceCount - (spaceWithheld ? 1 : 0),
             with: replacement.replacementText
         ) else {
             let message = suggestionInserter.lastErrorMessage ?? "Automatic correction insertion failed."
@@ -1244,9 +1277,10 @@ extension SuggestionCoordinator {
                 message: message,
                 normalizedOutput: correctedWord
             )
-            return
+            return false
         }
 
+        noteFixRoute(spaceWithheld ? "atKey" : fromKeys == nil ? "afterRead" : "fromKeys", typoWord: typoWord, in: livePrecedingText)
         let fixedAfterMilliseconds = Self.elapsedMilliseconds(since: lastTypingKeystrokeUptimeNanoseconds)
         traceTyping("fix typed")
         // The strip's record of the keys moves on to the fixed text, so the word from before
@@ -1282,6 +1316,7 @@ extension SuggestionCoordinator {
         // Synthetic replacement is asynchronous from the host editor's perspective. Poll until AX
         // publishes the corrected text before asking for the next continuation.
         schedulePredictionAfterHostPublishDelay()
+        return true
     }
 
     /// macOS switched a keyboard tap off (`how`: `timeout` or `userInput`); keys pass Cotabby by
@@ -1298,7 +1333,22 @@ extension SuggestionCoordinator {
     /// this the record shows a decision `fixed` and a word that stayed as typed, which reads as
     /// a fix the writer undid.
     private func noteFixNotTyped(_ reason: String, typoWord: String, precedingText: String) {
-        var note = TrainingNote(kind: "fixMiss", how: reason)
+        note(kind: "fixMiss", how: reason, typoWord: typoWord, precedingText: precedingText)
+    }
+
+    /// Which of the three routes typed a fix. They differ in what the app had seen of the word
+    /// by then, and that is what decides whether an autocorrect of the app's own could have got
+    /// to the word first: `atKey` (the Space that finished the word was kept from the app and
+    /// the fix typed in its place, so the app never saw the slip finished), `fromKeys` (typed
+    /// from the keys after the Space had gone to the app) or `afterRead` (typed once the app
+    /// had reported the word). With the `edit` note that follows it, the record says how each
+    /// route's fixes landed, app by app.
+    private func noteFixRoute(_ route: String, typoWord: String, in precedingText: String) {
+        note(kind: "fixRoute", how: route, typoWord: typoWord, precedingText: precedingText)
+    }
+
+    private func note(kind: String, how: String, typoWord: String, precedingText: String) {
+        var note = TrainingNote(kind: kind, how: how)
         note.word = typoWord
         note.before = StripUseTracker.sentenceSoFar(CurrentWordExtractor.textBeforeTrailingWord(in: precedingText) ?? "")
         onTrainingNote?(note)
