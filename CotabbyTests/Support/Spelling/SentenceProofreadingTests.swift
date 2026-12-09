@@ -82,6 +82,15 @@ final class SentenceProofreadingTests: XCTestCase {
         XCTAssertNil(SentenceCapitalization.capitalized("then", textBefore: "He said \""))
     }
 
+    func test_capitalization_leavesTheWordAfterAClosingQuote() {
+        // #then a quote with a space after it closed what was quoted, and the sentence goes on
+        XCTAssertNil(SentenceCapitalization.capitalized("he", textBefore: "\"Why?\" "))
+        XCTAssertNil(SentenceCapitalization.capitalized("and", textBefore: "It says \"not found.\" "))
+        XCTAssertNil(SentenceCapitalization.capitalized("he", textBefore: "“Why?” "))
+        // brackets still close a sentence
+        XCTAssertEqual(SentenceCapitalization.capitalized("the", textBefore: "It is (done). "), "The")
+    }
+
     func test_capitalization_afterDotsBehindAQuestionMark() {
         // #then dots after a question or exclamation mark still follow a finished sentence
         XCTAssertEqual(SentenceCapitalization.capitalized("the", textBefore: "Really?.. "), "The")

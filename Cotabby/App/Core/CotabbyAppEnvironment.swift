@@ -698,12 +698,15 @@ final class CotabbyAppEnvironment {
             suggestionCoordinator?.schedulePredictionAfterHostPublishDelay()
         }
         let notePointerDownElsewhere = inputMonitor.onPointerDown
-        inputMonitor.onPointerDown = { [weak wordPredictionController] point in
+        inputMonitor.onPointerDown = { [weak wordPredictionController, weak emojiPickerController, weak macroController] point in
             notePointerDownElsewhere?(point)
             wordPredictionController?.notePointerDown()
+            emojiPickerController?.notePointerDown()
+            macroController?.notePointerDown()
         }
         wordPredictionController.onHeldKeyReleased = { [weak suggestionCoordinator] in
             suggestionCoordinator?.schedulePredictionAfterHostPublishDelay()
+            suggestionCoordinator?.feedWordStripAfterHeldKey()
         }
         suggestionCoordinator.wordPredictionPresenter = wordPredictionController
         candidateListController.onPickAddedSpace = { [weak wordPredictionController] expected in

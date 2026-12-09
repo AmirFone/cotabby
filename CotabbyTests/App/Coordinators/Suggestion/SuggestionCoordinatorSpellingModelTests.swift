@@ -524,6 +524,26 @@ final class SuggestionCoordinatorSpellingModelTests: XCTestCase {
         XCTAssertEqual(fix, "was")
     }
 
+    // MARK: - A word reached again by deleting
+
+    func test_textDeletedBackToAFinishedWord_isNotAWordJustFinished() {
+        // #then a read that is the last judged text with its end deleted, stopping after a word
+        XCTAssertTrue(SuggestionCoordinator.isDeletedBackToAFinishedWord("helo ", from: "helo w"))
+        XCTAssertTrue(SuggestionCoordinator.isDeletedBackToAFinishedWord("Sam is ", from: "Sam is out "))
+        // and not a word the writer is still in, a space typed again, or another text
+        XCTAssertFalse(SuggestionCoordinator.isDeletedBackToAFinishedWord("helo", from: "helo "))
+        XCTAssertFalse(SuggestionCoordinator.isDeletedBackToAFinishedWord("helo ", from: "helo"))
+        XCTAssertFalse(SuggestionCoordinator.isDeletedBackToAFinishedWord("hello ", from: "helo w"))
+    }
+
+    func test_slipAfterAClosingCurlyQuote_isAtASentenceStart() throws {
+        // #given `Dont` behind a sentence that ends inside curly quotes
+        let decision = try engineeringDecision(for: "He said \u{201C}no.\u{201D} Dont ")
+
+        // #then its capital is the sentence's, not a name's, and the slip is fixed
+        XCTAssertEqual(appliedFix(decision), "Don't")
+    }
+
     // MARK: - Capitals the writer typed on purpose
 
     /// The engine's decision for `text` on the engineering rig, optionally knowing how some words

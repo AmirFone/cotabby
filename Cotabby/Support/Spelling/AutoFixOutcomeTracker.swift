@@ -126,6 +126,9 @@ nonisolated struct AutoFixOutcomeTracker {
             var item = item
             guard item.isIn(field: field, element: element), precedingText.hasPrefix(item.textBefore) else { return nil }
             item.field = field
+            // Both names are kept current: an app can give the box a new element first and a new
+            // number later, and a fix that still carried the old element then matched neither.
+            if let element { item.element = element }
             let rest = precedingText.dropFirst(item.textBefore.count)
             let word = rest.prefix { $0.isLetter || $0 == "'" || $0 == "’" }.lowercased()
             let wordIsFinished = rest.count > word.count

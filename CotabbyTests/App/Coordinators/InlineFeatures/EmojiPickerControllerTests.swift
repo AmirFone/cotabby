@@ -218,6 +218,36 @@ final class EmojiPickerControllerTests: XCTestCase {
         }
     }
 
+    func test_colonTypedAfterAClick_doesNotOpenThePickerInsideAWord() {
+        runOnMainActor {
+            // #given a space typed, then a click that puts the caret somewhere else
+            let harness = Harness(precedingText: "there")
+            harness.openAndType("hi ")
+            harness.controller.notePointerDown()
+
+            // #when a colon is typed where the click landed
+            harness.openAndType(":")
+
+            // #then no picker opens: the character before the caret is not known to be a space
+            XCTAssertFalse(harness.controller.isCapturing)
+        }
+    }
+
+    func test_colonTypedAfterEscapeClosedThePicker_doesNotOpenItAgain() {
+        runOnMainActor {
+            // #given a picker closed with Escape, which leaves `:sm` in the field
+            let harness = Harness(precedingText: ":sm")
+            harness.openAndType(":sm")
+            _ = harness.controller.observe(Harness.keyEvent(53))
+
+            // #when a colon is typed right behind those letters
+            harness.openAndType(":")
+
+            // #then it is a colon inside a word
+            XCTAssertTrue(harness.panel.isHidden)
+        }
+    }
+
     func test_arrowWithNoMatchesPassesThroughAndClosesCapture() {
         runOnMainActor {
             let harness = Harness(precedingText: ":zzzzz")

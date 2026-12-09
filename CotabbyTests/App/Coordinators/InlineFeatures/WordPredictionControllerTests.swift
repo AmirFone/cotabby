@@ -1745,7 +1745,7 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.inserter.replacements.first?.text, "get ")
     }
 
-    func test_pickWhileTheHostNeverPublishedALetterTypedLongAgo_typesNothing_andTheStripGoes() {
+    func test_pickWhileTheHostNeverPublishedALetterTypedLongAgo_typesNothing_andTheStripIsTheOneForTheField() {
         // #given the same, and a host that has not shown the `e` long after it was typed: the
         // app did something else with that key, and the field is right
         let harness = makeHarness(precedingText: "I want to g")
@@ -1757,9 +1757,17 @@ final class WordPredictionControllerTests: XCTestCase {
         _ = harness.controller.observe(Self.key(48))
         flushMainQueue()
 
-        // #then nothing was typed and the strip, whose ring promised a word, is gone
+        // #then nothing was typed, and the strip is the one for the text the field does hold:
+        // the writer pressed Tab and got no word, and is not left with no strip as well
         XCTAssertTrue(harness.typedNothing)
-        XCTAssertTrue(harness.panel.isHidden)
+        XCTAssertFalse(harness.panel.isHidden)
+
+        // #when Tab is pressed again
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then a word is typed over the one letter the field holds
+        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [1])
     }
 
     func test_pickTypedFromTheKeys_isNotTypedAgainWhenTheWriterTypesOn() {
@@ -2028,6 +2036,231 @@ final class WordPredictionControllerTests: XCTestCase {
         controller.start()
         retained.append(contentsOf: [controller, panel, focus, inserter, learned, counter] as [AnyObject])
         return Harness(controller: controller, panel: panel, focus: focus, inserter: inserter, learned: learned, commitCounter: counter)
+    }
+
+    // MARK: - Tab keeps its promise, and typing over what was deleted
+
+    private static let backspace = CapturedInputEvent(kind: .textMutation, keyCode: 51, characters: "", flags: [])
+
+    private func wait(_ seconds: TimeInterval) {
+        let fence = expectation(description: "waited")
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { fence.fulfill() }
+        wait(for: [fence], timeout: seconds + 1)
+    }
+
+    func test_tabWhenTheAppCurledAnEarlierApostrophe_stillTypesTheWord() {
+        // #given a strip, a letter typed since, and an app that shows the text with the
+        // apostrophe of an earlier word curled: the field never reads as the keys left it
+        let harness = makeHarness(precedingText: "I don't want to g")
+        harness.note("I don't want to g")
+        _ = harness.controller.observe(Self.typed("e"))
+        harness.focus.setPrecedingText("I don\u{2019}t want to ge")
+
+        // #when Tab is pressed
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+
+        // #then the word is typed: the letters under the caret are the ones the writer typed
+        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [2])
+        XCTAssertEqual(harness.inserter.replacements.first?.text, "get ")
+    }
+
+    func test_tabWhenTheFieldEndsInAnotherWord_isStillNotTyped() {
+        // #given the same, and a field whose last word is not the one the keys left
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        _ = harness.controller.observe(Self.typed("e"))
+        harness.focus.setPrecedingText("I want to be")
+
+        // #when Tab is pressed, and its second look at the field is over
+        _ = harness.controller.observe(Self.key(48))
+        wait(0.3)
+
+        // #then nothing is typed over a word the writer did not type
+        XCTAssertTrue(harness.typedNothing)
+    }
+
+    func test_tabOnAReadWithTheCaretBehindTheLastKey_typesTheSpaceToo() {
+        // #given a letter typed, and a read that has the letter in the text but the caret from
+        // before it: the letter stands "after the caret"
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        _ = harness.controller.observe(Self.typed("e"))
+        harness.focus.setTrailingText("e")
+
+        // #when Tab is pressed
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+
+        // #then the word gets its space: that letter is not text of the line
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["get "])
+        XCTAssertFalse(harness.panel.isHidden)
+    }
+
+    func test_escapeThenDeletingTheWord_bringsTheStripBack() {
+        // #given a strip dismissed with Escape while a word was being typed
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        _ = harness.controller.observe(Self.key(53))
+        XCTAssertTrue(harness.panel.isHidden)
+
+        // #when the writer deletes that word back to its space
+        _ = harness.controller.observe(Self.backspace)
+
+        // #then the silence ended with the word, and the next word has a strip
+        XCTAssertFalse(harness.panel.isHidden)
+        XCTAssertEqual(harness.panel.words.first, "go")
+    }
+
+    func test_clickAfterEscape_endsTheSilence() {
+        // #given a strip dismissed with Escape
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        _ = harness.controller.observe(Self.key(53))
+
+        // #when the writer clicks somewhere and types there
+        harness.controller.notePointerDown()
+        harness.note("I want to g")
+
+        // #then the word typed there has a strip
+        XCTAssertFalse(harness.panel.isHidden)
+    }
+
+    func test_firstLetterAfterALineWasSent_hasAStripAtTheKey() {
+        // #given a message sent with Return, and a field the app has emptied since
+        let harness = makeHarness(precedingText: "I want to go")
+        harness.note("I want to go")
+        _ = harness.controller.observe(Self.key(36))
+        harness.focus.setPrecedingText("")
+        wait(0.5)
+
+        // #when the first letter of the next message is typed, before any read of it
+        _ = harness.controller.observe(Self.typed("w"))
+
+        // #then the strip is drawn from the key
+        XCTAssertFalse(harness.panel.isHidden)
+        XCTAssertEqual(harness.panel.words.first?.lowercased(), "we")
+    }
+
+    func test_fieldThatChangesWhileNobodyTypes_isWhatTheNextKeyStartsFrom() {
+        // #given the caret moved with an arrow, the keys started again from the quiet field
+        let harness = makeHarness(precedingText: "I want it")
+        harness.note("I want it")
+        _ = harness.controller.observe(Self.key(123))
+        wait(0.5)
+
+        // #when the field changes with no key (the app finished publishing), and a letter follows
+        harness.focus.publish(precedingText: "I want to ", focusChangeSequence: 1, sameElement: true)
+        _ = harness.controller.observe(Self.typed("g"))
+
+        // #then the strip is for the letter after the text the field held last
+        XCTAssertEqual(harness.panel.words.first, "go")
+    }
+
+    func test_heldBackspaceLetGo_readOfWhatIsLeftDrawsAStrip() {
+        // #given Backspace held for three repeats in an app that deleted two characters
+        let harness = makeHarness(precedingText: "I want to go")
+        harness.note("I want to go")
+        var repeated = Self.backspace
+        repeated.isRepeat = true
+        (0..<3).forEach { _ in _ = harness.controller.observe(repeated) }
+        harness.focus.setPrecedingText("I want to ")
+        wait(0.1)
+
+        // #when the field is read after the key was let go
+        harness.note("I want to ")
+
+        // #then that read counts: the repeats were never a count of what the app deleted
+        XCTAssertFalse(harness.panel.isHidden)
+        XCTAssertEqual(harness.panel.words.first, "go")
+    }
+
+    func test_backspaceBetweenAMarkAndItsMove_leavesTheWordWhole() {
+        // #given a pick, a period typed right after it, and a Backspace before the period lands
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+        _ = harness.controller.observe(CapturedInputEvent(kind: .textMutation, keyCode: 47, characters: ".", flags: []))
+        _ = harness.controller.observe(Self.backspace)
+        harness.focus.setPrecedingText("I want to go")
+
+        // #when the period is typed
+        wait(0.2)
+
+        // #then it is typed as it is: the Backspace already took the space, and moving the mark
+        // "against the word" deleted the word's last letter
+        XCTAssertEqual(harness.inserter.insertedChunks.last, ".")
+        XCTAssertEqual(harness.inserter.replacements.count, 1)
+    }
+
+    func test_stripHeldBackWhileTheWriterArrowed_doesNotTakeTheRingBack() {
+        // #given a strip on screen, the next one held back for the language model, and the ring
+        // moved to the second word meanwhile
+        let harness = makeHarnessWithAStripHeldBackAfterTheNextKey()
+        let shown = harness.panel.words
+        _ = harness.controller.observe(Self.typed("e"))
+        XCTAssertTrue(harness.controller.observe(Self.key(124)))
+        XCTAssertEqual(harness.panel.selectedIndex, 1)
+
+        // #when the wait for the model runs out
+        wait(0.1)
+
+        // #then the strip the writer is choosing from stays
+        XCTAssertEqual(harness.panel.words, shown)
+        XCTAssertEqual(harness.panel.selectedIndex, 1)
+    }
+
+    func test_stripAfterAPick_isNotReorderedOnceItCouldHaveBeenRead() {
+        // #given the strip that follows a pick, on screen for a quarter of a second
+        let answer = LanguageModelFixture.scores(textBefore: "I want to ", ["be": 0.6, "go": 0.2, "get": 0.05])
+        var isReady = false
+        let harness = makeHarness(precedingText: "I want ", languageModel: { _ in isReady ? answer : nil })
+        harness.note("I want ")
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        XCTAssertEqual(Array(harness.panel.words.prefix(2)), ["go", "be"])
+        wait(0.25)
+
+        // #when the language model's answer arrives
+        isReady = true
+        harness.controller.redrawWithLanguageModel()
+
+        // #then the first word does not change under the writer's eyes
+        XCTAssertEqual(Array(harness.panel.words.prefix(2)), ["go", "be"])
+    }
+
+    func test_lineSentWithCommandReturn_isLearned() {
+        // #given a line typed in an app where Command+Return sends
+        let harness = makeHarness(precedingText: "we can do it")
+        harness.note("we can do it")
+
+        // #when it is sent
+        _ = harness.controller.observe(Self.key(36, flags: .maskCommand))
+        flushMainQueue()
+
+        // #then it is learned like a line sent with Return
+        XCTAssertEqual(harness.learned.values, ["we can do it"])
+    }
+
+    func test_shortLineAfterAPastedLineWasSent_isLearnedOnceTheFieldReadEmpty() {
+        // #given a pasted line that was sent, and the read that shows the field empty, which is
+        // reported apart from the reads of text
+        let harness = makeHarness(precedingText: "")
+        harness.note("")
+        _ = harness.controller.observe(Self.key(9, flags: .maskCommand))
+        harness.note("the report is due on monday")
+        _ = harness.controller.observe(Self.key(36))
+        harness.controller.noteFieldHasNoText()
+
+        // #when the writer types a short line of their own and sends it
+        harness.note("we can do it")
+        _ = harness.controller.observe(Self.key(36))
+        flushMainQueue()
+
+        // #then it is learned
+        XCTAssertEqual(harness.learned.values, ["we can do it"])
     }
 
     // MARK: - The whole strip with the real model, no screen

@@ -20,6 +20,10 @@ final class AppSurfaceClassifierTests: XCTestCase {
     func testCodeEditors() {
         XCTAssertEqual(AppSurfaceClassifier.classify(bundleIdentifier: "com.apple.dt.Xcode"), .codeEditor)
         XCTAssertEqual(AppSurfaceClassifier.classify(bundleIdentifier: "com.jetbrains.intellij"), .codeEditor)
+        // Where Tab indents, the word strip leaves Tab alone: an editor missing here got the ring.
+        for editor in ["dev.zed.Zed", "com.google.android.studio", "com.barebones.bbedit", "com.macromates.TextMate", "com.coteditor.CotEditor"] {
+            XCTAssertEqual(AppSurfaceClassifier.classify(bundleIdentifier: editor), .codeEditor, editor)
+        }
     }
 
     func testVSCodeClassifiesAsCodeEditorNotBrowser() {

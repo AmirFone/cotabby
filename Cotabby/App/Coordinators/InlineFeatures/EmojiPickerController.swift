@@ -169,6 +169,13 @@ final class EmojiPickerController {
     /// A shortcut, or an arrow with Shift or Option while the picker is open: that arrow selects
     /// text or jumps a word in the app. Taken as a move along the picker, the key was kept from
     /// the app and the caret stayed where it was.
+    /// A click puts the caret somewhere this controller has not followed. With no picker open
+    /// nothing told the trigger so, and it went on believing the character before the caret was
+    /// the last one typed: a `:` typed after clicking into the middle of a word opened the picker.
+    func notePointerDown() {
+        if !machine.isCapturing { machine.noteCaretMoved() }
+    }
+
     private func isTheAppsOwnKey(_ event: CapturedInputEvent, modifiers: ShortcutModifierMask) -> Bool {
         if modifiers.contains(.command) || modifiers.contains(.control) { return true }
         return isTheAppsOwnArrow(event, modifiers: modifiers)
@@ -178,7 +185,8 @@ final class EmojiPickerController {
     /// of a new line, or an emptied message box.
     private static func leavesTheCaretUnknown(_ input: EmojiTriggerInput, keyCode: CGKeyCode) -> Bool {
         switch input {
-        case .navigate: return true
+        // Escape closes the picker and leaves `:query` in the field with the caret behind it.
+        case .navigate, .escape: return true
         case .dismissExternally: return keyCode != 36 && keyCode != 76
         default: return false
         }

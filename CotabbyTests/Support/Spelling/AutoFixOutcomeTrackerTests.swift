@@ -341,6 +341,19 @@ final class SentenceFixOutcomeTrackerTests: XCTestCase {
         XCTAssertEqual(tracker.pendingCount, 0)
     }
 
+    func test_fixInABoxThatGotANewElementAndThenANewNumber_isStillFollowed() {
+        // #given a fix in a box the app then rebuilt: a new element under the same number
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw teh ", field: 7, element: "first")
+        XCTAssertEqual(tracker.observe("I saw the ", field: 7, element: "second"), [])
+
+        // #when the box then gets a new number as well (it grew a line) and the writer types on
+        let outcomes = tracker.observe("I saw the cat ", field: 8, element: "second")
+
+        // #then the fix is still followed, and counted as kept
+        XCTAssertEqual(outcomes, [.init(kind: .confirmed, typo: "teh", fix: "the")])
+    }
+
     func test_fixBeforeAPeriodOnItsWay_isAwaited() {
         // #given a fix typed for `wich.`, which no read of the field has shown yet
         var tracker = AutoFixOutcomeTracker()

@@ -72,6 +72,10 @@ nonisolated enum SentenceCapitalization {
         let trimmedSpaces = textBefore.reversed().drop { $0 == " " || $0 == "\t" || $0 == "(" || $0 == "“" || $0 == "‘" }
         guard let last = trimmedSpaces.first else { return true }
         if last.isNewline { return true }
+        // A quote with a space after it closes what was quoted, and the sentence around it goes
+        // on: `"Why?" he asked`, `it says "not found." and exits`. The word after it was given a
+        // capital the writer then had to take back. (A quote right in front of the word opens.)
+        if "\"'”’".contains(last), textBefore.last?.isWhitespace == true { return false }
         var tail = String(trimmedSpaces.reversed())
         // Closing quotes and brackets can follow the terminal mark: `He left." then`. A space
         // goes with them: a straight quote that opens the next sentence (`He left. "then`) has

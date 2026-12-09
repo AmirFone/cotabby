@@ -79,6 +79,36 @@ final class CandidateListControllerTests: XCTestCase {
         XCTAssertFalse(harness.panel.isHidden)
     }
 
+    func test_backspaceOnTheWordTheBarIsAbout_takesTheBarDown() {
+        // #given the spelling bar for a word
+        let harness = makeHarness(precedingText: "the questo")
+        harness.controller.presentChoices(harness.spellingOffer(typo: "questo", candidates: ["question", "questions"]))
+
+        // #when the writer starts deleting that word
+        let involved = harness.controller.observe(CapturedInputEvent(kind: .textMutation, keyCode: 51, characters: "", flags: []))
+
+        // #then the key is the app's, and the bar does not stand over letters that are gone
+        XCTAssertFalse(involved)
+        XCTAssertTrue(harness.panel.isHidden)
+        XCTAssertFalse(harness.controller.observe(Self.key(48)), "Tab must not be taken by a bar that is no longer up")
+    }
+
+    func test_barShownAgainInANewOrder_keepsTheWordTheWriterMovedTo() {
+        // #given a bar on which the writer has moved down to the third word
+        let harness = makeHarness(precedingText: "I think teh ")
+        harness.controller.presentChoices(harness.spellingOffer(typo: "teh", candidates: ["the", "ten", "tea"]))
+        _ = harness.controller.observe(Self.key(125))
+        _ = harness.controller.observe(Self.key(125))
+
+        // #when the same bar comes back with its words in another order
+        harness.controller.presentChoices(harness.spellingOffer(typo: "teh", candidates: ["the", "tea", "ten"]))
+        XCTAssertTrue(harness.controller.observe(Self.key(36)))
+        flushMainQueue()
+
+        // #then Return still picks the word they had moved to, and does not go to the app
+        XCTAssertEqual(harness.inserter.replacements.first?.text, "tea ")
+    }
+
     func test_escapeClosesAndIsConsumed() {
         let harness = makeHarness(precedingText: "I think wich ")
         harness.controller.presentChoices(harness.spellingOffer(typo: "wich", candidates: ["which", "with"]))

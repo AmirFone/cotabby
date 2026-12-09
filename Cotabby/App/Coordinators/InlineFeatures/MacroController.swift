@@ -99,7 +99,8 @@ final class MacroController {
         // this machine did not follow it (see `noteCaretMoved`). Return does not: the caret is
         // then at the start of a line.
         let isReturn = event.keyCode == 36 || event.keyCode == 76
-        if wasCapturing, !machine.isCapturing, input == .navigate || (input == .dismissExternally && !isReturn) {
+        let leavesTheCaretUnknown = input == .navigate || input == .escape || (input == .dismissExternally && !isReturn)
+        if wasCapturing, !machine.isCapturing, leavesTheCaretUnknown {
             machine.noteCaretMoved()
         }
 
@@ -114,6 +115,12 @@ final class MacroController {
         }
         pendingDecision = nil
         return pending.consume ? .consume : .passThrough
+    }
+
+    /// A click puts the caret where this controller has not followed it (see the emoji
+    /// picker's `notePointerDown`).
+    func notePointerDown() {
+        if !machine.isCapturing { machine.noteCaretMoved() }
     }
 
     private func triggerInput(for event: CapturedInputEvent) -> MacroTriggerInput {

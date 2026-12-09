@@ -406,10 +406,16 @@ protocol WordPredictionPresenting: AnyObject {
     /// spelling bar up for an unfinished word: a bar that only repeats what the strip already
     /// offers would take the strip down for nothing.
     func isOffering(_ word: String) -> Bool
+    /// The field was read and holds no text (a message was sent, or everything was deleted).
+    /// Such a read has nothing to predict from and is not reported through `noteTypedText`;
+    /// the presenter still needs to know, to start following the keys from an empty field and
+    /// to let go of what it remembered about the text that was there.
+    func noteFieldHasNoText()
 }
 
 extension WordPredictionPresenting {
     func isOffering(_ word: String) -> Bool { false }
+    func noteFieldHasNoText() {}
 }
 
 /// The suggestion coordinator's handle on the per-sentence proofreading card.

@@ -39,6 +39,8 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
         static let right: CGKeyCode = 124
         static let down: CGKeyCode = 125
         static let up: CGKeyCode = 126
+        static let delete: CGKeyCode = 51
+        static let forwardDelete: CGKeyCode = 117
         /// Option+1…4 pick a slot directly, left to right.
         static let digits: [CGKeyCode] = [18, 19, 20, 21]
     }
@@ -167,6 +169,14 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
         let wasCapturing = isCapturing
         if case .showing(let current) = phase, current.source == offer.source, current.candidates == offer.candidates {
             selectedIndex = min(selectedIndex, offer.candidates.count - 1)
+        } else if case .showing(let current) = phase, current.source == offer.source, hasNavigated,
+                  current.candidates.indices.contains(selectedIndex),
+                  let kept = offer.candidates.firstIndex(of: current.candidates[selectedIndex]) {
+            // The same bar with its words in a new order (a second opinion on the word came in).
+            // The writer had already moved to a word: the highlight goes with that word. Put
+            // back on the first choice it also forgot that they had moved, and the Return that
+            // was to pick their word sent the message.
+            selectedIndex = kept
         } else {
             selectedIndex = min(max(offer.preferredIndex, 0), offer.candidates.count - 1)
             hasNavigated = false
@@ -251,7 +261,8 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
 
     private func observeWhileShowing(_ event: CapturedInputEvent, offer: CandidateOffer) -> Bool {
         let modifiers = ShortcutModifierMask(eventFlags: event.flags)
-        if Self.belongsToTheApp(keyCode: event.keyCode, modifiers: modifiers) || isComposingIME() {
+        if Self.belongsToTheApp(keyCode: event.keyCode, modifiers: modifiers) || isComposingIME()
+            || Self.deletesTheWord(event, of: offer) {
             teardown()
             return false
         }
@@ -282,6 +293,15 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
         default:
             return false
         }
+    }
+
+    /// The writer is deleting the word the bar is about. The bar used to stay until the app
+    /// published that key, up to a third of a second in a slow app, and for all that time it
+    /// kept the word strip away, offered fixes for letters that were gone, and took a Tab that
+    /// could then type nothing. Letters typed on leave the bar up: the word is still being
+    /// written and the bar follows it.
+    private static func deletesTheWord(_ event: CapturedInputEvent, of offer: CandidateOffer) -> Bool {
+        offer.isSpellingBar && (event.keyCode == KeyCode.delete || event.keyCode == KeyCode.forwardDelete)
     }
 
     /// Keys the bar never takes: any shortcut with Command or Control, and Shift- or Option-arrows,

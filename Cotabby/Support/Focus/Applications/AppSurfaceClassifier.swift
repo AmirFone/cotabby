@@ -57,7 +57,12 @@ nonisolated enum AppSurfaceClassifier {
         "com.microsoft.vscode",
         "com.jetbrains.",
         "com.sublimetext.",
-        "com.panic.nova"
+        "com.panic.nova",
+        "dev.zed.",
+        "com.google.android.studio",
+        "com.barebones.bbedit",
+        "com.macromates.textmate",
+        "com.coteditor.coteditor"
     ]
 
     static let emailBundlePrefixes: [String] = [

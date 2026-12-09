@@ -345,6 +345,25 @@ strip_now() {
   since_mark | grep -E "Word strip (words: |hidden: )" | tail -n 1 | grep -F "Word strip words: " \
     | sed -E 's/.*Word strip words: //'
 }
+# Picks a fix for a slip the writer paused in, with Option and the digit of its slot, from
+# whichever of the two is on screen. The strip lists near misses for letters that start no word,
+# and the spelling bar is then held back: one list saying the fix, not two taking turns. So a
+# slip mid-word is answered by the strip when the strip has the fix and by the bar when it has
+# not, and a check that asked for one of them by name failed whenever the other one answered.
+# Arguments: the word, and the slot it has in the bar (slot 1 there is the word as typed).
+pick_offered() {
+  local word="$1" slot="$2" digits=(18 19 20 21 23)
+  if ! since_mark | grep -q "Offered [0-9]* spelling fix"; then
+    slot=$(strip_now | awk -F ' · ' -v word="$word" '{ for (i = 1; i <= NF; i++) if ($i == word) print i }' | head -n 1)
+  fi
+  [ -n "$slot" ] && press_option "${digits[$((slot - 1))]}"
+}
+# How many lists offering a fix are up or were shown since `mark`: 1 when the bar came once or
+# the strip holds the word, more when the bar was drawn again and again.
+offers_of() {
+  local bars; bars=$(since_mark | grep -c "Offered [0-9]* spelling fix")
+  if [ "$bars" -gt 0 ]; then echo "$bars"; else strip_now | grep -c -w "$1"; fi
+}
 # Milliseconds from the last key to the strip it drew, from the app's own trace; empty when no
 # strip was drawn since `mark`.
 strip_delay() {
@@ -409,9 +428,9 @@ busy_cases() {
     wait_doc "$expected" 40; sleep 0.5
     if [ "$(doc)" = "$expected" ]; then fixed=$((fixed + 1)); else echo "INFO  busy app: [$line] became [$(doc)]"; fi
   done <<'SLIPS'
-I think teh plan is fine |I think the plan is fine 
-it broke becuase of that |It broke because of that 
-we got it wich is good |We got it which is good 
+they are definately on time |They are definitely on time 
+we will seperate them now |We will separate them now 
+it is diffrent from that |It is different from that 
 I will chekc it now |I will check it now 
 SLIPS
   fixes=$(since_mark | grep -F "Automatically replaced the completed misspelled word" | sed -E 's/.*word ([0-9]+) ms after the key.*/\1/' | sort -n)
@@ -449,9 +468,9 @@ autocorrect_cases() {
     wait_doc "$expected" 40; sleep 0.8
     if [ "$(doc)" = "$expected" ]; then fixed=$((fixed + 1)); else echo "INFO  host autocorrect: [$line] became [$(doc)]"; fi
   done <<'SLIPS'
-I think teh plan is fine |I think the plan is fine 
-it broke becuase of that |It broke because of that 
-we got it wich is good |We got it which is good 
+they are definately on time |They are definitely on time 
+we will seperate them now |We will separate them now 
+it is diffrent from that |It is different from that 
 I will chekc it now |I will check it now 
 SLIPS
   decided=$(since_mark | grep -c "ms: fix typed")
@@ -549,21 +568,24 @@ steady_cases() {
   mark; send "$(printf 'type\t%s' "t")"; sleep 1.0
   if [ -n "$(strip_now)" ]; then echo "PASS  idle: the next key brings the strip back"; pass=$((pass+1))
   else echo "FAIL  idle: no strip after typing again"; fail=$((fail+1)); fi
-  # The same for the spelling bar. Mid-word, so the bar is certain to be up.
-  clear_doc; type_text "we need a recipt"; sleep 0.8; mark; sleep 5.2
+  # The same for the spelling bar. A word that is another word in the wrong place, finished:
+  # the strip never answers that one, so the bar is certain to be up.
+  clear_doc; type_text "I want to go their "; sleep 0.8; mark; sleep 5.2
   check "idle: the spelling bar closes five seconds after the last key" "1" \
     "$(since_mark | grep -c "Spelling bar closed: left alone too long")"
+  # A slip the writer stopped in is offered a fix again at the next key, by the strip or the bar.
+  clear_doc; type_text "we need a recipt"; sleep 5.6
   mark; send "$(printf 'type\t%s' "s")"; sleep 1.2
-  if since_mark | grep -q "Offered [0-9]* spelling fix"; then echo "PASS  idle: the next key brings the bar back"; pass=$((pass+1))
-  else echo "FAIL  idle: no bar after typing again"; fail=$((fail+1)); fi
+  if since_mark | grep -q "Offered [0-9]* spelling fix" || [ -n "$(strip_now)" ]; then
+    echo "PASS  idle: the next key brings an offer back"; pass=$((pass+1))
+  else echo "FAIL  idle: nothing offered after typing again"; fail=$((fail+1)); fi
 
-  # A slip in the middle of a word typed in one go: the bar waits until the writer stops, so it
-  # is drawn once, for the letters they stopped at, and not once for every key after the slip.
+  # A slip in the middle of a word typed in one go: the fix is offered once the writer stops,
+  # once, for the letters they stopped at, and not once for every key after the slip.
   clear_doc; mark; send "$(printf 'type\t%s' "we need a recipt")"; sleep 1.5
-  check "slip mid-word: the spelling bar is drawn once, at the pause" "1" \
-    "$(since_mark | grep -c "Offered [0-9]* spelling fix")"
-  press_option 20; sleep 1.2
-  check "slip mid-word: the bar that came at the pause still takes a pick" "We need a receipt " "$(doc)"
+  check "slip mid-word: the fix is offered once, at the pause" "1" "$(offers_of receipt)"
+  pick_offered receipt 3; sleep 1.2
+  check "slip mid-word: the offer that came at the pause still takes a pick" "We need a receipt " "$(doc)"
 
   # A line with no closing mark gets its second look when the writer stops in it. The doubled word
   # is one the sentence rules fix and the word-by-word check cannot see.
@@ -973,15 +995,17 @@ if since_mark realword | grep -q "Offered [0-9]* spelling fix"; then echo "PASS 
 press 48; sleep 1
 check "real-word bar Tab applies" "I want to go there " "$(doc)"
 
-clear_doc; mark keep; type_text "ask Kubernets"; sleep 1.2
+# The bar for a word that is another word in the wrong place: the strip never answers that one,
+# so it is the bar that is up. Slot 1 is the word as typed; Up moves to it and Tab keeps it.
+clear_doc; mark keep; type_text "I want to go their "; sleep 1.2
 press 126; sleep 0.2; press 48; sleep 1
-check "keep typed word via bar" "Ask Kubernets " "$(doc)"
+check "keep typed word via bar" "I want to go their " "$(doc)"
 
-# Mid-word, so the bar is certain to be up (a finished `recipt` may be fixed without asking). Slot 1
-# is the word as typed, slot 2 the first fix (recipe), slot 3 the second (receipt).
-clear_doc; type_text "we need a recipt"; sleep 1.2
-press_option 20; sleep 1.2
-check "bar: Option-3 picks the third slot" "We need a receipt " "$(doc)"
+# A slip the writer stops in. In the bar slot 1 is the word as typed, slot 2 the first fix
+# (recipe), slot 3 the second (receipt); the strip has no slot for the word as typed.
+clear_doc; mark; type_text "we need a recipt"; sleep 1.2
+pick_offered receipt 3; sleep 1.2
+check "offer: Option and a digit pick the word in that slot" "We need a receipt " "$(doc)"
 
 clear_doc; type_text "I will meat "; sleep 1.2
 press 48; sleep 1.2

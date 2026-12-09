@@ -114,6 +114,7 @@ extension SuggestionCoordinator {
 
         guard SuggestionRequestFactory.shouldGenerateSuggestion(for: rawContext.precedingText) else {
             wordPredictionPresenter?.hidePredictions()
+            wordPredictionPresenter?.noteFieldHasNoText()
             // The word the spelling bar was offered for is gone with the rest of the text. Left
             // up, the bar went on taking Tab and the arrows for five seconds with nothing to fix.
             candidateOfferPresenter?.dismissChoices()
@@ -722,7 +723,17 @@ extension SuggestionCoordinator {
     /// offering, or applying a correction; `false` proceeds with a normal continuation. Kept separate
     /// so `generateFromCurrentFocus` stays within the project's cyclomatic-complexity budget.
     private func handleTypoGate(rawContext: FocusedInputSnapshot, workID: UInt64) -> Bool {
+        let lastGated = lastGatedPrecedingText
         lastGatedPrecedingText = rawContext.precedingText
+        // The writer deleted back to a word they finished earlier. That word was judged at its
+        // own space; judged again as "just finished" its bar came back (or its fix was typed)
+        // in the middle of a rewrite, and the bar took the word strip down with it.
+        if let lastGated, Self.isDeletedBackToAFinishedWord(rawContext.precedingText, from: lastGated) {
+            preparedTypoGate = nil
+            candidateOfferPresenter?.dismissChoices()
+            noteTextForWordStrip(rawContext)
+            return false
+        }
         if let dismissed = dismissedTypo {
             if dismissed.covers(precedingText: rawContext.precedingText) {
                 // Escape on the bar: no bar and no fix for this word, as if it were spelled right.
@@ -1014,6 +1025,22 @@ extension SuggestionCoordinator {
     }
 
     /// Feeds the word strip unless another Cotabby card owns the caret; two panels would stack.
+    /// True when `text` is `earlier` with its end deleted and stops right after a finished word.
+    static func isDeletedBackToAFinishedWord(_ text: String, from earlier: String) -> Bool {
+        guard text.count < earlier.count, earlier.hasPrefix(text), let last = text.last else { return false }
+        return last.isWhitespace || last.isPunctuation
+    }
+
+    /// A key that was held down has been let go. In an app that keeps up, the field already held
+    /// its final text by then, so the wait for the app to publish saw no change and drew nothing:
+    /// after holding Backspace over a few words the writer had no strip until they typed again.
+    func feedWordStripAfterHeldKey() {
+        focusModel.refreshNow()
+        guard let context = focusModel.snapshot.context, !context.isSecure,
+              SuggestionRequestFactory.shouldGenerateSuggestion(for: context.precedingText) else { return }
+        noteTextForWordStrip(context)
+    }
+
     func noteTextForWordStrip(_ context: FocusedInputSnapshot) {
         guard !isInlinePanelOwningKeys else {
             wordPredictionPresenter?.hidePredictions()
