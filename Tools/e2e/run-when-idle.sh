@@ -21,9 +21,11 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 IDLE_SECONDS="${IDLE_SECONDS:-300}"
 ATTEMPTS="${ATTEMPTS:-6}"
 MODEL="$HOME/Library/Application Support/Cotabby Dev/SentenceModel/spelling-qwen3-0.6b-q8_0.gguf"
-mkdir -p "$OUT/pinned"
+mkdir -p "$OUT/pinned/TestHost"
 cp "$REPO/Tools/e2e/live-smoke.sh" "$REPO/Tools/e2e/build-host.sh" "$OUT/pinned/"
-cp -R "$REPO/Tools/e2e/TestHost" "$OUT/pinned/TestHost"
+# The folder's contents, not the folder: into a results folder used before, `cp -R` of the
+# folder put the new host inside the old one, and the old one was built.
+cp -R "$REPO/Tools/e2e/TestHost/." "$OUT/pinned/TestHost/"
 
 locked() { ioreg -n Root -d1 -a | grep -A1 CGSSessionScreenIsLocked | grep -q "<true/>"; }
 idle() { ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print int($NF/1000000000); exit}'; }

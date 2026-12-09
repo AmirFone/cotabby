@@ -290,7 +290,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         panel.onSelectIndex = { [weak self] index in
             // A click on a word is the writer being there, like a key.
             self?.idle.noteActivity()
-            if let word = self?.word(inSlot: index) { self?.commit(word: word) }
+            self?.pickClicked(slot: index)
         }
         idle.whenRunOut { [weak self] in self?.hide(because: "left alone too long") }
         panel.onClickOutside = { [weak self] in
@@ -896,6 +896,20 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
     }
 
+    /// A click on a word picks it. The second click of a double-click does not: by then the
+    /// strip under the pointer holds the words for after the pick, and the click would type
+    /// the first of those as well.
+    private func pickClicked(slot: Int) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard now &- lastClickPickUptime >= Self.clickPickQuietNanoseconds, let word = word(inSlot: slot) else { return }
+        lastClickPickUptime = now
+        commit(word: word)
+    }
+
+    private var lastClickPickUptime: UInt64 = 0
+    /// Shorter than a deliberate second click on the next word, longer than a double-click.
+    private static let clickPickQuietNanoseconds: UInt64 = 350_000_000
+
     private func word(inSlot slot: Int) -> String? {
         guard let words = showing?.prediction.words, words.indices.contains(slot) else { return nil }
         return words[slot]
@@ -1395,6 +1409,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     // MARK: - Presentation
 
     private func show(_ next: Showing, for text: String) {
+        // A strip still held back for the model's answer was for an earlier text. Drawn when its
+        // wait ran out, it replaced the strip for the next word after a pick with the completions
+        // of the word just picked, and a Tab on those typed nothing.
+        awaitTimeout?.cancel()
+        awaitTimeout = nil
+        awaited = nil
         let wasCapturing = isCapturing
         shownText = text
         if let use = stripUse.shown(next.prediction.words, for: text) { onStripUse?(use) }
@@ -1495,7 +1515,10 @@ extension WordPredictionController {
             nearMisses: { symSpellCorrector.nearMissCompletions(of: $0, limit: $1) },
             isHardToSpell: { hardWords.contains($0) },
             languageModel: { languageModel?.scores(forTextBefore: $0) },
-            isKnownWord: { supplement.contains($0) },
+            // The whole dictionary, not only the table's own words: `misbehaves` and `gracile`
+            // are English the table never counted, and two such words used to silence the strip
+            // as "another language" for the next four. Words of other languages are not in it.
+            isKnownWord: { supplement.contains($0) || symSpellCorrector.isDictionaryWord($0) },
             americanSpellings: americanSpellings
         )
         // The writer's own terms are counted in lowercase (`PersonalPhraseModel.Vouching`); their

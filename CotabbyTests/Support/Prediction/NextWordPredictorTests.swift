@@ -774,6 +774,20 @@ final class NextWordPredictorTests: XCTestCase {
         XCTAssertEqual(prediction?.words.first, "the")
     }
 
+    func test_headingInCapitalsOnTheLineAbove_doesNotPutTheNextLineInCapitals() {
+        // #given a heading of two words in capitals, and a new line under it
+        let prediction = NextWordPredictor.predict(textBefore: "REST ROUTES\n", sources: sources())
+
+        // #then the line under it is ordinary text
+        XCTAssertEqual(prediction?.words.first, "The")
+    }
+
+    func test_wordsInCapitalsOnTheSameLine_stillPutTheStripInCapitals_underAnotherLine() {
+        let prediction = NextWordPredictor.predict(textBefore: "see below\nTHIS IS GREAT ", sources: sources())
+
+        XCTAssertEqual(prediction?.words.first, "THE")
+    }
+
     func test_wordsInCapitals_putTheStripInCapitals() {
         // #given a writer in caps lock, three words in
         let prediction = NextWordPredictor.predict(textBefore: "THIS IS GREAT ", sources: sources())

@@ -70,6 +70,21 @@ final class EmojiPickerControllerTests: XCTestCase {
         }
     }
 
+    func test_commitWhileTheFieldReadIsAKeyBehind_deletesWhatWasTyped_notWhatWasRead() {
+        runOnMainActor {
+            // #given a field whose last read is one letter behind the keys
+            let harness = Harness(precedingText: ":smil")
+            harness.openAndType(":smile")
+
+            // #when the emoji is picked
+            XCTAssertTrue(harness.controller.observe(Harness.keyEvent(48)))
+            harness.flushMainQueue()
+
+            // #then the whole typed run goes, opening colon included
+            XCTAssertEqual(harness.inserter.calls.first?.deleteCount, 6)
+        }
+    }
+
     func test_rebindingAcceptKeyIsHonoredForCommit() {
         runOnMainActor {
             let harness = Harness(precedingText: ":smile")

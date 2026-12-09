@@ -764,6 +764,34 @@ final class SuggestionCoordinatorSpellingModelTests: XCTestCase {
         XCTAssertEqual(appliedFix(gateDecision(for: text, in: rig)), "What")
     }
 
+    func test_capitalizedKnownSlipBehindAListMark_isStillFixed() throws {
+        let text = "todo\n- Wat "
+        let rig = try makeRig(text: text)
+
+        XCTAssertEqual(appliedFix(gateDecision(for: text, in: rig)), "What")
+    }
+
+    func test_wordOnTheWritersOwnList_isNotAMisspelling_norAreItsFirstLetters() throws {
+        // #given a name the system checker does not know, added to My Words
+        let suite = "SpellingModelTests.myWords.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let list = MyWords(defaults: defaults)
+        let rig = try makeRig(text: "ask Zorblatt ")
+        var inputs = TypoGateInputs(dependencies: rig.coordinator.spellingEngineDependencies, precedingText: "ask Zorblatt ", textAfter: "")
+        XCTAssertTrue(inputs.isTypo("Zorblatt"))
+
+        // #when it is listed
+        list.add("Zorblatt")
+        rig.coordinator.myWords = list
+        inputs = TypoGateInputs(dependencies: rig.coordinator.spellingEngineDependencies, precedingText: "ask Zorblatt ", textAfter: "")
+
+        // #then it is spelled right, in any casing, and so is the start of it while it is typed
+        XCTAssertFalse(inputs.isTypo("Zorblatt"))
+        XCTAssertFalse(inputs.isTypo("zorblatt"))
+        XCTAssertTrue(inputs.isWordInProgress("zorbl"))
+    }
+
     func test_habit_isStillAppliedToTheSameSlipAtTheStartOfASentence() throws {
         // #given the same writer
 

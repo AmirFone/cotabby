@@ -60,6 +60,9 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
     /// the bar and reaches the app, so sending a chat message never turns into a correction.
     private var hasNavigated = false
     private var pendingDecision: PendingDecision?
+    /// Counts every key heard, so a pick that is tried again later can tell that the writer has
+    /// typed on since (`typeAgainOrGiveUp`).
+    private var keysHeard: UInt64 = 0
     /// The Accessibility element of the field the list on screen was opened in: the second of a
     /// field's two names (see `handleFocusSnapshot`).
     private var shownElement: String?
@@ -199,6 +202,7 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
     @discardableResult
     func observe(_ event: CapturedInputEvent) -> Bool {
         pendingDecision = nil
+        keysHeard &+= 1
         switch phase {
         case .idle:
             return false
@@ -358,8 +362,18 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
             onNote?(note)
             return
         }
+        let keysHeardAtThePick = keysHeard
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.pickRereadSeconds) { [weak self] in
             guard let self, case .idle = self.phase else { return }
+            // The writer typed on. The field may show the word by now and not yet what they
+            // typed after it, and a plan made from that read would delete their new letters.
+            guard self.keysHeard == keysHeardAtThePick else {
+                var note = TrainingNote(kind: "pickMiss", how: "keyFollowed")
+                note.what = "bar"
+                note.word = choice
+                self.onNote?(note)
+                return
+            }
             self.focusModel.refreshNow()
             self.type(choice: choice, from: offer, pickedRunnerUp: pickedRunnerUp, attempt: attempt + 1)
         }
@@ -418,8 +432,10 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
     private func keep(typo: String, offer: CandidateOffer, precedingText: String) {
         correctionMemory.recordKept(offer.keepKey ?? typo)
         journal?.record(.keptAsTyped, typed: typo, final: typo, offered: offer.candidates.first { $0 != typo })
-        if precedingText.hasSuffix(typo), nothingFollowsTheCaret {
-            _ = inserter.insert(" ")
+        if precedingText.hasSuffix(typo), nothingFollowsTheCaret, inserter.insert(" ") {
+            // Like the space a pick types: the Space the writer presses next out of habit is
+            // then not a second one.
+            onPickAddedSpace?(precedingText + " ")
         }
         focusModel.refreshNow()
         onCommitted?()

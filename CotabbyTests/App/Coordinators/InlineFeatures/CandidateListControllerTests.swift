@@ -286,6 +286,22 @@ final class CandidateListControllerTests: XCTestCase {
         XCTAssertTrue(harness.memory.isKept("kubernets"))
     }
 
+    func test_keepingTheTypedWordMidWord_announcesTheSpaceItTypes() {
+        // #given a mid-word bar
+        let harness = makeHarness(precedingText: "ask Kubernets")
+        var announced: [String] = []
+        harness.controller.onPickAddedSpace = { announced.append($0) }
+        harness.controller.presentChoices(harness.barOffer(typo: "Kubernets", fixes: ["Kubernetes"]))
+
+        // #when the quoted slot is picked
+        _ = harness.controller.observe(Self.key(126))
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the strip hears of the space, so the writer's own Space is not a second one
+        XCTAssertEqual(announced, ["ask Kubernets "])
+    }
+
     // MARK: - The space a pick types
 
     func test_pickBeforeExistingPunctuation_typesNoSpace() {
@@ -564,6 +580,27 @@ final class CandidateListControllerTests: XCTestCase {
         XCTAssertTrue(harness.inserter.replacements.isEmpty)
         XCTAssertEqual(notes.count, 1)
         XCTAssertEqual(notes.first?.kind, "pickMiss")
+    }
+
+    func test_pickWhenTheWriterTypedOn_andTheFieldShowsOnlyTheWordSoFar_typesNothing() {
+        // #given a bar for "teh" and a field that is behind at the moment of the pick
+        let harness = makeHarness(precedingText: "I saw te")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        harness.controller.presentChoices(harness.barOffer(typo: "teh", fixes: ["the", "ten"]))
+
+        // #when the writer types on, and the field catches up with the word but not yet with
+        // what they typed after it
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        _ = harness.controller.observe(CapturedInputEvent(kind: .textMutation, keyCode: 7, characters: "x", flags: []))
+        harness.focus.setPrecedingText("I saw teh")
+        latePickRunMainLoop(for: 0.4)
+
+        // #then no plan is made from that read: it would delete the letters typed since
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+        XCTAssertEqual(notes.map(\.how), ["keyFollowed"])
+        XCTAssertEqual(harness.commits, 0)
     }
 
     func test_pickWhenTheFieldIsAlreadyRight_typesAtOnceWithoutANote() {

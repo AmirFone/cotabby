@@ -242,6 +242,9 @@ final class WordLanguageModelService {
         // order arriving inside the strip's wait and the words swapping after they are drawn.
         guard key != answerOnItsWay else { return }
         answerOnItsWay = key
+        // The worker also drops a look-ahead that is still waiting. One that never reported
+        // back must be askable again, or the text it was for is never read ahead.
+        if aheadAsked != ahead?.key { aheadAsked = nil }
         worker.request(.answer(key)) { [weak self] in self?.accept($0) }
     }
 

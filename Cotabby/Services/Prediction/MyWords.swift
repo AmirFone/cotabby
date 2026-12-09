@@ -93,6 +93,11 @@ final class MyWords: ObservableObject {
         words.contains { $0.lowercased() == word.lowercased() }
     }
 
+    /// Whether these letters, in lowercase, are the start of a listed word (or the whole of one).
+    func hasWord(startingWith lowercasedLetters: String) -> Bool {
+        words.contains { $0.lowercased().hasPrefix(lowercasedLetters) }
+    }
+
     /// The writer corrected something into `word`. Returns the word when this correction is the
     /// one that makes it worth offering, nil otherwise. Counting starts again after an offer, so
     /// an offer that was dismissed without an answer comes back only after as many corrections.

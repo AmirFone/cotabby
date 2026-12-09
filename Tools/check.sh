@@ -49,6 +49,12 @@ lint() {
 unit_tests() {
   local with_model=()
   if [ -z "${FAST:-}" ] && [ -f "$MODEL" ]; then with_model=(env "TEST_RUNNER_WORD_LM_FILE=$MODEL"); fi
+  # Without the model file the tests that run the word strip against it skip themselves, and a
+  # skip is not a failure: the stage would say PASS for a run that never drew a real strip.
+  if [ -z "${FAST:-}" ] && [ ! -f "$MODEL" ]; then
+    echo "NOT RUN: the word strip's real-model tests (no model at $MODEL; FAST=1 leaves them out on purpose)"
+    return 1
+  fi
   # (`${array[@]+...}`: the system bash calls an empty array unset.)
   ${with_model[@]+"${with_model[@]}"} xcodebuild test -project Cotabby.xcodeproj -scheme Cotabby -destination 'platform=macOS' \
     -derivedDataPath "$TESTS_DERIVED" CODE_SIGNING_ALLOWED=NO > "$OUT/unit-full.log" 2>&1

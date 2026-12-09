@@ -24,9 +24,21 @@ final class PickLeftoverLandingTests: XCTestCase {
             states,
             [
                 "I saw the re", "I saw the r", "I saw the ",
-                "I saw the r", "I saw the re", "I saw the rep", "I saw the repo", "I saw the repor", "I saw the report"
+                "I saw the r", "I saw the re", "I saw the rep", "I saw the repo", "I saw the repor", "I saw the report",
+                // The same word arriving behind one letter that was not deleted, then behind two.
+                "I saw the rr", "I saw the rre", "I saw the rrep", "I saw the rrepo", "I saw the rrepor", "I saw the rreport",
+                "I saw the rer", "I saw the rere", "I saw the rerep", "I saw the rerepo", "I saw the rerepor", "I saw the rereport"
             ]
         )
+    }
+
+    func test_statesOnTheWay_holdTheWordArrivingBehindALeftoverLetter_soTheCheckStaysOpen() {
+        // #given a fix that lost a Backspace, in an app that shows the word a letter at a time
+        // #then the read with the leftover and the first letter is the app on its way, and the
+        // read with the whole word behind the leftover is still judged a leftover
+        XCTAssertTrue(fix.statesOnTheWay.contains("I said tt"))
+        XCTAssertTrue(fix.statesOnTheWay.contains("I said tth"))
+        XCTAssertFalse(fix.statesOnTheWay.contains(readAfterLeftover(of: fix, kept: 1)))
     }
 
     func test_statesOnTheWay_hasOnlyTheTypedLetters_forAPickWithNoLetters() {
@@ -49,7 +61,10 @@ final class PickLeftoverLandingTests: XCTestCase {
         // #then four Backspaces go, then `the` grows letter by letter
         XCTAssertEqual(
             states,
-            ["I said teh", "I said te", "I said t", "I said ", "I said t", "I said th", "I said the"]
+            [
+                "I said teh", "I said te", "I said t", "I said ", "I said t", "I said th", "I said the",
+                "I said tt", "I said tth", "I said tthe", "I said tet", "I said teth", "I said tethe"
+            ]
         )
     }
 

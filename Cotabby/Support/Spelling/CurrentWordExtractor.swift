@@ -194,7 +194,9 @@ enum CurrentWordExtractor {
             if text[prior].isWhitespace { break }
             start = prior
         }
-        let word = text[start...].trimmingCharacters(in: .punctuationCharacters).lowercased()
+        // Apps that curl the apostrophe as it is typed give `don’t`; the tables have `don't`.
+        let word = text[start...].replacingOccurrences(of: "’", with: "'")
+            .trimmingCharacters(in: .punctuationCharacters).lowercased()
         return word.isEmpty || !word.allSatisfy({ $0.isLetter || $0 == "'" }) ? nil : word
     }
 

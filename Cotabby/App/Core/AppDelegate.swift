@@ -251,6 +251,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         // Lines of the training record still on their way to the file are written before the app goes.
         TrainingLog.backgroundDisk.sync {}
+        // The same for the writer's learned words and phrases (`PersonalDataDisk`).
+        PersonalDataDisk.waitUntilWritten()
         guard didStartServices else {
             return
         }

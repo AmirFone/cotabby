@@ -385,7 +385,11 @@ final class EmojiPickerController {
         // sequence and made the guard abort legitimate commits (the panel vanished with no emoji).
         let preceding = focusModel.snapshot.context?.precedingText ?? ""
         let measured = EmojiQueryRun.trailingRunUTF16Length(in: preceding)
-        let deleteCount = measured ?? fallbackUTF16
+        // The snapshot is from the last poll and can be a key or two behind (in a chat or browser
+        // window, usually): it then ends in a shorter run than was typed, and a count taken from
+        // it left the opening colon in front of the emoji. The keys heard are never behind, so
+        // the read only counts when it shows more than they do.
+        let deleteCount = max(measured ?? 0, fallbackUTF16)
         CotabbyLogger.suggestion.debug(
             "emoji replace glyph=\(glyph) deleteUTF16=\(deleteCount) measured=\(measured != nil)"
         )

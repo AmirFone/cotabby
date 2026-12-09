@@ -97,6 +97,14 @@ nonisolated struct AutoFixOutcomeTracker {
     /// text was edited, or whose field changed, is dropped without a verdict.
     mutating func observe(_ precedingText: String, field: UInt64 = 0) -> [AutoFixOutcome] {
         var outcomes: [AutoFixOutcome] = []
+        // An empty field is a message that was sent, or text that was cleared: what was fixed in
+        // it is gone, and nothing typed afterwards says anything about that fix. A fix at the
+        // very start of a message has no text before it, so every later text "begins with" it,
+        // and the same slip in the next message was read as the first fix undone.
+        guard !precedingText.allSatisfy(\.isWhitespace) else {
+            pending = pending.filter { $0.field != field }
+            return []
+        }
         pending = pending.compactMap { item in
             var item = item
             guard item.field == field, precedingText.hasPrefix(item.textBefore) else { return nil }

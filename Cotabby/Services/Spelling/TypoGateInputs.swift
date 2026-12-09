@@ -37,6 +37,11 @@ struct SpellingEngineDependencies {
     /// The bundled software terms in the spelling dictionary, lowercase (see `TechnicalVocabulary`).
     /// The system checker calls most of them misspelled (`kubectl`, `upsert`); they are not.
     var technicalTerms: Set<String> = []
+    /// Whether the writer put this word on their own list (My Words), and whether these letters
+    /// start a word on it. A listed word is spelled the way the writer wants it: without this
+    /// the gate went on flagging and fixing a name that had just been added.
+    var isListedWord: ((_ word: String) -> Bool)?
+    var isStartOfListedWord: ((_ lowercasedLetters: String) -> Bool)?
     /// How a word with a known way of writing it is written, by lowercase word: the technical list's
     /// usual capitals (`oauth` → OAuth, `api` → API; see `TechnicalVocabulary.capitals`), else the
     /// casing the writer uses for one of their own words (`PersonalVocabulary.preferredCasing`, which
@@ -137,7 +142,10 @@ final class TypoGateInputs {
               let word = CurrentWordExtractor.extractTrailingWord(from: precedingText)?.result.word,
               KnownMisspellings.fix(for: word) != nil, isCapitalizedMidSentence(word) else { return settings }
         let before = CurrentWordExtractor.textBeforeTrailingWord(in: precedingText) ?? ""
-        guard !before.reversed().prefix(while: \.isWhitespace).contains(where: \.isNewline) else { return settings }
+        // Also behind a list mark (`- Dont`, `> Dont`): still the first word of its line.
+        let lineSoFar = before.reversed().prefix { !$0.isNewline }
+        let startsItsLine = lineSoFar.count < before.count && lineSoFar.allSatisfy { $0.isWhitespace || "-*•>".contains($0) }
+        guard !startsItsLine else { return settings }
         var offered = settings
         offered.automaticallyFixTypos = false
         return offered
@@ -247,7 +255,8 @@ final class TypoGateInputs {
     static let mostConfidenceInAFixOfAnOwnWord = 0.5
 
     func isTypo(_ word: String) -> Bool {
-        guard memory?.isKept(word) != true, !dependencies.technicalTerms.contains(word.lowercased()) else { return false }
+        guard memory?.isKept(word) != true, dependencies.isListedWord?(word) != true,
+              !dependencies.technicalTerms.contains(word.lowercased()) else { return false }
         // `cant` and `thats` pass the system checker but are almost always a dropped apostrophe;
         // every `KnownMisspellings` key is a non-word or near-certain slip.
         if KnownMisspellings.fix(for: word) != nil { return true }
@@ -265,6 +274,7 @@ final class TypoGateInputs {
         if sources(for: word, isMidWord: true).isCommonWordPrefix { return true }
         let lowered = word.lowercased()
         return dependencies.technicalTerms.contains { $0.hasPrefix(lowered) } || memory?.isStartOfKeptWord(lowered) == true
+            || dependencies.isStartOfListedWord?(lowered) == true
     }
 
     func candidates(_ word: String, isMidWord: Bool) -> [SpellingCandidate] {

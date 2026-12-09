@@ -196,6 +196,8 @@ final class SuggestionCoordinator: ObservableObject {
     /// The bundled software terms the spelling dictionary took (lowercase); the sentence model
     /// leaves them as typed. Empty when that vocabulary is off.
     var technicalTerms: Set<String> = []
+    /// The writer's own list of words; a word on it is never a misspelling (`TypoGateInputs.isTypo`).
+    var myWords: MyWords?
     /// How the bundled software terms are usually capitalized (`github` → `GitHub`), so a case
     /// fix lands on that form and a term typed in lowercase is not given a capital nobody uses.
     var technicalCapitals: [String: String] = [:]

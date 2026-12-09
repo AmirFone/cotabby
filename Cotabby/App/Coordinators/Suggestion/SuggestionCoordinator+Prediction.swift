@@ -117,6 +117,8 @@ extension SuggestionCoordinator {
             // The word the spelling bar was offered for is gone with the rest of the text. Left
             // up, the bar went on taking Tab and the arrows for five seconds with nothing to fix.
             candidateOfferPresenter?.dismissChoices()
+            // Fixes waiting for their verdict were made in text that is gone (`observe`).
+            _ = autoFixOutcomes.observe(rawContext.precedingText, field: rawContext.focusChangeSequence)
             clearSuggestion()
             hideOverlay(reason: "Overlay hidden because the field has no typed text yet.")
             state = .idle
@@ -1065,6 +1067,8 @@ extension SuggestionCoordinator {
             wrongWordModel: wrongWordModel,
             americanSpellings: americanSpellings,
             technicalTerms: technicalTerms,
+            isListedWord: myWords.map { list in { list.contains($0) } },
+            isStartOfListedWord: myWords.map { list in { list.hasWord(startingWith: $0) } },
             // The strip's own lookup: a listed term's capitals (`api` is API), else the writer's.
             usualCasing: { [technicalCapitals, personalVocabulary] word in
                 technicalCapitals[word] ?? personalVocabulary?.preferredCasing(of: word)
@@ -1110,7 +1114,10 @@ extension SuggestionCoordinator {
         // never noticed, and that must stay fixable.
         let memory = personalCorrectionMemory, vocabulary = personalVocabulary, corrector = symSpellCorrector
         let technical = technicalTerms
-        let isWritersOwn: (String) -> Bool = { memory?.isKept($0) == true || technical.contains($0.lowercased()) }
+        let listed = myWords
+        let isWritersOwn: (String) -> Bool = {
+            memory?.isKept($0) == true || technical.contains($0.lowercased()) || listed?.contains($0) == true
+        }
         let words = SentenceModelGate.WordChecks(
             isInDictionary: { corrector.isDictionaryWord($0.lowercased()) || vocabulary?.preferredCasing(of: $0) != nil },
             isWritersOwn: isWritersOwn

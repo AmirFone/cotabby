@@ -224,6 +224,10 @@ final class CurrentWordExtractorTests: XCTestCase {
         }
     }
 
+    func test_wordBeforeTrailingWord_writesACurledApostropheTheWayTheTablesDo() {
+        XCTAssertEqual(CurrentWordExtractor.wordBeforeTrailingWord(in: "I don’t no "), "don't")
+    }
+
     func test_wordBeforeTrailingWord_skipsANonBreakingSpaceAfterTheWord() {
         // #given a finished word whose space is non-breaking
         let previous = CurrentWordExtractor.wordBeforeTrailingWord(in: "I saw teh\u{00A0}")

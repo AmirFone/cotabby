@@ -1107,9 +1107,11 @@ final class WordPredictionControllerTests: XCTestCase {
 
     /// A strip on screen for `I want to g`, and a language model that will be asked about
     /// whatever is typed next: the strip for the next key is held back, and this one stays up.
-    private func makeHarnessWithAStripHeldBackAfterTheNextKey() -> Harness {
+    private func makeHarnessWithAStripHeldBackAfterTheNextKey(dictionary: Set<String> = []) -> Harness {
         let pending = StripCommitCounter()
-        let harness = makeHarness(precedingText: "I want to g", isLanguageModelPending: { _ in pending.value > 0 })
+        let harness = makeHarness(
+            precedingText: "I want to g", isLanguageModelPending: { _ in pending.value > 0 }, dictionary: dictionary
+        )
         harness.note("I want to g")
         pending.value = 1
         return harness
@@ -1146,6 +1148,42 @@ final class WordPredictionControllerTests: XCTestCase {
         // #then the word for the letters typed replaces both of them
         XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [2])
         XCTAssertEqual(harness.inserter.replacements.first?.text, "get ")
+    }
+
+    func test_stripHeldBackForTheModel_isNotDrawnOverTheStripThatFollowsAPick() {
+        // #given the strip for the next word, a `g` whose strip is held back for the language
+        // model, and a Tab on the word still on screen before that wait ran out
+        let pending = StripCommitCounter()
+        let harness = makeHarness(precedingText: "I want to ", isLanguageModelPending: { _ in pending.value > 0 })
+        harness.note("I want to ")
+        XCTAssertEqual(harness.panel.words.first, "go")
+        pending.value = 1
+        _ = harness.controller.observe(Self.typed("g"))
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+        let afterThePick = harness.panel.words
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+
+        // #when the wait for the model runs out
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+
+        // #then the strip is still the one for the next word, not completions of `go` again
+        XCTAssertEqual(harness.panel.words, afterThePick)
+    }
+
+    func test_secondClickOfADoubleClick_picksNoSecondWord() {
+        // #given a strip listing `go` and `get`
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+
+        // #when a word is double-clicked
+        harness.panel.onSelectIndex?(0)
+        harness.panel.onSelectIndex?(0)
+        flushMainQueue()
+
+        // #then one word is typed
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
     }
 
     func test_wordThatStillCompletesTheLetters_countsAsAskedFor_onTheStripOrNot() {

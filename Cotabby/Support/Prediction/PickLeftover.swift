@@ -48,8 +48,18 @@ nonisolated enum PickLeftover {
             let before = stem + prefix
             let going = prefix.isEmpty ? [] : (1...prefix.count).map { String(before.dropLast($0)) }
             let coming = typed.indices.dropFirst().map { stem + typed[..<$0] }
-            return going + coming
+            // And the same arrival in front of a letter or two that were not deleted: an edit
+            // that lost a Backspace, in an app that shows the word a letter at a time. Such a
+            // read used to end the check as "other text", before the read that shows the whole
+            // word behind the leftover and gets it repaired.
+            let comingAfterLeftover = (0..<min(prefix.count, Self.longestLeftoverOnTheWay)).flatMap { kept in
+                typed.indices.dropFirst().map { stem + prefix.prefix(kept + 1) + typed[..<$0] }
+            }
+            return going + coming + comingAfterLeftover
         }
+
+        /// Every leftover seen in recorded typing was one letter.
+        private static let longestLeftoverOnTheWay = 2
     }
 
     /// What a read of the field says about an edit.

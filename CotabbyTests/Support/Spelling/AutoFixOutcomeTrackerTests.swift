@@ -27,6 +27,30 @@ final class AutoFixOutcomeTrackerTests: XCTestCase {
         XCTAssertEqual(outcomes, [.init(kind: .reverted, typo: "kubernets", fix: "kubernetes")])
     }
 
+    func test_sameSlipInTheNextMessage_isNotTheFirstFixUndone() {
+        // #given a fix at the very start of a chat message, seen in the field
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "teh ")
+        XCTAssertEqual(tracker.observe("the "), [])
+
+        // #when the message is sent (the field is empty) and the next one starts with the slip
+        XCTAssertEqual(tracker.observe(""), [])
+        let outcomes = tracker.observe("teh ")
+
+        // #then nothing was undone: the first fix went with its message
+        XCTAssertEqual(outcomes, [])
+        XCTAssertEqual(tracker.pendingCount, 0)
+    }
+
+    func test_emptyReadOfAnotherField_keepsTheFixWaiting() {
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "teh ", field: 1)
+
+        _ = tracker.observe("", field: 2)
+
+        XCTAssertEqual(tracker.pendingCount, 1)
+    }
+
     func test_textInAnotherField_isNotAVerdictOnTheFix() {
         // #given a fix of the first word in one field (nothing stands before it)
         var tracker = AutoFixOutcomeTracker()

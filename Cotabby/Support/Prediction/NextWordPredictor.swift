@@ -771,7 +771,14 @@ nonisolated enum NextWordPredictor {
         var end = body.endIndex
         var wordsRead = 0
         while inCapitals.count < wordsInCapitalsThatShout.upperBound, wordsRead < wordsReadForShouting {
-            while end > body.startIndex, !isWordCharacter(body[body.index(before: end)]) { end = body.index(before: end) }
+            // Only this line is read. A heading in capitals (`REST API`) says nothing about the
+            // line under it, and put every suggestion there in capitals.
+            var isLineStart = false
+            while end > body.startIndex, !isWordCharacter(body[body.index(before: end)]) {
+                end = body.index(before: end)
+                if body[end].isNewline { isLineStart = true; break }
+            }
+            if isLineStart { break }
             var start = end
             while start > body.startIndex, isWordCharacter(body[body.index(before: start)]) { start = body.index(before: start) }
             guard start < end else { break }
