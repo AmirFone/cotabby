@@ -76,10 +76,14 @@ nonisolated enum SentenceCapitalization {
         guard let terminal = tail.last, ".!?".contains(terminal) else { return false }
         if tail.hasSuffix("..") { return false }
         guard terminal == "." else { return true }
+        // `(vs.` and `"e.g.` are the abbreviation behind an opening mark, as the strip reads
+        // them (`NextWordPredictor.abbreviationStart`). Read with the mark, `(vs.` was no
+        // abbreviation, and the word after it got a capital in the middle of the sentence.
         let lastToken = tail.split(whereSeparator: \.isWhitespace).last.map { $0.lowercased() } ?? ""
-        if abbreviations.contains(lastToken) { return false }
+        let word = lastToken.drop { !$0.isLetter && !$0.isNumber }
+        if abbreviations.contains(String(word)) { return false }
         // Initials and dotted acronyms: `J.`, `U.S.`
-        let letters = lastToken.filter(\.isLetter)
-        return letters.count > 1 && !lastToken.dropLast().contains(".")
+        let letters = word.filter(\.isLetter)
+        return letters.count > 1 && !word.dropLast().contains(".")
     }
 }

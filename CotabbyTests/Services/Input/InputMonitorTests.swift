@@ -182,6 +182,42 @@ final class InputMonitorTests: XCTestCase {
         }
     }
 
+    func test_keyAPanelTookWhileTheConsumingTapIsOff_isReportedAsHavingReachedTheApp() throws {
+        try runOnMainActor {
+            // #given a panel that takes the key, and a consuming tap macOS has switched off
+            let (monitor, _) = makeFixingMonitor(ready: false)
+            monitor.emojiCaptureKeyDecider = { _ in .consume }
+            var isOff = true
+            monitor.isConsumingTapOffOverride = { isOff }
+            var reports = 0
+            monitor.onClaimedKeyReachedTheApp = { reports += 1 }
+
+            // #when the key is heard, and then another once the tap is back on
+            _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(48, timestamp: 2_101))
+            isOff = false
+            _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(48, timestamp: 2_102))
+
+            // #then only the first is reported: the app has that key, whatever the panel decided
+            XCTAssertEqual(reports, 1)
+        }
+    }
+
+    func test_keyNoPanelTookWhileTheConsumingTapIsOff_isNotReported() throws {
+        try runOnMainActor {
+            // #given no panel wants the key, and a consuming tap that is off
+            let (monitor, _) = makeFixingMonitor(ready: false)
+            monitor.emojiCaptureKeyDecider = { _ in .notHandled }
+            monitor.isConsumingTapOffOverride = { true }
+            var reports = 0
+            monitor.onClaimedKeyReachedTheApp = { reports += 1 }
+
+            _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(34, timestamp: 2_103))
+
+            // #then there is nothing to report: the key was the app's anyway
+            XCTAssertEqual(reports, 0)
+        }
+    }
+
     func test_keyAPanelTook_isNotOfferedToSpelling() throws {
         try runOnMainActor {
             // #given a panel that takes the key, and a fix that says it is ready

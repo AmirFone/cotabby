@@ -359,7 +359,12 @@ enum TypoCorrectionReplacementPlanner {
               normalizedCorrection != expectedTypo,
               let live = CurrentWordExtractor.extractTrailingWord(from: precedingText),
               live.result.word == expectedTypo,
-              !requiresTrailingSpace || live.trailingSpaceCount == 1 else {
+              !requiresTrailingSpace || live.trailingSpaceCount == 1,
+              // Two hyphens are one long dash in a field that makes dashes of them, and a read
+              // taken a moment early still shows the two. Counted as two keys, the Backspaces
+              // went one too far and took the space before the word: `to teh--` became
+              // `tothe—`. How many characters stand there is not known, so nothing is typed.
+              !live.trailingPunctuation.contains("--") else {
             return nil
         }
 

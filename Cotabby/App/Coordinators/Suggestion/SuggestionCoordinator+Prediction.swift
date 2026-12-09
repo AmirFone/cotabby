@@ -1025,7 +1025,11 @@ extension SuggestionCoordinator {
     /// typed past is recorded as accepted, one they undid marks the typed word as intended so it is
     /// never auto-fixed again.
     private func settleAutoFixOutcomes(precedingText: String) {
-        for outcome in autoFixOutcomes.observe(precedingText, field: focusModel.snapshot.context?.focusChangeSequence ?? 0) {
+        let context = focusModel.snapshot.context
+        let outcomes = autoFixOutcomes.observe(
+            precedingText, field: context?.focusChangeSequence ?? 0, trailingText: context?.trailingText ?? ""
+        )
+        for outcome in outcomes {
             switch outcome.kind {
             case .confirmed:
                 personalCorrectionMemory?.recordAccepted(typo: outcome.typo, replacement: outcome.fix)

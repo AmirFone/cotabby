@@ -224,6 +224,12 @@ final class CandidateListPanelController: CandidateListPanelPresenting {
         if let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(midpoint) }) {
             return screen.visibleFrame
         }
+        // A caret behind the Dock or the menu bar is on a screen but outside every screen's
+        // visible part. The panel then belongs on that screen, not on the main one, where it
+        // used to jump on a second display (`OverlayController` looks twice in the same way).
+        if let screen = NSScreen.screens.first(where: { $0.frame.intersects(caretRect) }) {
+            return screen.visibleFrame
+        }
         return NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 800, height: 600)
     }
 

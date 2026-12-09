@@ -187,6 +187,22 @@ final class EmojiPickerControllerTests: XCTestCase {
         }
     }
 
+    func test_colonTypedAfterAnArrowMovedTheCaretIntoAWord_doesNotOpenThePicker() {
+        runOnMainActor {
+            // #given the picker open, closed by Shift+Left, which moves the caret into the word
+            let harness = Harness(precedingText: ":smile")
+            harness.openAndType(":smile")
+            let shiftLeft = CapturedInputEvent(kind: .textMutation, keyCode: 123, characters: "", flags: .maskShift)
+            _ = harness.controller.observe(shiftLeft)
+
+            // #when a colon is typed there
+            harness.openAndType(":")
+
+            // #then it is a colon inside a word, not the start of an emoji name
+            XCTAssertTrue(harness.panel.isHidden)
+        }
+    }
+
     func test_arrowWithNoMatchesPassesThroughAndClosesCapture() {
         runOnMainActor {
             let harness = Harness(precedingText: ":zzzzz")

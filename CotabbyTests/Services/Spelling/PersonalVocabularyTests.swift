@@ -24,6 +24,15 @@ final class PersonalVocabularyTests: XCTestCase {
         XCTAssertEqual(vocabulary.preferredCasing(of: "lindqvist"), "Lindqvist")
     }
 
+    func test_aWordWrittenTwiceInOneSentence_isCountedOnce() {
+        // #given one sentence that says a name twice
+        let vocabulary = PersonalVocabulary(fileURL: nil)
+        learn(vocabulary, "We met Lindqvist and Lindqvist works.")
+
+        // #then one writing is still not enough to trust the word
+        XCTAssertTrue(vocabulary.matches(for: "Lindqvsit").isEmpty)
+    }
+
     func test_dictionaryWordsRejectedSpellingsAndShortWordsAreNotLearned() {
         let vocabulary = PersonalVocabulary(fileURL: nil)
         for _ in 0..<3 {

@@ -29,7 +29,7 @@ final class SentenceProofreadingTests: XCTestCase {
     }
 
     func test_knownMisspellings_neverTouchesRealWordsOrSlang() {
-        for word in ["gonna", "wanna", "wont", "lets", "well", "its", "sed", "strait", "which", "with", "planed", "siting", "sez", "larf"] {
+        for word in ["gonna", "wanna", "wont", "lets", "well", "its", "sed", "strait", "which", "with", "planed", "siting", "sez", "larf", "tuf"] {
             XCTAssertNil(KnownMisspellings.fix(for: word), word)
         }
     }
@@ -65,6 +65,13 @@ final class SentenceProofreadingTests: XCTestCase {
         XCTAssertEqual(SentenceCapitalization.capitalized("the", textBefore: "("), "The")
         XCTAssertEqual(SentenceCapitalization.capitalized("the", textBefore: "Done. ("), "The")
         XCTAssertNil(SentenceCapitalization.capitalized("the", textBefore: "see ("))
+    }
+
+    func test_capitalization_readsAnAbbreviationBehindAnOpeningMark() {
+        // #then the dot of `(vs.` or `"e.g.` ends no sentence, bracket or not
+        XCTAssertNil(SentenceCapitalization.capitalized("the", textBefore: "Choose tea (vs. "))
+        XCTAssertNil(SentenceCapitalization.capitalized("the", textBefore: "Fruit, \"e.g. "))
+        XCTAssertEqual(SentenceCapitalization.capitalized("the", textBefore: "It is (done). "), "The")
     }
 
     func test_capitalization_leavesMidSentenceAbbreviationsAndNames() {

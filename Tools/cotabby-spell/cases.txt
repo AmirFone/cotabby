@@ -157,6 +157,8 @@ auto:Hello	hello, |
 auto:The	teh, |
 auto:The	(teh) |
 auto:the	see (teh) |
+auto:the	Choose tea (vs. teh |
+auto:Don't	Done. (Dont |
 proceed	it is called "adress |
 
 ## Contractions and apostrophes

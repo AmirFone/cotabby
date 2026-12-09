@@ -81,6 +81,12 @@ final class InputMonitor {
     /// by: a Tab meant for the word strip goes to the app. Reported so the training record can
     /// say how often that happens on a given Mac.
     var onTapDisabled: ((String) -> Void)?
+    /// A panel took a key at a moment the consuming tap could not keep it from the app, so the
+    /// app has the key as well. The word strip drops the pick it had queued for that key.
+    var onClaimedKeyReachedTheApp: (() -> Void)?
+    /// Whether the consuming tap is unable to hold a key back right now. Tests set it; the app
+    /// asks the tap itself (`isConsumingTapOff`).
+    var isConsumingTapOffOverride: (() -> Bool)?
 
     /// Reports physical pointer-down locations from the existing listen-only tap. The Calendar AX
     /// compatibility guard uses this to pause focus-tree reads before Calendar handles its fragile
@@ -756,7 +762,24 @@ final class InputMonitor {
         // tap's own turn, the answer could be gone: a panel that claimed Tab and then came down
         // in between (its pick ran, or the field changed) forgot the claim, and Tab went to the
         // app as well.
-        captureDecision = (event.timestamp, emojiCaptureKeyDecider(keyEvent))
+        let decision = emojiCaptureKeyDecider(keyEvent)
+        captureDecision = (event.timestamp, decision)
+        if decision == .consume, isConsumingTapOff {
+            CotabbyLogger.app.warning("A panel took a key while the consuming tap was off; the app has it too")
+            onClaimedKeyReachedTheApp?()
+        }
+    }
+
+    /// True when a key a panel has just taken cannot be kept from the app. macOS switches a tap
+    /// off when its app took too long over one key (the main thread was busy reading a slow
+    /// app's text, say) and passes every key on until the tap is switched back on; the notice
+    /// that this happened is handled in `handleAcceptTap`, but keys queued ahead of the notice
+    /// are still handed to the callbacks here, which would act on them as if they could be
+    /// consumed. Asked only for a key a panel took, so ordinary typing never pays for it.
+    private var isConsumingTapOff: Bool {
+        if let isConsumingTapOffOverride { return isConsumingTapOffOverride() }
+        guard let acceptTap else { return false }
+        return !CGEvent.tapIsEnabled(tap: acceptTap)
     }
 
     /// How long ago an event was made, in milliseconds: the time a key spent waiting for this

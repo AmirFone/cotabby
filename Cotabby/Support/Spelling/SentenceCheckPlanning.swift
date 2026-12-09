@@ -121,16 +121,28 @@ nonisolated enum FinishedSentenceExtractor {
     /// `example.com/page`: a dot between letters and then a slash, in one token. `read/write.` and
     /// `and/or` are not: their dot, if any, comes after the slash.
     ///
-    /// A file path counts as well: one that starts at the root or the home folder, or has two
-    /// slashes or more (`~/work/notes`, `src/app/main`). `and/or` has one.
+    /// A file path counts as well: one that starts at the home folder (`~/work/notes`), one from
+    /// the root with a folder in it (`/usr/local`), or one that ends in a file name with an
+    /// extension (`src/app/main.swift`). Slashes alone do not make a path: `he/she/they` and
+    /// the date `12/09/2026` have two, and a sentence with either is still a sentence; a lone
+    /// `/` or the `/4` of a fraction starts no path.
     private static func isAddressWithoutScheme(_ chunk: Substring) -> Bool {
-        if chunk.hasPrefix("/") || chunk.hasPrefix("~/") || chunk.filter({ $0 == "/" }).count >= 2 { return true }
+        if isFilePath(chunk) { return true }
         guard let slash = chunk.firstIndex(of: "/") else { return false }
         let host = chunk[..<slash]
         return host.indices.contains { index in
             host[index] == "." && index > host.startIndex && host[host.index(before: index)].isLetter
                 && host[host.index(after: index)...].first?.isLetter == true
         }
+    }
+
+    private static func isFilePath(_ chunk: Substring) -> Bool {
+        if chunk.hasPrefix("~/") { return true }
+        let slashes = chunk.filter { $0 == "/" }.count
+        if chunk.hasPrefix("/") { return slashes >= 2 && chunk.dropFirst().first?.isLetter == true }
+        guard slashes >= 2, let name = chunk.split(separator: "/").last, let dot = name.lastIndex(of: ".") else { return false }
+        let ending = name[name.index(after: dot)...]
+        return dot > name.startIndex && !ending.isEmpty && ending.allSatisfy(\.isLetter)
     }
 }
 

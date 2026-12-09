@@ -31,8 +31,16 @@ final class SentenceCheckPlanningTests: XCTestCase {
         // #then a path from the home folder or the root, or one with several folders, is not prose
         XCTAssertTrue(FinishedSentenceExtractor.looksMachineReadable("copy the notes from ~/work/notes now"))
         XCTAssertTrue(FinishedSentenceExtractor.looksMachineReadable("it is in /usr/local today"))
-        XCTAssertTrue(FinishedSentenceExtractor.looksMachineReadable("open src/app/main and look"))
+        XCTAssertTrue(FinishedSentenceExtractor.looksMachineReadable("open src/app/main.swift and look"))
         XCTAssertFalse(FinishedSentenceExtractor.looksMachineReadable("it is a yes/no question"))
+    }
+
+    func test_slashesInProse_doNotMakeAPath() {
+        // #then alternatives, a date, a lone slash and a fraction are still a sentence to check
+        XCTAssertFalse(FinishedSentenceExtractor.looksMachineReadable("he/she/they will review the draft"))
+        XCTAssertFalse(FinishedSentenceExtractor.looksMachineReadable("it is due on 12/09/2026."))
+        XCTAssertFalse(FinishedSentenceExtractor.looksMachineReadable("pick either / or for the answer"))
+        XCTAssertFalse(FinishedSentenceExtractor.looksMachineReadable("the ratio is 3 /4 today"))
     }
 
     func test_extract_ignoresUnfinishedShortAndMachineText() {

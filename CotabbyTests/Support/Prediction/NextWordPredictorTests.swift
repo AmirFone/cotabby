@@ -976,6 +976,16 @@ final class NextWordPredictorTests: XCTestCase {
         }
     }
 
+    func test_dotsThatTrailOff_doNotStartASentence() {
+        // #given a sentence that trails off in three dots, and one that ends in a single dot
+        let trailing = NextWordPredictor.predict(textBefore: "We want... ", sources: sources())
+        let ended = NextWordPredictor.predict(textBefore: "We want it. ", sources: sources())
+
+        // #then only the single dot starts a new sentence, as the capitalizer reads them
+        XCTAssertEqual(trailing?.words.first?.first?.isLowercase, true)
+        XCTAssertEqual(ended?.words.first?.first?.isUppercase, true)
+    }
+
     func test_noWithADot_isTheWordNo_andEndsTheSentence() {
         // #given `No.`, which the abbreviation list has for `no. 5` but which before a word is an answer
         let prediction = NextWordPredictor.predict(textBefore: "We want it? No. ", sources: sources())

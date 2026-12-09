@@ -63,10 +63,15 @@ final class PersonalVocabulary {
         let before = uses.count
         uses = uses.filter { !isDictionaryWord($0.key.lowercased()) }
         var changed = uses.count != before
+        // Once a sentence, however often the word stands in it: "written twice" is meant as two
+        // writings, and a name said twice in one sentence used to be trusted from that sentence
+        // alone, slip or not.
+        var counted = Set<String>()
         for token in WordToken.tokens(in: sentence) {
             let word = token.text
             guard word.count >= Self.minimumLength, !word.contains("'"), !word.contains("’"),
-                  !isDictionaryWord(word.lowercased()), isAcceptedSpelling(word) else { continue }
+                  !isDictionaryWord(word.lowercased()), isAcceptedSpelling(word),
+                  counted.insert(word).inserted else { continue }
             uses[word, default: 0] += 1
             changed = true
         }

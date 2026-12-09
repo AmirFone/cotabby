@@ -95,7 +95,10 @@ nonisolated struct AutoFixOutcomeTracker {
 
     /// Reads the latest text before the caret and returns the fixes it settles. A fix whose earlier
     /// text was edited, or whose field changed, is dropped without a verdict.
-    mutating func observe(_ precedingText: String, field: UInt64 = 0) -> [AutoFixOutcome] {
+    ///
+    /// `trailingText` is the text after the caret, when the caller has it. It tells a fix the
+    /// writer replaced from one they only typed in front of.
+    mutating func observe(_ precedingText: String, field: UInt64 = 0, trailingText: String = "") -> [AutoFixOutcome] {
         var outcomes: [AutoFixOutcome] = []
         // An empty field is a message that was sent, or text that was cleared: what was fixed in
         // it is gone, and nothing typed afterwards says anything about that fix. A fix at the
@@ -132,6 +135,10 @@ nonisolated struct AutoFixOutcomeTracker {
             // until this was reported they left no trace: nothing learned the right word, and
             // the count of undone fixes that tunes the threshold missed them.
             if item.wasSeen, wordIsFinished, !word.isEmpty, word != item.fix, word != item.typo {
+                // The caret was moved to in front of the fix and a word typed there: the fix
+                // still stands, behind the caret. Read as replaced, it took a habit down for a
+                // word the writer never touched.
+                if trailingText.drop(while: \.isWhitespace).lowercased().hasPrefix(item.fix) { return nil }
                 outcomes.append(AutoFixOutcome(kind: .replaced, typo: item.typo, fix: item.fix, replacement: word))
                 return nil
             }

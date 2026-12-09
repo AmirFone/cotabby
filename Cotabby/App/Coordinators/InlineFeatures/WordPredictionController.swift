@@ -109,6 +109,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         case notTyped
         /// The writer typed on while the pick waited for its second try.
         case keyFollowed
+        /// The key that picked went on to the app as well: the tap that keeps a key from the
+        /// app had been switched off by macOS (see `noteClaimedKeyReachedTheApp`).
+        case keyReachedTheApp
     }
 
     /// One text field, by the two things that name it. Neither is reliable alone (see
@@ -128,6 +131,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         static let space: CGKeyCode = 49
         static let delete: CGKeyCode = 51
         static let tab: CGKeyCode = 48
+        /// `V`, which pastes with Command.
+        static let pasteV: CGKeyCode = 9
         static let left: CGKeyCode = 123
         static let right: CGKeyCode = 124
         static let arrows: Set<CGKeyCode> = [123, 124, 125, 126]
@@ -161,6 +166,29 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// as soon as the strip shows different words.
     private(set) var arrowedSlot: Int?
     private var pendingDecision: PendingDecision?
+    /// The key that last picked a word, until another key is pressed. macOS repeats a key held
+    /// down, and each repeat of this one is taken from the app and does nothing (`claimsRepeat`).
+    private var heldPickKey: CGKeyCode?
+    /// Numbers the keys taken with `claim`, and which key (by `keysSeen`) the last was taken at.
+    private var claimsMade = 0
+    private var keysSeenAtLastClaim: UInt64 = 0
+    /// The claim whose key reached the app all the same; its action is dropped.
+    private var claimWhoseKeyReachedTheApp: Int?
+    /// How many keys the writer has typed since they last pasted into this field; nil when
+    /// nothing was pasted. Pasted text is somebody else's sentence as often as not (a quoted
+    /// line, a message being forwarded), and sent with Return it used to be learned as the
+    /// writer's own habit and written to the training record. Nothing is learned until the
+    /// writer has typed `keysThatMakeTextTheWriters` keys after it: by then the sentence that
+    /// ends next is at least partly theirs.
+    private var keysSincePaste: Int?
+    private static let keysThatMakeTextTheWriters = 10
+    private var isTextMostlyPasted: Bool {
+        keysSincePaste.map { $0 < Self.keysThatMakeTextTheWriters } ?? false
+    }
+
+    /// True from a closing mark typed after a pick until the next key. The mark is typed with a
+    /// space after it (`movePickSpace`), so a Space pressed next would be a second one.
+    private var isSpaceAfterMarkTyped = false
     /// The last edit typed blind (a pick, an automatic fix, a repair of one), until a read of the
     /// field has said whether it landed (`checksLastEdit`).
     private var editToCheck: EditToCheck?
@@ -544,6 +572,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             return
         }
         field = sequence.map { Field(sequence: $0, element: element) }
+        keysSincePaste = nil
         isSuppressed = false
         pickedText = nil
         if let unsettled = editToCheck { finishCheck(of: unsettled, as: "unverified") }
@@ -682,7 +711,16 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         awaited?.showing.isStale = true
         keys.apply { Self.text($0, afterTyping: event) }
         if event.kind == .textMutation { lastTypingKeyUptime = DispatchTime.now().uptimeNanoseconds }
+        notePasteOrTyping(event)
         return false
+    }
+
+    private func notePasteOrTyping(_ event: CapturedInputEvent) {
+        if event.keyCode == KeyCode.pasteV, event.flags.contains(.maskCommand) {
+            keysSincePaste = 0
+        } else if event.kind == .textMutation, event.flags.isDisjoint(with: [.maskCommand, .maskControl]) {
+            keysSincePaste = keysSincePaste.map { $0 + 1 }
+        }
     }
 
     /// What `text` before the caret becomes when `event` reaches the field, or nil when the key
@@ -711,12 +749,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private func claims(_ event: CapturedInputEvent) -> Bool {
         noteKeyHeard(event)
         let modifiers = ShortcutModifierMask(eventFlags: event.flags)
-        if event.isRepeat, let taken = claimsRepeat(of: event, modifiers: modifiers) { return taken }
+        if event.isRepeat, let taken = claimsRepeat(of: event) { return taken }
         if claimPunctuationAfterPick(event, modifiers: modifiers) { return true }
-        guard showing != nil else {
-            followKeyWithNoStripUp(event, modifiers: modifiers)
-            return false
-        }
+        guard isStripUp(for: event, modifiers: modifiers) else { return false }
         if modifiers == .option, !isComposingIME(), let slot = KeyCode.digits.firstIndex(of: event.keyCode) {
             return claimWord(inSlot: slot, for: event)
         }
@@ -745,14 +780,32 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
     }
 
+    /// Whether a strip is on screen for this key to act on. When none is, the key is followed
+    /// for the strip it may start.
+    private func isStripUp(for event: CapturedInputEvent, modifiers: ShortcutModifierMask) -> Bool {
+        guard showing != nil else {
+            followKeyWithNoStripUp(event, modifiers: modifiers)
+            return false
+        }
+        // An input method can be switched on from the menu bar with a strip up, and no key says
+        // so. The strip's ring then promised a word for a Tab that is the input method's.
+        if isComposingIME() {
+            hide(because: "an input method is composing")
+            return false
+        }
+        return true
+    }
+
     /// A key-down macOS repeats because the key is held: true when the strip takes it from the
     /// app, false when it goes on, nil when it is handled like a key pressed once.
-    private func claimsRepeat(of event: CapturedInputEvent, modifiers: ShortcutModifierMask) -> Bool? {
-        // Option held on a digit a moment too long makes macOS repeat the digit. The repeat is
-        // not a held letter: followed as one, it hid the strip under the pick that was waiting
-        // for Option to be let go (which then found no word) and went on to the app as the
-        // symbol Option makes of that digit.
-        if modifiers == .option, KeyCode.digits.contains(event.keyCode), showing != nil || isPickQueued {
+    private func claimsRepeat(of event: CapturedInputEvent) -> Bool? {
+        // The key that picked a word, still down. Option held on a digit a moment too long makes
+        // macOS repeat the digit: followed as a held letter, the repeat hid the strip under the
+        // pick that was waiting for Option to be let go, and went on to the app as the symbol
+        // Option makes of that digit. It still did after a pick that gave up waiting, because
+        // by then no strip was up to say whose key it was. Tab held down picked a word at every
+        // repeat, thirty a second. So the repeats are known by the key, not by the strip.
+        if event.keyCode == heldPickKey {
             return claim(event) {}
         }
         guard event.kind == .textMutation else { return nil }
@@ -763,6 +816,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// What every key changes before anyone decides whose key it is.
     private func noteKeyHeard(_ event: CapturedInputEvent) {
         pendingDecision = nil
+        if !event.isRepeat { heldPickKey = nil }
         keysSeen &+= 1
         lastKeyUptimeNanoseconds = DispatchTime.now().uptimeNanoseconds
         lastKeyUptimeForLag = lastKeyUptimeNanoseconds
@@ -776,6 +830,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         if event.keyCode == KeyCode.returnKey, arrowedSlot == nil,
            event.flags.isDisjoint(with: [.maskCommand, .maskAlternate, .maskControl]) {
             learnSentLine()
+            keysSincePaste = nil
         }
     }
 
@@ -905,6 +960,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// Tab or Return on the highlighted word.
     private func claimHighlightedWord(_ event: CapturedInputEvent) -> Bool {
         guard let word = word(inSlot: arrowedSlot ?? 0) else { return false }
+        heldPickKey = event.keyCode
         guard !isPickQueued else { return claim(event) {} }
         isPickQueued = true
         // Tab on the first word, with no arrow pressed, asks for "the best word for my letters"
@@ -923,6 +979,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// is what is carried (see `commit(word:)`).
     private func claimWord(inSlot slot: Int, for event: CapturedInputEvent) -> Bool {
         let word = word(inSlot: slot)
+        heldPickKey = event.keyCode
         guard !isPickQueued else { return claim(event) {} }
         isPickQueued = true
         return claim(event) {
@@ -1151,8 +1208,31 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// `EmojiPickerController`).
     private func claim(_ event: CapturedInputEvent, action: @escaping () -> Void) -> Bool {
         pendingDecision = PendingDecision(keyCode: event.keyCode, consume: true)
-        DispatchQueue.main.async(execute: action)
+        claimsMade &+= 1
+        keysSeenAtLastClaim = keysSeen
+        let mine = claimsMade
+        DispatchQueue.main.async {
+            guard self.claimWhoseKeyReachedTheApp != mine else {
+                self.isPickQueued = false
+                self.miss(.keyReachedTheApp, word: self.word(inSlot: self.arrowedSlot ?? 0) ?? "")
+                return
+            }
+            action()
+        }
         return true
+    }
+
+    /// The key monitor found the tap that keeps keys from the app switched off at the moment a
+    /// panel took a key: macOS does that to a tap whose app answered late, and lets every key
+    /// through until the tap is switched on again. The key the strip took has therefore reached
+    /// the app (Tab moved focus, or typed a tab), and the word is not typed on top of that: it
+    /// would land after the tab, or in the control focus moved to. The record hears of it.
+    ///
+    /// Only the claim made at the last key heard is dropped; another panel may have taken this
+    /// key, and an earlier claim of the strip's may still be waiting for its turn.
+    func noteClaimedKeyReachedTheApp() {
+        guard keysSeenAtLastClaim == keysSeen else { return }
+        claimWhoseKeyReachedTheApp = claimsMade
     }
 
     /// Keys typed since the strip was computed are in the field but not in the strip; re-read the
@@ -1320,12 +1400,16 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// mark moves in front of it (see `movePickSpace`), and a Space is swallowed, since the habit of
     /// pressing Space after a word would otherwise leave two.
     private func claimPunctuationAfterPick(_ event: CapturedInputEvent, modifiers: ShortcutModifierMask) -> Bool {
-        guard let picked = pickedText else { return false }
+        let followsMark = isSpaceAfterMarkTyped
+        isSpaceAfterMarkTyped = false
+        let picked = pickedText
         pickedText = nil
-        guard DispatchTime.now().uptimeNanoseconds &- pickedAtUptime < longestPickFollowNanoseconds else { return false }
+        guard picked != nil || followsMark, !isComposingIME(),
+              DispatchTime.now().uptimeNanoseconds &- pickedAtUptime < longestPickFollowNanoseconds else { return false }
         if event.keyCode == KeyCode.space, modifiers.isEmpty {
             return claim(event) {}
         }
+        guard let picked else { return false }
         guard modifiers.isEmpty || modifiers == .shift, event.characters.count == 1,
               let mark = event.characters.first, Self.closingPunctuation.contains(mark) else { return false }
         // The mark is typed by `movePickSpace`, a moment from now and in one of two ways, so what
@@ -1337,7 +1421,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         let edit = editToCheck.flatMap { $0.pick.expected == picked ? $0 : nil }
         if edit != nil { editToCheck = nil }
         keys.settle(on: nil)
-        return claim(event) { self.movePickSpace(after: mark, expected: picked, edit: edit) }
+        isSpaceAfterMarkTyped = true
+        pickedAtUptime = DispatchTime.now().uptimeNanoseconds
+        // The field is named now, at the key: the move runs a turn later, and a click into
+        // another field in between would be taken for the field the mark was typed in.
+        let field = focusModel.snapshot.context
+        return claim(event) { self.movePickSpace(after: mark, expected: picked, edit: edit, in: field) }
     }
 
     /// Punctuation typed right after a pick belongs against the word, not after the space the pick
@@ -1352,14 +1441,18 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// pick (`pickedText` is cleared by any key), and the Backspace that takes the space queues
     /// behind the pick's own keys, so a read that shows a state the pick passed through says
     /// "not yet", not "something else is there".
-    private func movePickSpace(after mark: Character, expected: String, edit: EditToCheck?) {
-        let field = focusModel.snapshot.context?.focusChangeSequence
+    private func movePickSpace(after mark: Character, expected: String, edit: EditToCheck?, in field: FocusedInputSnapshot?) {
         DispatchQueue.main.asyncAfter(deadline: .now() + SyntheticEventPoster.secondsUntilSettled + 0.01) { [weak self] in
             guard let self else { return }
             self.focusModel.refreshNow()
             // The writer clicked into another field while the mark waited for the pick to land.
-            // Typed now, it would go into that field, which never asked for it.
-            guard self.focusModel.snapshot.context?.focusChangeSequence == field else {
+            // Typed now, it would go into that field, which never asked for it. The same field
+            // under a new number is not another field: a message box that grows a line when the
+            // picked word wraps gets one (see `enterField`), and the mark, already taken from
+            // the app, was then typed nowhere.
+            guard Self.isSameField(self.focusModel.snapshot.context, field) else {
+                if let edit { self.finishCheck(of: edit, as: "unverified") }
+                self.isSpaceAfterMarkTyped = false
                 self.onCommitted?()
                 return
             }
@@ -1370,6 +1463,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
                 && self.inserter.replace(deletingUTF16Count: 1, with: String(mark) + " ")
             if !moved {
                 _ = self.inserter.insert(String(mark))
+                self.isSpaceAfterMarkTyped = false
             }
             if let edit {
                 self.recheck(edit, typedWith: mark, spaceMoved: moved)
@@ -1377,6 +1471,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             self.focusModel.invalidateTransientCaretCaches()
             self.onCommitted?()
         }
+    }
+
+    private static func isSameField(_ now: FocusedInputSnapshot?, _ before: FocusedInputSnapshot?) -> Bool {
+        guard let now, let before else { return now == nil && before == nil }
+        if now.focusChangeSequence == before.focusChangeSequence { return true }
+        return now.processIdentifier == before.processIdentifier && now.elementIdentifier == before.elementIdentifier
     }
 
     /// True when `read` is the field before `pick` or part-way through it.
@@ -1410,7 +1510,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// the mistake. A fixed sentence arrives here again as a new sentence and is learned instead.
     /// Sentences with words the dictionary does not know are skipped by the learner's caller.
     private func learnFinishedSentence(in text: String) {
-        guard text.last?.isWhitespace == true else { return }
+        guard text.last?.isWhitespace == true, !isTextMostlyPasted else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let terminator = trimmed.last, ".!?".contains(terminator) else { return }
         // Every closing mark goes, not one: `No way!!!` left `No way!!` as the body, whose own
@@ -1456,6 +1556,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // The text as the keys left it when there is one: it has the last letters, which a host
         // that publishes late has not reported when Return follows the word at once. Read from the
         // field alone, one line in ten was saved with its last word cut short.
+        guard !isTextMostlyPasted else { return }
         let text = keys.text ?? lastNotedText
         let line = (text.split(whereSeparator: \.isNewline).last.map(String.init) ?? "")
             .trimmingCharacters(in: .whitespaces)

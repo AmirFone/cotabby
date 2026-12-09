@@ -133,8 +133,13 @@ final class EmojiPickerController {
         }
 
         let wasCapturing = machine.isCapturing
+        let movesTheCaret = isTheAppsOwnArrow(event, modifiers: ShortcutModifierMask(eventFlags: event.flags))
         let output = machine.reduce(triggerInput(for: event), selectableMatchCount: matches.count)
         applyActions(output.actions)
+        // The arrow closed the picker and moved the caret in the app, to a place this machine
+        // has not followed. Closing alone leaves the machine at "start of the field", and the
+        // next `:`, typed in the middle of a word, opened the picker again.
+        if movesTheCaret { machine.reduce(.navigate(.down), selectableMatchCount: 0) }
 
         // The feature was involved if we were capturing before this key (covers commit/cancel that
         // just returned to idle) or are capturing after it (covers the opening `:`). Computed after
@@ -161,7 +166,11 @@ final class EmojiPickerController {
     /// the app and the caret stayed where it was.
     private func isTheAppsOwnKey(_ event: CapturedInputEvent, modifiers: ShortcutModifierMask) -> Bool {
         if modifiers.contains(.command) || modifiers.contains(.control) { return true }
-        return machine.isCapturing && (modifiers.contains(.shift) || modifiers.contains(.option))
+        return isTheAppsOwnArrow(event, modifiers: modifiers)
+    }
+
+    private func isTheAppsOwnArrow(_ event: CapturedInputEvent, modifiers: ShortcutModifierMask) -> Bool {
+        machine.isCapturing && (modifiers.contains(.shift) || modifiers.contains(.option))
             && (123...126).contains(event.keyCode)
     }
 

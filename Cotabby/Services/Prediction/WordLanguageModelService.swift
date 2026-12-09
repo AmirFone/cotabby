@@ -285,8 +285,11 @@ final class WordLanguageModelService {
         isAnswering = scores != nil
         if scores == nil || scores?.key == answerOnItsWay { answerOnItsWay = nil }
         guard let scores else { return }
-        // The same answer the look-ahead already gave the strip: nothing new to draw.
-        if let latest, latest.key == scores.key, awaited == scores.key { return }
+        // The same answer the strip already has (from the look-ahead, or kept from before a
+        // Backspace): nothing new to draw. The one in hand may also carry exact numbers for
+        // the letters typed (`acceptRefinement`), which this pass does not have; replacing it
+        // drew the next strip in the rougher order.
+        if let latest, latest.key == scores.key { return }
         replaceLatest(with: scores)
         // A pass that was already running when the writer typed on comes back for the word
         // before. Nobody is waiting for it, and telling the strip made it draw the strip it was

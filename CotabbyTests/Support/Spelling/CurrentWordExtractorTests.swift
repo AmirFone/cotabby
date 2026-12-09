@@ -101,6 +101,20 @@ final class CurrentWordExtractorTests: XCTestCase {
         XCTAssertEqual(replacement, TypoCorrectionReplacement(backspaceCount: 4, replacementText: "name"))
     }
 
+    func test_typoReplacement_beforeTwoHyphens_isRefused() {
+        // #given a slip followed by two hyphens, which a field that makes dashes holds as one
+        // character while a read a moment early still shows two
+        let replacement = TypoCorrectionReplacementPlanner.plan(
+            precedingText: "to teh-- ", expectedTypo: "teh", correctedWord: "the", requiresTrailingSpace: true
+        )
+
+        // #then nothing is typed: one Backspace too many would take the space before the word
+        XCTAssertNil(replacement)
+        XCTAssertNotNil(TypoCorrectionReplacementPlanner.plan(
+            precedingText: "to teh- ", expectedTypo: "teh", correctedWord: "the", requiresTrailingSpace: true
+        ))
+    }
+
     func test_identifiersWithACapitalInside_areNotWords() {
         // #given names from code, one of them misspelled
         for text in ["call getUserName", "set isEnabeld", "the myVarNmae", "use parseHTTPResponse"] {

@@ -704,6 +704,13 @@ nonisolated enum NextWordPredictor {
                 end = mark
                 continue
             }
+            // The last dot of `Wait...` trails off; it ends no sentence. The capitalizer reads
+            // it so (`SentenceCapitalization.isSentenceStart`), and the strip offering `The`
+            // after it disagreed with the fix typed a word later.
+            if body[mark] == ".", body[..<mark].last == "." {
+                end = body[..<mark].lastIndex(where: { $0 != "." }).map { body.index(after: $0) } ?? body.startIndex
+                continue
+            }
             guard body[mark] == ".", let abbreviation = abbreviationStart(in: body, endingAtDot: mark) else {
                 return body.index(after: mark)
             }

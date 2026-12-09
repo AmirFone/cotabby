@@ -41,8 +41,13 @@ def main():
     print("\nWord strip")
     print("  word was first when you finished it:   ", share(sum(step.get("rank") == 0 for step in strips), len(strips)))
     print("  ... with at least one letter typed:    ", share(sum(step.get("rank") == 0 for step in typing), len(typing)))
-    print("  word was anywhere in the strip:        ", share(sum("rank" in step for step in strips), len(strips)))
-    print("  word was never listed:                 ", share(sum("rank" not in step for step in strips), len(strips)))
+    # `rank` reads only the last strip drawn for a word, which is usually the one for the complete
+    # word and does not list it; `listedAt` (0.4.4 on) says a strip at some letter did. A word
+    # counts as never listed only when neither says so, or this line blames the strip for words
+    # it showed.
+    was_listed = lambda step: "rank" in step or "listedAt" in step  # noqa: E731
+    print("  word was anywhere in the strip:        ", share(sum(was_listed(step) for step in strips), len(strips)))
+    print("  word was never listed:                 ", share(sum(not was_listed(step) for step in strips), len(strips)))
     print("  picked from the strip:                 ", share(len(picked), len(strips)))
     print("  first in the strip but typed out:      ",
           share(sum(step.get("rank") == 0 and "pickedSlot" not in step for step in strips), len(strips)))
@@ -82,7 +87,7 @@ def main():
               share(sum("pickedSlot" not in step for step in listed), len(listed)))
         by_letters = collections.Counter(min(step["listedAt"], 6) for step in listed)
         print("    letters typed when it first appeared: ", dict(sorted(by_letters.items())), "(6 means six or more)")
-    missed = [step for step in typing if "rank" not in step and len(step["word"]) >= 5]
+    missed = [step for step in typing if not was_listed(step) and len(step["word"]) >= 5]
     for step in missed[:arguments.examples]:
         print(f"    not listed: {step['word']!r} after {step.get('lettersTyped')} letters, shown {step.get('shownLast')}")
 
@@ -144,9 +149,15 @@ def main():
     for kind, title in (("pickMiss", "Picks that typed nothing, by reason"), ("fixMiss", "Fixes decided and not typed, by reason"),
                         ("myWords", "My Words offers"),
                         ("pickTop", "Tabs that typed the first word for letters typed since the strip was drawn"), ("tap", "Keyboard taps switched off by macOS, and typing holds that ran full length (holdOverdue)")):
-        counted = collections.Counter(step.get("how") for step in steps if step["kind"] == kind)
+        # The spelling bar writes its misses as pickMiss too (`what`: `bar`). They are shown on
+        # their own line, so the strip's line agrees with the strip's ratio below.
+        of_bar = lambda step: kind == "pickMiss" and step.get("what") == "bar"  # noqa: E731
+        counted = collections.Counter(step.get("how") for step in steps if step["kind"] == kind and not of_bar(step))
         if counted:
             print(f"{title}: {dict(counted)}")
+        bar = collections.Counter(step.get("how") for step in steps if step["kind"] == kind and of_bar(step))
+        if bar:
+            print(f"Spelling-bar picks that typed nothing, by reason: {dict(bar)}")
     if edits:
         picks = sum(step.get("what") in ("pick", "pickFromKeys") for step in edits)
         # The spelling bar writes its misses as pickMiss too (`what`: `bar`) and no note for a

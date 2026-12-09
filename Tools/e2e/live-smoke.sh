@@ -364,8 +364,16 @@ quick() { # label, milliseconds (may be empty), limit
 # queued key is not always handed to the listening tap before the consuming one. Tab must still
 # pick the word and never reach the app. The test view types a tab character when it does, so a
 # Tab that got through shows in the text.
+#
+# What Tab on `Can you send me the rep` left, as one word. `picked` is that sentence with one word
+# for `rep` and a space and nothing else: anything else used to count as a pick too, so a doubled
+# letter (`rreport `) or a word typed twice passed the check that was written to catch it.
+tab_result() {
+  case "$1" in *$'\t'*) echo leaked; return ;; "Can you send me the rep") echo dropped; return ;; esac
+  if [[ "$1" =~ ^Can\ you\ send\ me\ the\ rep[a-z\']*\ $ ]]; then echo picked; else echo garbled; fi
+}
 busy_cases() {
-  local rounds="${E2E_ROUNDS:-12}" round picked=0 leaked=0 dropped=0 text delays
+  local rounds="${E2E_ROUNDS:-12}" round picked=0 leaked=0 dropped=0 garbled=0 text delays
   host_command "late 150"; host_command "slow ${E2E_SLOW_MS:-30}"; sleep 0.3
   mark
   for round in $(seq 1 "$rounds"); do
@@ -375,10 +383,11 @@ busy_cases() {
     if [ $((round % 2)) -eq 0 ]; then sleep 0.5; fi
     press 48; sleep 1.6
     text=$(doc)
-    case "$text" in
-      *$'\t'*) leaked=$((leaked + 1)) ;;
-      "Can you send me the rep") dropped=$((dropped + 1)) ;;
-      *) picked=$((picked + 1)) ;;
+    case "$(tab_result "$text")" in
+      leaked) leaked=$((leaked + 1)) ;;
+      dropped) dropped=$((dropped + 1)) ;;
+      picked) picked=$((picked + 1)) ;;
+      *) garbled=$((garbled + 1)); echo "INFO  Tab left: [$text]" ;;
     esac
   done
   delays=$(since_mark | grep -F "Word strip shown " | sed -E 's/.*Word strip shown ([0-9.]+) ms.*/\1/' | sort -n)
@@ -387,6 +396,7 @@ busy_cases() {
   echo "TIME  busy app: keys the consuming tap saw first: $(since_mark | grep -c "reached the consuming tap first")"
   check "busy app: no Tab reached the app" "0" "$leaked"
   check "busy app: Tab picked the word every time" "$rounds" "$picked"
+  check "busy app: Tab never left anything but the word" "0" "$garbled"
   # The spelling check in the same app. A finished slip is fixed from the keys, without waiting
   # for the app to show the word, so the fix must come however late the app is, must come once,
   # and the words typed straight after it must stand. The slips are typed in one go with the
@@ -458,7 +468,7 @@ SLIPS
 # writer looked at it and Tab went to the app (reported in a chat app: Tab moved the focus to the
 # next button). The strip must stay through such a read and Tab must pick the word.
 stall_cases() {
-  local rounds="${E2E_ROUNDS:-12}" round picked=0 leaked=0 dropped=0 text
+  local rounds="${E2E_ROUNDS:-12}" round picked=0 leaked=0 dropped=0 garbled=0 text
   host_command "stall ${E2E_STALL_MS:-90} ${E2E_STALL_EVERY_MS:-400}"; sleep 0.3
   mark
   for round in $(seq 1 "$rounds"); do
@@ -468,16 +478,18 @@ stall_cases() {
     sleep 1.0
     press 48; sleep 1.6
     text=$(doc)
-    case "$text" in
-      *$'\t'*) leaked=$((leaked + 1)) ;;
-      "Can you send me the rep") dropped=$((dropped + 1)) ;;
-      *) picked=$((picked + 1)) ;;
+    case "$(tab_result "$text")" in
+      leaked) leaked=$((leaked + 1)) ;;
+      dropped) dropped=$((dropped + 1)) ;;
+      picked) picked=$((picked + 1)) ;;
+      *) garbled=$((garbled + 1)); echo "INFO  Tab left: [$text]" ;;
     esac
   done
   echo "TIME  stalling app: Tab picked the word $picked of $rounds, reached the app $leaked, did nothing $dropped"
   echo "TIME  stalling app: reads left unanswered that kept the field: $(since_mark | grep -c "Field kept: the app left a read unanswered"), strips taken down for a lost field: $(since_mark | grep -c "Word strip hidden: focus moved")"
   check "stalling app: no Tab reached the app" "0" "$leaked"
   check "stalling app: Tab picked the word every time" "$rounds" "$picked"
+  check "stalling app: Tab never left anything but the word" "0" "$garbled"
   host_command "stall 0 0"; sleep 0.3
 }
 
@@ -493,7 +505,7 @@ steady_cases() {
   words=$(strip_now)
   # The strip of the word before is five completions of it. One suggestion that happens to
   # start the same way is not that strip.
-  if [ "$(printf '%s' "$words" | tr '·' '\n' | grep -ci '^ *follow')" -lt 3 ]; then
+  if [ -n "$words" ] && [ "$(printf '%s' "$words" | tr '·' '\n' | grep -ci '^ *follow')" -lt 3 ]; then
     echo "PASS  slow app: after a hyphen the strip is not the one of the word before"; pass=$((pass+1))
   else echo "FAIL  slow app: after a hyphen the strip still completes the word before: [$words]"; fail=$((fail+1)); fi
   if [ -n "$words" ]; then echo "PASS  slow app: after a hyphen the next word is offered"; pass=$((pass+1))

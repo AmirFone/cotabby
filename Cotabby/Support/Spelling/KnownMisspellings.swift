@@ -342,7 +342,6 @@ nonisolated enum KnownMisspellings {
         "tonite": "tonight",
         "travling": "traveling",
         "truely": "truly",
-        "tuf": "tough",
         "untill": "until",
         "ussually": "usually",
         "usualy": "usually",

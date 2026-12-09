@@ -114,6 +114,21 @@ final class AutoFixOutcomeTrackerTests: XCTestCase {
         XCTAssertEqual(tracker.pendingCount, 0)
     }
 
+    func test_wordTypedInFrontOfAFixThatStillStands_isNotAReplacedFix() {
+        // #given `teh ` fixed to `the `, seen in the field
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw teh ")
+        XCTAssertEqual(tracker.observe("I saw the "), [])
+
+        // #when the writer moves the caret to in front of the fix and types a word there
+        XCTAssertEqual(tracker.observe("I saw ", trailingText: "the "), [])
+        let outcomes = tracker.observe("I saw a ", trailingText: "the ")
+
+        // #then the fix, still standing after the caret, is not reported as replaced
+        XCTAssertEqual(outcomes, [])
+        XCTAssertEqual(tracker.pendingCount, 0)
+    }
+
     func test_thirdWordWhereTheFixWas_isAReplacedFix() {
         // #given `thay ` fixed to `they `, seen in the field
         var tracker = AutoFixOutcomeTracker()

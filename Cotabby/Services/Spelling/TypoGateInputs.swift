@@ -514,8 +514,10 @@ final class TypoGateInputs {
 
     private func isCapitalizedMidSentence(_ word: String) -> Bool {
         guard word.first?.isUppercase == true else { return false }
+        // An opening bracket is looked past, as `SentenceCapitalization.isSentenceStart` does:
+        // `Done. (Dont` starts a sentence, and its capital is no sign of a name.
         let before = (CurrentWordExtractor.textBeforeTrailingWord(in: precedingText) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "(")))
         guard let last = before.last else { return false }
         return !".!?".contains(last)
     }
@@ -526,6 +528,8 @@ final class TypoGateInputs {
         // every new word before it.
         guard let previousWord, let bigrams = englishBigrams(for: word),
               dependencies.isListedWord?(word) != true,
+              // A text-replacement shortcut is macOS's to expand, as in `isTypo`.
+              dependencies.isSystemShortcut?(word.lowercased()) != true,
               memory?.isKept(realWordKeepKey(for: word)) != true else {
             return []
         }

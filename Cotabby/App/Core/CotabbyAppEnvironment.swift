@@ -659,6 +659,9 @@ final class CotabbyAppEnvironment {
         suggestionCoordinator.onSpellingDecision = { trainingLog.noteDecision($0) }
         suggestionCoordinator.onTrainingNote = { trainingLog.note($0) }
         inputMonitor.onTapDisabled = { [weak suggestionCoordinator] in suggestionCoordinator?.noteTapSwitchedOff($0) }
+        inputMonitor.onClaimedKeyReachedTheApp = { [weak wordPredictionController] in
+            wordPredictionController?.noteClaimedKeyReachedTheApp()
+        }
         // A fix decided at the Space is typed in place of that Space (see
         // `SuggestionCoordinator.routeFixFromKeys`). Not while an input method is composing:
         // there the Space belongs to the composition.
