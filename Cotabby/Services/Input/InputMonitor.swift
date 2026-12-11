@@ -827,6 +827,11 @@ final class InputMonitor {
         // A key the active tap is holding back has not been typed yet as far as the app is
         // concerned; it is acted on when it comes through again as a replayed key.
         if isLeftForHolding(event) {
+            // A held key leaves no "heard" mark. Its replay carries the same stamp, and with
+            // the mark left standing the consuming tap, handed the replay first, took it for a
+            // key the panels had heard and asked them about a Tab they knew nothing of: the
+            // Tab went to the app, and the strip then typed its word on top.
+            _ = keyDownsSeenByObserver.remove(event.timestamp)
             return
         }
         keyDownsActedOn.insert(event.timestamp)
@@ -847,7 +852,9 @@ final class InputMonitor {
         )
         keyEvent.heardAfterMilliseconds = Self.millisecondsWaited(since: event.timestamp)
         keyEvent.isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-        keyBeingHeardAt = event.timestamp
+        // A replayed key goes out now, through the tap as it stands now, whatever its stamp
+        // says about when the writer pressed it.
+        keyBeingHeardAt = isReplayed(event) ? nil : event.timestamp
         let heard = routeObserverKeyDown(keyEvent)
         keyBeingHeardAt = nil
         keyWithFixReady = fixInPlaceOfKey?.isReady() == true ? event.timestamp : nil
@@ -865,7 +872,11 @@ final class InputMonitor {
         let decision = emojiCaptureKeyDecider(keyEvent)
         captureDecisions.append((event.timestamp, decision))
         if captureDecisions.count > Self.mostCaptureDecisions { captureDecisions.removeFirst() }
-        if decision == .consume, isConsumingTapOff(forKeyAt: event.timestamp) {
+        // Judged by its own press time, a key replayed after the tap was switched off and on
+        // again during the hold counted as one the app had: its pick was dropped, and the tap
+        // then swallowed the key all the same. Tab typed nothing.
+        let appHasTheKey = isReplayed(event) ? isConsumingTapOff : isConsumingTapOff(forKeyAt: event.timestamp)
+        if decision == .consume, appHasTheKey {
             CotabbyLogger.app.warning("A panel took a key while the consuming tap was off; the app has it too")
             onClaimedKeyReachedTheApp?()
         }
@@ -1043,6 +1054,8 @@ final class InputMonitor {
             }
 
             if hold(event) {
+                // See `observeKeyDown`: a held key is not a heard one.
+                _ = keyDownsSeenByObserver.remove(event.timestamp)
                 return nil
             }
 

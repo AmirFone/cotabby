@@ -46,28 +46,84 @@ HOST_APP=$("$(dirname "$0")/build-host.sh")
 HOST=CotabbyE2EHost
 HOST_FILES="$HOME/Library/Caches/CotabbyE2E"
 KEYS="$HOST_FILES/keys.txt"
+# One run at a time. A second run started while the first was midway took its snapshot of "the
+# writer's history" from what the first had taught so far, and put that back at its own end,
+# for good. The lock is a file with the running suite's process number; one left by a run that
+# is gone is taken over.
+mkdir -p "$HOST_FILES"
+LOCK="$HOST_FILES/run.lock"
+other_run=$(cat "$LOCK" 2>/dev/null)
+if [ -n "$other_run" ] && [ "$other_run" != "$$" ] && kill -0 "$other_run" 2>/dev/null; then
+  echo "SKIP  another run of the suite is in progress (process $other_run)"; exit 2
+fi
+echo $$ > "$LOCK"
+trap ': > "$LOCK"' EXIT
 : > "$KEYS"; : > "$KEYS.ack"
-# A run that was killed (not stopped: its exit handler never ran) leaves what it taught in the
-# writer's files: `teh` as one of their words, and "the writer undid this fix" for `teh` and
-# `becuase`. The app then rightly leaves those words alone, for the writer and for every later
-# run, whose first cases fail with nothing in the code to find. Those leftovers are taken out
-# before the snapshot is made, with the app stopped so it does not write them back. Only the
-# suite's own two slips, which nobody keeps on purpose.
-drop_leftovers_of_a_killed_run() {
-  local dir="$HOME/Library/Application Support/Cotabby"
-  grep -qs '"teh"\|"becuase"' "$dir/personal_words.json" "$dir/correction-journal.jsonl" \
-    || defaults read "$DOMAIN" cotabbyKeptWords 2>/dev/null | grep -qw 'teh\|becuase' || return 0
-  echo "INFO  a past run was cut short: its slips are taken out of the kept words"
+
+PHRASES="$HOME/Library/Application Support/Cotabby/personal_phrases.json"
+JOURNAL="$HOME/Library/Application Support/Cotabby/correction-journal.jsonl"
+TRAINING="$HOME/Library/Application Support/Cotabby/training-log.jsonl"
+# The writer's learned words too: a test that keeps a misspelling (`teh`, `Tyoda`) teaches it as one
+# of their own words, and it stayed in their file after the run.
+WORDS="$HOME/Library/Application Support/Cotabby/personal_words.json"
+# What a run changes is saved here before it changes anything, and not in a temporary folder:
+# a run that is killed outright (SIGKILL, power) never runs its exit handler, and the next run
+# finds this folder and knows a restore is owed. Stopped any other way the handler runs.
+SNAPSHOT_DIR="$HOST_FILES/snapshot"
+SNAPSHOT="$SNAPSHOT_DIR/prefs"
+# The switches a run sets for itself. Kept apart from what the app learns: after a killed run
+# these are put back from the old snapshot whatever its age, and what the app has learned is
+# not (the writer may have typed for days since; what the run taught is taken out by name).
+SWITCHES="cotabbyLowPowerModeAutoDisableEnabled cotabbyGloballyEnabled cotabbyTrainingLogEnabled cotabbySentenceCheckEnabled cotabbyLighterDefaultsApplied"
+restore_keys() { # the keys to put back from the snapshot
+  local key
+  for key in "$@"; do
+    defaults delete "$DOMAIN" "$key" 2>/dev/null
+    /usr/libexec/PlistBuddy -x -c "Print :$key" "$SNAPSHOT" > "$SNAPSHOT.$key" 2>/dev/null \
+      && defaults write "$DOMAIN" "$key" "$(sed -n '/<plist/,/<\/plist>/p' "$SNAPSHOT.$key")"
+  done
+}
+restore_file() { # live, snapshot
+  if [ -f "$2" ]; then cp "$2" "$1"; elif [ -f "$1" ]; then mv "$1" ~/.Trash/; fi
+}
+set_snapshot_aside() { [ -d "$SNAPSHOT_DIR" ] && mv "$SNAPSHOT_DIR" "$HOME/.Trash/cotabby-e2e-snapshot-$(date +%s)-$$"; }
+if [ -f "$SNAPSHOT" ]; then
+  echo "INFO  a past run was killed before it put the writer's switches back: they are put back first"
   pkill -f "Cotabby Dev.app/Contents/MacOS"; sleep 1.5
-  python3 -I - "$dir" "$DOMAIN" <<'PY'
+  # shellcheck disable=SC2086
+  restore_keys $SWITCHES
+  if [ -f "$SNAPSHOT_DIR/other-cotabby-was-running" ] && ! pgrep -x Cotabby >/dev/null; then open -g -j /Applications/Cotabby.app; fi
+  set_snapshot_aside
+  open "/Applications/Cotabby Dev.app"; sleep 2
+fi
+
+# A killed run also leaves what it taught: its slips as words of the writer's (`teh`), as fixes
+# "the writer undid" (`teh`, `becuase`), as corrections they made by hand (`monkee`). The app
+# then rightly leaves those words alone, for the writer and for every later run, whose first
+# cases fail with nothing in the code to find. They are taken out before the snapshot is made,
+# with the app stopped so it does not write them back. Only words this suite types and nobody
+# keeps on purpose, and only the kinds of entry the suite makes: a fix of `teh` the writer
+# kept is theirs and stays.
+leftovers_of_a_killed_run() { # check | drop
+  python3 -I - "$1" "$HOME/Library/Application Support/Cotabby" "$DOMAIN" <<'PY'
 import json, os, plistlib, subprocess, sys
-slips = {"teh", "becuase"}
-folder, domain = sys.argv[1], sys.argv[2]
+mode, folder, domain = sys.argv[1], sys.argv[2], sys.argv[3]
+slips = {"teh", "becuase", "monkee", "zorvex", "kubernets", "kubernetis", "tyoda", "corola", "massachusets"}
+found = False
+
+def write(path, text):
+    with open(path + ".new", "w") as out:
+        out.write(text)
+    os.replace(path + ".new", path)
+
 words = os.path.join(folder, "personal_words.json")
 if os.path.exists(words):
     kept = json.load(open(words))
-    if isinstance(kept, dict) and slips & set(kept):
-        json.dump({word: count for word, count in kept.items() if word not in slips}, open(words, "w"))
+    if isinstance(kept, dict) and any(word.lower() in slips for word in kept):
+        found = True
+        if mode == "drop":
+            write(words, json.dumps({word: count for word, count in kept.items() if word.lower() not in slips}))
+
 journal = os.path.join(folder, "correction-journal.jsonl")
 if os.path.exists(journal):
     lines = open(journal).read().splitlines(keepends=True)
@@ -76,51 +132,64 @@ if os.path.exists(journal):
             entry = json.loads(line)
         except ValueError:
             return False
-        return entry.get("kind") == "autoFixUndone" and entry.get("typed") in slips
+        return entry.get("kind") in ("autoFixUndone", "selfCorrected") and str(entry.get("typed", "")).lower() in slips
     if any(is_leftover(line) for line in lines):
-        open(journal, "w").writelines(line for line in lines if not is_leftover(line))
+        found = True
+        if mode == "drop":
+            write(journal, "".join(line for line in lines if not is_leftover(line)))
+
 exported = subprocess.run(["defaults", "export", domain, "-"], capture_output=True).stdout
-standing = plistlib.loads(exported).get("cotabbyKeptWords", []) if exported else []
-if slips & set(standing):
-    rest = [word for word in standing if word not in slips]
-    subprocess.run(["defaults", "delete", domain, "cotabbyKeptWords"])
-    if rest:
-        subprocess.run(["defaults", "write", domain, "cotabbyKeptWords", "-array"] + rest)
+prefs = plistlib.loads(exported) if exported else {}
+standing = prefs.get("cotabbyKeptWords", [])
+# The last outcomes of a slip, with "" for a fix that was not kept: an undone test fix sends
+# the slip back to asking. Only a list with that mark in it is the suite's doing.
+recent = prefs.get("cotabbyRecentCorrections", {})
+undone = [slip for slip, outcomes in recent.items() if slip.lower() in slips and "" in outcomes]
+if undone or any(word.lower() in slips for word in standing):
+    found = True
+    if mode == "drop":
+        prefs["cotabbyKeptWords"] = [word for word in standing if word.lower() not in slips]
+        prefs["cotabbyRecentCorrections"] = {slip: outcomes for slip, outcomes in recent.items() if slip not in undone}
+        # Through `defaults`, which is how the app's own copy of these is kept in step.
+        subprocess.run(["defaults", "import", domain, "-"], input=plistlib.dumps(prefs))
+sys.exit(3 if found and mode == "check" else 0)
 PY
-  open "/Applications/Cotabby Dev.app"; sleep 2
 }
-drop_leftovers_of_a_killed_run
+leftovers_of_a_killed_run check
+if [ $? -eq 3 ]; then
+  echo "INFO  a past run was cut short: what it taught is taken out of the writer's words"
+  trap ': > "$LOCK"; open "/Applications/Cotabby Dev.app"' EXIT
+  pkill -f "Cotabby Dev.app/Contents/MacOS"; sleep 1.5
+  leftovers_of_a_killed_run drop
+  open "/Applications/Cotabby Dev.app"; sleep 2
+  trap ': > "$LOCK"' EXIT
+fi
 
 # The test picks and keeps words like a writer would; snapshot the writer's history and restore it
 # afterwards so a test run never teaches Cotabby anything.
-SNAPSHOT=$(mktemp -t cotabby-e2e-prefs)
+mkdir -p "$SNAPSHOT_DIR"
 defaults export "$DOMAIN" "$SNAPSHOT"
-# The app learns while it runs, so the writer's files are restored with the app stopped, then it is
-# relaunched; relaunching first would reload (and later re-save) what the test taught it.
-PHRASES="$HOME/Library/Application Support/Cotabby/personal_phrases.json"
-JOURNAL="$HOME/Library/Application Support/Cotabby/correction-journal.jsonl"
-TRAINING="$HOME/Library/Application Support/Cotabby/training-log.jsonl"
-# The writer's learned words too: a test that keeps a misspelling (`teh`, `Tyoda`) teaches it as one
-# of their own words, and it stayed in their file after the run.
-WORDS="$HOME/Library/Application Support/Cotabby/personal_words.json"
 [ -f "$WORDS" ] && cp "$WORDS" "$SNAPSHOT.words"
 [ -f "$PHRASES" ] && cp "$PHRASES" "$SNAPSHOT.phrases"
 [ -f "$JOURNAL" ] && cp "$JOURNAL" "$SNAPSHOT.journal"
 [ -f "$TRAINING" ] && cp "$TRAINING" "$SNAPSHOT.training"
-restore_file() { # live, snapshot
-  if [ -f "$2" ]; then cp "$2" "$1"; elif [ -f "$1" ]; then mv "$1" ~/.Trash/; fi
-}
+# The app learns while it runs, so the writer's files are restored with the app stopped, then it is
+# relaunched; relaunching first would reload (and later re-save) what the test taught it.
 restore_history() {
   pkill -f "Cotabby Dev.app/Contents/MacOS"; sleep 1.5
-  for key in cotabbyPersonalCorrections cotabbyKeptWords cotabbyWordsLeftStanding cotabbyLowPowerModeAutoDisableEnabled cotabbyQualityMetricsCounters cotabbyGloballyEnabled cotabbyTrainingLogEnabled cotabbySentenceCheckEnabled cotabbyLighterDefaultsApplied; do
-    defaults delete "$DOMAIN" "$key" 2>/dev/null
-    /usr/libexec/PlistBuddy -x -c "Print :$key" "$SNAPSHOT" > "$SNAPSHOT.$key" 2>/dev/null \
-      && defaults write "$DOMAIN" "$key" "$(sed -n '/<plist/,/<\/plist>/p' "$SNAPSHOT.$key")"
-  done
+  # The whole of the app's preferences as they were, not a list of keys: the list was always
+  # one key behind what the app writes (the last outcomes of a slip, the corrections of My
+  # Words), and what a run taught under such a key stayed. Only with a snapshot that reads as
+  # a property list; without one nothing is deleted.
+  if plutil -lint "$SNAPSHOT" >/dev/null 2>&1; then
+    defaults delete "$DOMAIN" 2>/dev/null
+    defaults import "$DOMAIN" "$SNAPSHOT"
+  fi
   restore_file "$PHRASES" "$SNAPSHOT.phrases"
   restore_file "$WORDS" "$SNAPSHOT.words"
   restore_file "$JOURNAL" "$SNAPSHOT.journal"
   restore_file "$TRAINING" "$SNAPSHOT.training"
+  set_snapshot_aside
   open "/Applications/Cotabby Dev.app"
   if [ "$OTHER_COTABBY" = 1 ] && ! pgrep -x Cotabby >/dev/null; then open -g -j /Applications/Cotabby.app; fi
 }
@@ -128,10 +197,10 @@ restore_history() {
 # leave the app in test mode, the training switch on and the released Cotabby quit, because the
 # clean-up was only set up after the launch.
 STREAM=""
-trap '[ -n "$STREAM" ] && kill "$STREAM" 2>/dev/null; pkill -x "$HOST" 2>/dev/null; restore_history' EXIT
+trap '[ -n "$STREAM" ] && kill "$STREAM" 2>/dev/null; pkill -x "$HOST" 2>/dev/null; restore_history; : > "$LOCK"' EXIT
 if pgrep -x Cotabby >/dev/null; then
   if [ "${E2E_PAUSE_OTHER:-0}" = 1 ]; then
-    OTHER_COTABBY=1; pkill -x Cotabby; sleep 1
+    OTHER_COTABBY=1; touch "$SNAPSHOT_DIR/other-cotabby-was-running"; pkill -x Cotabby; sleep 1
   else
     echo "WARN  the released Cotabby app is also running and may type into the test window (E2E_PAUSE_OTHER=1 pauses it for the run)"
   fi

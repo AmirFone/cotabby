@@ -37,6 +37,9 @@ locked() { ioreg -n Root -d1 -a | grep -A1 CGSSessionScreenIsLocked | grep -q "<
 idle() { ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print int($NF/1000000000); exit}'; }
 restore() { [ -f "$MODEL.aside" ] && mv "$MODEL.aside" "$MODEL"; }
 trap restore EXIT
+# A run that was killed outright left the model aside with nothing to say so: the next run
+# found no model to move, and the writer had none until some later run finished a part.
+[ -f "$MODEL.aside" ] && [ ! -f "$MODEL" ] && mv "$MODEL.aside" "$MODEL"
 installed() {
   echo "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' '/Applications/Cotabby Dev.app/Contents/Info.plist') $(shasum '/Applications/Cotabby Dev.app/Contents/MacOS/Cotabby Dev' | cut -c1-12)"
 }

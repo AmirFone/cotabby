@@ -1448,19 +1448,29 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private func claimStep(_ event: CapturedInputEvent, by delta: Int) -> Bool {
         moveHighlight(by: delta)
         let stepAside = { self.hide(because: "an arrow the strip took reached the app as well") }
-        return claim(event, ifTheKeyReachedTheApp: stepAside, action: {})
+        let taken = claim(event, ifTheKeyReachedTheApp: stepAside, action: {})
+        stepClaim = claimsMade
+        return taken
     }
+
+    /// The number of the last claim that was an arrow's step (see `noteClaimedKeyReachedTheApp`).
+    private var stepClaim: Int?
 
     /// Whether Right (and Down, once the writer is choosing) steps to the next word.
     ///
     /// At the end of the field the caret has nowhere to go, so the arrow is the strip's and the
     /// highlight wraps round. With a line below, the arrow is the strip's until the last word:
     /// one more press steps the caret onto that line, so a writer who meant the caret all along
-    /// is never held on the strip. With text after the caret on its own line the first arrow is
-    /// the caret's.
+    /// is held for as many presses as the strip has words and no longer. With text after the
+    /// caret on its own line the first arrow is the caret's.
+    ///
+    /// "The end of its line" lets blank space stand between the caret and the line break
+    /// (`CaretLinePosition.isAtEndOfLine`), which the rule for a pick's own space does not
+    /// (`caretEndsItsLine`): a line left with a space at its end read as text to the right,
+    /// and on that line the arrows did nothing.
     private var forwardArrowStepsAlongTheStrip: Bool {
         if nothingFollowsTheCaret { return true }
-        guard caretEndsItsLine || arrowedSlot != nil else { return false }
+        guard CaretLinePosition.isAtEndOfLine(trailingText: trailingTextBeyondTheKeys) || arrowedSlot != nil else { return false }
         guard let words = showing?.prediction.words else { return false }
         return (arrowedSlot ?? (tabTakesWord ? 0 : -1)) < words.count - 1
     }
@@ -1508,8 +1518,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// Only blank space follows the caret in the whole field, so the Right arrow has nowhere to
     /// take it and the highlight can go round and round. At the end of a line with text on the
     /// next one, Right steps onto that line once the highlight has reached the last word.
+    ///
+    /// A line break is somewhere to go, also when the lines below are empty (a note that ends
+    /// in blank lines). Counted as blank space, it had the highlight go round for as long as
+    /// the strip stood, and Right never reached the line below.
     private var nothingFollowsTheCaret: Bool {
-        trailingTextBeyondTheKeys.allSatisfy(\.isWhitespace)
+        trailingTextBeyondTheKeys.allSatisfy { $0.isWhitespace && !$0.isNewline }
     }
 
     /// Steps the highlight along the strip, wrapping at either end. The first Right goes to the
@@ -1608,7 +1622,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// What is left is recorded with its reason (`miss`), so a week's record says which of them
     /// still happens.
     private func commit(word: String, attempt: Int = 0, lettersAtTheKey: String? = nil) {
-        switch refreshIfStale() {
+        switch refreshIfStale(isSecondLook: attempt > 0) {
         case .current:
             type(word, attempt: attempt, lettersAtTheKey: lettersAtTheKey)
         case .heldByKeys:
@@ -1836,9 +1850,17 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     ///
     /// Only the claim made at the last key heard is dropped; another panel may have taken this
     /// key, and an earlier claim of the strip's may still be waiting for its turn.
+    ///
+    /// The notice can also come after the claim has had its turn: the monitor learns it at the
+    /// consuming tap's turn for the key when the tap was switched off in between. A pick has
+    /// typed by then and nothing is to be done. A step has only moved the highlight, and the
+    /// strip can still step aside for the caret the app moved, so it does that here.
     func noteClaimedKeyReachedTheApp() {
         guard keysSeenAtLastClaim == keysSeen else { return }
         claimWhoseKeyReachedTheApp = claimsMade
+        if stepClaim == claimsMade, showing != nil {
+            hide(because: "an arrow the strip took reached the app as well")
+        }
     }
 
     /// macOS switched a key tap off (Cotabby answered one key too late) and has just been asked
@@ -1863,8 +1885,14 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// would count its backspaces against letters the field has already moved past (`wh` typed, `w`
     /// read back, one backspace takes the `h`: `wwhich`). Then the pick is dropped, and so it is
     /// after a key whose effect is not known. The strip comes back with the next settled read.
+    ///
+    /// `isSecondLook`: this is the pick's second read of the field, a rest after the first.
+    /// With the text unknown to the keys (the system had switched the tap off, or a click) and
+    /// a strip the writer was shown, two reads a rest apart that both hold the strip's text are
+    /// believed: the pick types. It used to end "the field changed" with the field exactly as
+    /// the strip was drawn for, and then settle on that same read for the next Tab.
     @discardableResult
-    private func refreshIfStale() -> FieldCheck {
+    private func refreshIfStale(isSecondLook: Bool = false) -> FieldCheck {
         guard let shown = showing else { return .current }
         if !shown.isStale {
             // A read confirmed this strip. If the latest read still shows its text, the pick
@@ -1899,7 +1927,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             // hyphens, corrected the word before. The whole text then never matched the keys,
             // on the second read no more than on the first, and the Tab typed nothing although
             // the word under the caret, which is all a pick touches, stood exactly as typed.
-            guard let typed = keys.text, Self.endInTheSameWord(context.precedingText, typed) else {
+            guard holdsTheWordTheKeysLeft(context.precedingText, isSecondLook: isSecondLook) else {
                 CotabbyLogger.suggestion.debug("Pick: the field holds text the keys did not leave (keys known: \(self.keys.text != nil))")
                 return .changed
             }
@@ -1914,6 +1942,14 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             for: context.precedingText
         )
         return .current
+    }
+
+    /// Whether a read that is not the keys' text can still stand for it at a pick: it ends in
+    /// the word the keys left, or the keys know no text and the pick's second look still holds
+    /// the text the strip was drawn for, with every letter heard since.
+    private func holdsTheWordTheKeysLeft(_ read: String, isSecondLook: Bool) -> Bool {
+        if let typed = keys.text { return Self.endInTheSameWord(read, typed) }
+        return isSecondLook && TextFromKeys.isSameText(read, shownText) && !keys.isShortOfTheKeys(read)
     }
 
     /// Whether the latest read is one the app answered in part, which shows less than the

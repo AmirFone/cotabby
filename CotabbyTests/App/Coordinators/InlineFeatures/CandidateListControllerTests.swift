@@ -278,6 +278,21 @@ final class CandidateListControllerTests: XCTestCase {
         XCTAssertEqual(harness.inserter.replacements.first?.text, "with ")
     }
 
+    func test_spellingBar_arrowThatReachedTheAppAsWell_takesTheBarDown_andReturnIsTheApps() {
+        // #given a bar, and a Left it took while the tap that keeps keys back was off
+        let harness = makeHarness(precedingText: "I think wich ")
+        harness.controller.presentChoices(harness.barOffer(typo: "wich", fixes: ["which", "with"]))
+        XCTAssertTrue(harness.controller.observe(Self.key(123)))
+
+        // #when the key monitor says the app got that key too
+        harness.controller.noteClaimedKeyReachedTheApp()
+
+        // #then the bar is gone, and Return is not taken for a pick
+        XCTAssertTrue(harness.panel.isHidden)
+        XCTAssertFalse(harness.controller.observe(Self.key(36)))
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+    }
+
     func test_spellingBar_returnWithoutNavigating_reachesTheApp() {
         let harness = makeHarness(precedingText: "I think wich ")
         harness.controller.presentChoices(harness.barOffer(typo: "wich", fixes: ["which", "with"]))

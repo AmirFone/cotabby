@@ -376,16 +376,27 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
         guard consume else { return }
         claimsMade &+= 1
         keysHeardAtLastClaim = keysHeard
+        lastClaimMovedTheHighlight = [KeyCode.up, KeyCode.down, KeyCode.left, KeyCode.right].contains(event.keyCode)
     }
+
+    /// True when the key this bar last took was an arrow (see `noteClaimedKeyReachedTheApp`).
+    private var lastClaimMovedTheHighlight = false
 
     /// The key monitor saw the key this bar just took go to the app as well: macOS had switched
     /// off the tap that keeps keys back (it does when the main thread was slow to answer it).
     /// A pick queued for that key is dropped. Typed after a Tab the app also acted on, the word
     /// landed in whichever control the Tab moved to. Said for the last key heard only: the same
     /// notice goes to every panel, and this one may not be the panel that took the key.
+    ///
+    /// An arrow the app acted on as well moved the caret, and nothing here knew: the highlight
+    /// had moved too, the bar followed the caret to its new place, and the next Return (armed
+    /// by the arrow) was taken for a pick against text that no longer ended in the word. The
+    /// message was not sent and nothing was typed. The bar comes down instead, as the word
+    /// strip does for an arrow it took in vain.
     func noteClaimedKeyReachedTheApp() {
         guard keysHeardAtLastClaim == keysHeard else { return }
         claimWhoseKeyReachedTheApp = claimsMade
+        if lastClaimMovedTheHighlight, case .showing = phase { teardown() }
     }
 
     private func moveSelection(by delta: Int, count: Int) {

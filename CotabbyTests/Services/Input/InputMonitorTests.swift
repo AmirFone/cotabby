@@ -34,6 +34,58 @@ final class InputMonitorTests: XCTestCase {
         }
     }
 
+    func test_replayOfAHeldTab_thatTheConsumingTapIsHandedFirst_isHeardBeforeItIsDecided() throws {
+        try runOnMainActor {
+            // #given a strip that takes Tab once it has heard it, and a Tab held during an edit
+            let monitor = makeMonitor()
+            monitor.isConsumingTapOffOverride = { false }
+            var heard = 0
+            monitor.onEvent = { _ in heard += 1; return false }
+            monitor.emojiCaptureKeyDecider = { _ in heard > 0 ? .consume : .notHandled }
+            monitor.isHoldingTyping = true
+            let tab = try Self.keyDown(48, timestamp: 7_001)
+            _ = monitor.handleObserverTap(type: .keyDown, event: tab)
+            XCTAssertNil(monitor.handleAcceptTap(type: .keyDown, event: tab))
+            monitor.isHoldingTyping = false
+
+            // #when its replay, with the same stamp, reaches the consuming tap before the
+            // listening tap
+            let delivered = monitor.handleAcceptTap(type: .keyDown, event: try Self.replay(of: tab))
+
+            // #then the strip hears it first and the Tab is kept from the app
+            XCTAssertEqual(heard, 1)
+            XCTAssertNil(delivered)
+        }
+    }
+
+    func test_replayedKey_isJudgedByTheTapAsItStandsNow_notByWhenItWasPressed() throws {
+        try runOnMainActor {
+            // #given a panel that takes the key, and a tap that was switched off and on again
+            // after the key was pressed (during the hold)
+            let (monitor, _) = makeFixingMonitor(ready: false)
+            monitor.emojiCaptureKeyDecider = { _ in .consume }
+            monitor.isConsumingTapOffOverride = { false }
+            monitor.consumingTapOnSince = 5_000_000_000
+            var reports = 0
+            monitor.onClaimedKeyReachedTheApp = { reports += 1 }
+            var couldBeKept: [Bool] = []
+            monitor.onEvent = { [unowned monitor] _ in
+                couldBeKept.append(monitor.canConsumeKeysNow)
+                return false
+            }
+
+            // #when the replay of that key is heard and then reaches the consuming tap
+            let replay = try Self.replay(of: try Self.keyDown(48, timestamp: 4_990_000_000))
+            _ = monitor.handleObserverTap(type: .keyDown, event: replay)
+            let delivered = monitor.handleAcceptTap(type: .keyDown, event: replay)
+
+            // #then it counts as a key that can be kept: no report, and it is kept
+            XCTAssertEqual(reports, 0)
+            XCTAssertEqual(couldBeKept, [true])
+            XCTAssertNil(delivered)
+        }
+    }
+
     func test_holdLastsUntilTheEditsOwnKeysHaveComeThroughTheTap() throws {
         try runOnMainActor {
             // #given a fix of two keys is being typed, and the writer's next key is held behind it
@@ -589,6 +641,13 @@ final class InputMonitorTests: XCTestCase {
         let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true))
         event.timestamp = timestamp
         return event
+    }
+
+    /// The copy of a held key that is posted when the hold ends: same stamp, marked as a replay.
+    private static func replay(of event: CGEvent) throws -> CGEvent {
+        let copy = try XCTUnwrap(event.copy())
+        copy.setIntegerValueField(.eventSourceUserData, value: InputMonitor.replayedEventUserData)
+        return copy
     }
 
     /// A key-down carrying the marker every key Cotabby posts carries.

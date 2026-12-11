@@ -1106,6 +1106,20 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertTrue(harness.typedNothing)
     }
 
+    func test_tapSwitchedOffByTheSystem_withTheFieldAsTheStripWasDrawnFor_tabTypesTheWord() {
+        // #given a strip for `g`, and a tap the system switched off with nothing typed since
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        harness.controller.noteKeysMayHaveGoneUnheard()
+
+        // #when Tab is pressed before the field has been quiet long enough to be trusted
+        _ = harness.controller.observe(Self.key(48))
+        wait(0.3)
+
+        // #then the pick's second look finds the same text and the word is typed
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+    }
+
     func test_keysKeepTheStripUpPastTheIdleTime() {
         // #given a strip and a short idle time
         let idle = InlinePanelIdleTimer(seconds: 0.15)
@@ -1530,6 +1544,50 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.panel.selectedIndex, 1)
     }
 
+    func test_rightArrowWithOnlyASpaceBeforeTheLineBreak_movesTheHighlight() {
+        // #given a strip on a line that ends in a space, with a line below
+        let harness = makeHarness(precedingText: "I want to ", trailingText: " \nthe line below")
+        harness.note("I want to ")
+        XCTAssertGreaterThan(harness.panel.words.count, 1)
+
+        // #when Right is pressed
+        let taken = harness.controller.observe(Self.key(124))
+
+        // #then the highlight steps: for the writer the caret is at the end of its line
+        XCTAssertTrue(taken)
+        XCTAssertEqual(harness.controller.arrowedSlot, 1)
+    }
+
+    func test_rightArrowPastTheLastWord_withOnlyBlankLinesBelow_stepsTheCaretOntoThem() {
+        // #given a strip at the end of a line, in a note that ends in blank lines
+        let harness = makeHarness(precedingText: "I want to ", trailingText: "\n\n")
+        harness.note("I want to ")
+        let words = harness.panel.words.count
+        XCTAssertGreaterThan(words, 1)
+
+        // #when Right is pressed through to the last word, and once more
+        for _ in 1..<words { XCTAssertTrue(harness.controller.observe(Self.key(124))) }
+        let taken = harness.controller.observe(Self.key(124))
+
+        // #then that press is the caret's and the strip steps aside
+        XCTAssertFalse(taken)
+        XCTAssertTrue(harness.panel.isHidden)
+    }
+
+    func test_rightArrowPastTheLastWord_withOnlySpacesAfterTheCaret_goesRoundToTheFirst() {
+        // #given a strip with nothing but spaces after the caret in the whole field
+        let harness = makeHarness(precedingText: "I want to ", trailingText: "  ")
+        harness.note("I want to ")
+        let words = harness.panel.words.count
+        XCTAssertGreaterThan(words, 1)
+
+        // #when Right is pressed once for every word
+        for _ in 0..<words { XCTAssertTrue(harness.controller.observe(Self.key(124))) }
+
+        // #then the highlight is back on the first word: the caret has nowhere to go
+        XCTAssertEqual(harness.controller.arrowedSlot, 0)
+    }
+
     func test_downFirst_isCaretMovement() {
         // #given a strip no arrow has touched
         let harness = makeHarness(precedingText: "I want to ")
@@ -1556,6 +1614,21 @@ final class WordPredictionControllerTests: XCTestCase {
         // #then the strip is gone: the caret moved in the app, and nothing was typed
         XCTAssertTrue(harness.panel.isHidden)
         XCTAssertTrue(harness.typedNothing)
+    }
+
+    func test_arrowThatReachedTheApp_learnedAfterTheClaimHadItsTurn_takesTheStripDown() {
+        // #given Right moved the highlight and the claim has had its turn
+        let harness = makeHarness(precedingText: "I want to ", trailingText: "\nthe line below")
+        harness.note("I want to ")
+        XCTAssertTrue(harness.controller.observe(Self.key(124)))
+        flushMainQueue()
+        XCTAssertFalse(harness.panel.isHidden)
+
+        // #when the monitor learns only then that the app got the key too
+        harness.controller.noteClaimedKeyReachedTheApp()
+
+        // #then the strip is gone all the same
+        XCTAssertTrue(harness.panel.isHidden)
     }
 
     func test_typingAfterArrowing_putsTheHighlightBackOnTheFirstWord() {
