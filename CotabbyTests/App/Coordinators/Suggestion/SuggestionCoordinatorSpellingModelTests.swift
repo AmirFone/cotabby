@@ -536,6 +536,19 @@ final class SuggestionCoordinatorSpellingModelTests: XCTestCase {
         XCTAssertFalse(SuggestionCoordinator.isDeletedBackToAFinishedWord("hello ", from: "helo w"))
     }
 
+    // MARK: - A fix the writer wrote over
+
+    func test_wordBuiltOnTheFix_orAnotherWordAltogether_saysNothingAgainstTheFix() {
+        let words: Set<String> = ["the", "they", "ten", "however"]
+        let isWord: (String) -> Bool = { words.contains($0.lowercased()) }
+
+        // #then `the` made into `they` is the fix with a letter more, and `however` is rewording
+        XCTAssertFalse(SuggestionCoordinator.saysTheFixWasWrong(replacement: "they", typo: "teh", fix: "the", isDictionaryWord: isWord))
+        XCTAssertFalse(SuggestionCoordinator.saysTheFixWasWrong(replacement: "however", typo: "teh", fix: "the", isDictionaryWord: isWord))
+        // and another reading of the slip is the fix having been wrong
+        XCTAssertTrue(SuggestionCoordinator.saysTheFixWasWrong(replacement: "ten", typo: "teh", fix: "the", isDictionaryWord: isWord))
+    }
+
     func test_slipAfterAClosingCurlyQuote_isAtASentenceStart() throws {
         // #given `Dont` behind a sentence that ends inside curly quotes
         let decision = try engineeringDecision(for: "He said \u{201C}no.\u{201D} Dont ")

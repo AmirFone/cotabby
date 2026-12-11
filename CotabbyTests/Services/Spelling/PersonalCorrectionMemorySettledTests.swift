@@ -268,6 +268,21 @@ final class PersonalCorrectionMemorySettledTests: XCTestCase {
         XCTAssertEqual(counts, ["which": 3, "witch": 1])
     }
 
+    func test_demoteHabit_halvesTheSlipsOtherReadingsToo() {
+        // #given a fix made 64 times, and the slip's other readings used 6 times and once
+        let memory = makeMemory()
+        accept(memory, "wich", as: "which", times: 64)
+        accept(memory, "wich", as: "witch", times: 6)
+        accept(memory, "wich", as: "wick", times: 1)
+
+        // #when one replacement is reported
+        memory.demoteHabit(typo: "wich", fix: "which")
+
+        // #then both sides are halved, so the fix leads by as much as before, and a single
+        // use of another word is forgotten
+        XCTAssertEqual(memory.acceptedReplacements(for: "wich"), ["which": 32, "witch": 3])
+    }
+
     func test_demoteHabit_halvesACountOfTwentyOrMore() {
         // #given a fix made twenty times
         let memory = makeMemory()

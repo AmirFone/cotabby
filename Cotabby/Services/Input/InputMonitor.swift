@@ -722,7 +722,17 @@ final class InputMonitor {
         // classified as typing is enough to invalidate the very suggestion being accepted. This
         // also subsumes the #668 paste-path concern: the synthetic Cmd-V carries the marker, so
         // identity suppresses it even if a racing real keystroke consumed its countdown token
-        // first. The countdown check below remains as the secondary gate for unmarked events.
+        // first.
+        //
+        // The countdown is spent here and nowhere else. It used to be spent on unmarked keys
+        // as well, "as a secondary gate", but every key Cotabby posts carries the marker, so
+        // an unmarked key is always the writer's own. A key they pressed while a picked word
+        // was still on its way (Tab again for the next word, or the next letter, queued behind
+        // a slow read of the field) arrived ahead of that word's key, took its place in the
+        // count and was dropped here unheard: no panel was asked about it, so a Tab went on to
+        // the app with the ring on a word, and a letter never reached the strip's record of
+        // the text. A paste posted past this tap left a count nothing would ever spend, and
+        // the writer's next key within a second paid for it the same way.
         if suppressionController.isSynthetic(event) {
             _ = suppressionController.consumeIfNeeded()
             onSuppressedSyntheticInput?()
@@ -735,11 +745,6 @@ final class InputMonitor {
             return
         }
         lastActedOnKeyDownTimestamp = event.timestamp
-
-        if suppressionController.consumeIfNeeded() {
-            onSuppressedSyntheticInput?()
-            return
-        }
 
         // Short-circuit before classification when Cotabby won't act on events for the
         // current app. Even though this tap is listen-only, classification still does work
@@ -760,6 +765,10 @@ final class InputMonitor {
         let heard = routeObserverKeyDown(keyEvent)
         keyWithFixReady = fixInPlaceOfKey?.isReady() == true ? event.timestamp : nil
         setFixInterceptionActive(fixInPlaceOfKey?.mayComeAtNextKey() == true)
+        // A tap that could not be made when it was first wanted (the system refused once) used
+        // to be asked for again only when a panel came or went, so the strip stood there with
+        // nothing able to take its Tab. Every key is a new chance.
+        if wantsConsumingTap, acceptTap == nil { installAcceptTapIfNeeded() }
         guard heard != nil, let emojiCaptureKeyDecider else { return }
         // The panels have just heard the key, so whether one of them takes it from the app is
         // asked now, in the same turn, and kept for the consuming tap. Asked later, at that
@@ -782,7 +791,8 @@ final class InputMonitor {
     /// consumed. Asked only for a key a panel took, so ordinary typing never pays for it.
     private var isConsumingTapOff: Bool {
         if let isConsumingTapOffOverride { return isConsumingTapOffOverride() }
-        guard let acceptTap else { return false }
+        // No tap at all holds a key back as little as one that is switched off.
+        guard let acceptTap else { return true }
         return !CGEvent.tapIsEnabled(tap: acceptTap)
     }
 

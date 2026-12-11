@@ -634,6 +634,8 @@ extension SuggestionCoordinator {
         // gate decides about the word again.
         settleAutoFixOutcomes(precedingText: text)
         noticeSelfCorrections(precedingText: text)
+        // Settling may just have found that the writer undid this very fix (`dismissedTypo`).
+        guard dismissedTypo == nil else { return false }
         // This word in this place was fixed a moment ago and no read has shown the fix yet. It
         // is back as typed, so the writer deleted the fix and wrote their word again, faster
         // than the app reports. Fixing it a second time is the loop they were getting out of.
@@ -698,6 +700,8 @@ extension SuggestionCoordinator {
         // same text, which is what the normal route does if this returns false.
         settleAutoFixOutcomes(precedingText: context.precedingText)
         noticeSelfCorrections(precedingText: context.precedingText)
+        // Settling may just have found that the writer undid this very fix (`dismissedTypo`).
+        guard dismissedTypo == nil else { return false }
         let decision = prepared.inputs.decide(settings: typoGateSettings())
         // Asked last, because asking records this text as looked at. The normal route asks again
         // for the same text when this lane stands down, and gets the same answer. A bar that is
@@ -1074,6 +1078,12 @@ extension SuggestionCoordinator {
                 }
                 qualityMetricsStore.recordCorrectionReverted()
                 correctionJournal?.record(.autoFixUndone, typed: outcome.typo, final: outcome.typo, offered: outcome.fix)
+                // The writer deleted the fix and typed their word again, here. A habit of
+                // twenty uses is only halved by that and stays automatic, so the gate, asked
+                // about the same word in the same place a moment later, typed the fix a second
+                // time, and a third: only three refusals in a row stopped it. This word in
+                // this place is left alone, like one waved off with Escape on the bar.
+                dismissedTypo = DismissedTypo(precedingText: precedingText)
             case .replaced:
                 noteReplacedAutoFix(outcome)
             }
@@ -1081,21 +1091,33 @@ extension SuggestionCoordinator {
         }
     }
 
-    /// The writer changed an automatic fix into a third word. That is a wrong fix whichever
-    /// word it is, and it counts as one. It teaches the right word only when the third word could
-    /// be what the slip was meant as (the same test as for a word the writer retypes themselves):
-    /// someone who deletes `the` to write `however` was rewording, not correcting.
+    /// The writer changed an automatic fix into a third word. That says the fix was wrong only
+    /// when the third word could be what the slip was meant as (the same test as for a word
+    /// the writer retypes themselves). Then it counts against the fix and teaches the word.
+    ///
+    /// It used to count against the fix whatever the third word was. Two everyday edits are
+    /// not that. Building on the fix: `teh ` becomes `the `, the writer takes the space back
+    /// and types `y`; `they` starts with the fix, which was right as far as it went. And
+    /// rewording: `the` deleted to write `however`. Each of those took a habit down a step
+    /// (a slip fixed sixty times went back to asking) and raised the bar every automatic fix
+    /// has to clear, so the writer was asked more often everywhere for having changed their mind.
     private func noteReplacedAutoFix(_ outcome: AutoFixOutcome) {
-        guard let meant = outcome.replacement else { return }
+        let corrector = symSpellCorrector
+        let isDictionaryWord: (String) -> Bool = { corrector.isDictionaryWord($0) }
+        guard let meant = outcome.replacement,
+              Self.saysTheFixWasWrong(replacement: meant, typo: outcome.typo, fix: outcome.fix, isDictionaryWord: isDictionaryWord)
+        else { return }
         qualityMetricsStore.recordCorrectionReverted()
         personalCorrectionMemory?.demoteHabit(typo: outcome.typo, fix: outcome.fix)
-        let corrector = symSpellCorrector
-        let isCorrection = SelfCorrectionDetector.isPlausibleFix(typed: outcome.typo, corrected: meant) {
-            corrector.isDictionaryWord($0)
-        }
-        guard isCorrection else { return }
         personalCorrectionMemory?.recordAccepted(typo: outcome.typo, replacement: meant)
         correctionJournal?.record(.autoFixReplaced, typed: outcome.typo, final: meant, offered: outcome.fix)
+    }
+
+    /// True when the word the writer put where an automatic fix stood is another reading of
+    /// the slip: not the fix with more letters on it, and close enough to what they typed.
+    static func saysTheFixWasWrong(replacement: String, typo: String, fix: String, isDictionaryWord: (String) -> Bool) -> Bool {
+        guard !replacement.lowercased().hasPrefix(fix.lowercased()) else { return false }
+        return SelfCorrectionDetector.isPlausibleFix(typed: typo, corrected: replacement, isWord: isDictionaryWord)
     }
 
     var spellingEngineDependencies: SpellingEngineDependencies {

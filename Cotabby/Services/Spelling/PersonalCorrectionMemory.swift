@@ -158,8 +158,19 @@ final class PersonalCorrectionMemory {
         // 80, 40, 20, 10 is still made for the writer after the third undo.
         let rejectedEveryRecentTime = recent[key]?.count == Self.recentOutcomesKept
             && recent[key]?.allSatisfy { $0 == Self.rejected } == true
-        entries[key]?[value] = count >= Self.longStandingHabitCount && !rejectedEveryRecentTime
-            ? count / 2 : SpellingCandidateRanker.habitLeadCount
+        let isHalved = count >= Self.longStandingHabitCount && !rejectedEveryRecentTime
+        entries[key]?[value] = isHalved ? count / 2 : SpellingCandidateRanker.habitLeadCount
+        // Halved together with the slip's other readings. A fix is made for the writer while
+        // it has four times the uses of any other reading, and halving one side of that broke
+        // it: a slip fixed 64 times with 6 uses of other words stood at 21 against 7 after
+        // its third stray replacement in a week and went back to asking, fourteen times in a
+        // day, each answered with the same word. Halved on both sides the ratio is what the
+        // writer's history says it is, and the three-refusals rule above still ends a habit.
+        if isHalved, let others = entries[key] {
+            for (other, uses) in others where other != value {
+                entries[key]?[other] = uses / 2 > 0 ? uses / 2 : nil
+            }
+        }
         userDefaults.set(entries, forKey: Self.defaultsKey)
         return true
     }

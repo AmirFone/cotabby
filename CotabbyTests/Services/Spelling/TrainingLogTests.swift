@@ -360,6 +360,25 @@ final class TrainingLogTests: XCTestCase {
         XCTAssertEqual(try rawLines().map { $0["event"] as? String }, ["decision", "strip"])
     }
 
+    func test_decisionLookedAtAgainAfterTheNextWordsDecision_isWrittenOnce() throws {
+        // #given a fix decided at the key, then the next word's decision
+        let log = makeLog()
+        let fix = SpellingDecisionRecord(
+            typed: "teh", action: "fixed", candidates: [.init(term: "the", score: 1.2)], confidence: 0.9, before: "I saw"
+        )
+        let next = SpellingDecisionRecord(
+            typed: "catt", action: "offered", candidates: [.init(term: "cat", score: 1.1)], confidence: 0.5, before: "I saw the"
+        )
+        log.noteDecision(fix)
+        log.noteDecision(next)
+
+        // #when the first is reached again, as it is when the field shows the fix
+        log.noteDecision(fix)
+
+        // #then it is not in the record twice
+        XCTAssertEqual(try rawLines().map { $0["event"] as? String }, ["decision", "decision"])
+    }
+
     func test_contextAndApp_areSavedOnlyWhileTheirSwitchesAreOn() throws {
         // #given a record with both parts on, then with both off
         var savesMore = true

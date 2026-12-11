@@ -713,12 +713,13 @@ final class WordPredictionControllerTests: XCTestCase {
         // #given a strip, and a writer who typed a moment ago
         let idle = InlinePanelIdleTimer(seconds: 0.05)
         let harness = makeHarness(precedingText: "I want ", idle: idle)
+        harness.controller.tabGraceAfterIdleSeconds = 0.05
         idle.noteActivity()
         harness.note("I want ")
         XCTAssertFalse(harness.panel.isHidden)
 
-        // #when no key follows for longer than the idle time
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        // #when no key follows for longer than the idle time and the moment Tab is still good for
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
 
         // #then the strip is gone
         XCTAssertTrue(harness.panel.isHidden)
@@ -737,6 +738,79 @@ final class WordPredictionControllerTests: XCTestCase {
         // #then the strip is back, for the word being typed
         XCTAssertFalse(harness.panel.isHidden)
         XCTAssertEqual(harness.panel.words, ["to", "the"])
+    }
+
+    func test_tabJustAfterTheStripWasLeftAlone_stillTypesTheWord() {
+        // #given a strip the idle timer has just taken from the screen
+        let idle = InlinePanelIdleTimer(seconds: 0.05)
+        let harness = makeHarness(precedingText: "I want to g", idle: idle)
+        idle.noteActivity()
+        harness.note("I want to g")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertTrue(harness.panel.isHidden)
+
+        // #then the tap that keeps Tab from the app is still wanted
+        XCTAssertTrue(harness.controller.isCapturing)
+
+        // #when the writer, who had been reading the words, presses Tab
+        let taken = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then Tab is the strip's and the word the ring was on is typed
+        XCTAssertTrue(taken)
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+    }
+
+    func test_letterAfterTheStripWasLeftAlone_endsTheMomentForTab() {
+        // #given the same strip, just taken from the screen
+        let idle = InlinePanelIdleTimer(seconds: 0.05)
+        let harness = makeHarness(precedingText: "I want to g", idle: idle)
+        idle.noteActivity()
+        harness.note("I want to g")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+
+        // #when the writer types a mark that starts no word, and then Tab
+        _ = harness.controller.observe(Self.typed("."))
+        let taken = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then Tab is the app's and nothing is typed
+        XCTAssertFalse(taken)
+        XCTAssertTrue(harness.typedNothing)
+    }
+
+    func test_tabSoonAfterTheStripWent_isRecordedWithTheReason() {
+        // #given a strip another part of the app took down
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        harness.controller.hidePredictions()
+
+        // #when Tab is pressed a moment later
+        let taken = harness.controller.observe(Self.key(48))
+
+        // #then it goes to the app, and the record says which word the ring was on and why it went
+        XCTAssertFalse(taken)
+        XCTAssertEqual(notes.map(\.kind), ["tabPassed"])
+        XCTAssertEqual(notes.first?.word, "go")
+        XCTAssertEqual(notes.first?.how, "another part of Cotabby asked")
+    }
+
+    func test_tapSwitchedOffByTheSystem_makesTheNextTabReadTheFieldFirst() {
+        // #given a strip for `g`, and keys the app got while the tap was off: the field moved on
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        harness.focus.setPrecedingText("I want to be")
+        harness.controller.noteKeysMayHaveGoneUnheard()
+        XCTAssertFalse(harness.panel.isHidden)
+
+        // #when Tab is pressed on the strip that still looks current
+        _ = harness.controller.observe(Self.key(48))
+        wait(0.3)
+
+        // #then the word for the old letters is not typed over what the field holds
+        XCTAssertTrue(harness.typedNothing)
     }
 
     func test_keysKeepTheStripUpPastTheIdleTime() {

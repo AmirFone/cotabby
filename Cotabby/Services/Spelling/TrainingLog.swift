@@ -68,7 +68,8 @@ final class TrainingLog {
     private let run = String(UUID().uuidString.prefix(8)).lowercased()
     private var order = 0
     private var firstUptime: UInt64?
-    private var lastDecision: SpellingDecisionRecord?
+    private var recentDecisions: [SpellingDecisionRecord] = []
+    private static let decisionsRemembered = 4
     /// Where the file is written. The app hands in `backgroundDisk`; with nil (the tests) a line
     /// is on disk before the call that recorded it returns.
     ///
@@ -154,9 +155,15 @@ final class TrainingLog {
 
     /// What the spelling engine decided about a word, as it decided. The same decision for the same
     /// word is reached again on every key while the bar is up; it is written once.
+    ///
+    /// Compared with the last few decisions, not only the last one. A fix is decided at the key
+    /// and looked at again when the field shows it, with the next word's first decision often
+    /// in between, and compared with one record the second look was written as a new decision:
+    /// in six days of the writer's record three fixes in ten were there twice.
     func noteDecision(_ record: SpellingDecisionRecord) {
-        guard record != lastDecision, Self.isProse(record.before, record.typed) else { return }
-        lastDecision = record
+        guard !recentDecisions.contains(record), Self.isProse(record.before, record.typed) else { return }
+        recentDecisions.append(record)
+        if recentDecisions.count > Self.decisionsRemembered { recentDecisions.removeFirst() }
         append(.decision(record))
     }
 
@@ -264,7 +271,7 @@ final class TrainingLog {
         try? FileManager.default.removeItem(at: fileURL)
         order = 0
         firstUptime = nil
-        lastDecision = nil
+        recentDecisions = []
     }
 
     // MARK: - File

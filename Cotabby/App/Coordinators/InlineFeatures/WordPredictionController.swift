@@ -166,6 +166,36 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// The slot the writer moved the highlight to with the arrow keys; nil until they do, and again
     /// as soon as the strip shows different words.
     private(set) var arrowedSlot: Int?
+
+    /// The strip that was last taken down: why, when, and the word its ring was on. A Tab that
+    /// comes a moment later goes to the app (focus leaves the message box, or a tab is typed),
+    /// and to the writer that is "the strip showed the word and Tab did not type it". Six days
+    /// of their record held one failed pick in eight hundred and nothing about this, because a
+    /// Tab with no strip up was nobody's business. Now the record hears of it, with the reason
+    /// (`noteTabWithNoStrip`).
+    private struct GoneStrip {
+        let reason: String
+        let uptime: UInt64
+        let word: String
+    }
+    private var lastGone: GoneStrip?
+    /// A Tab this long after a strip went is still about that strip.
+    private static let tabStillMeansTheStripNanoseconds: UInt64 = 2_000_000_000
+
+    /// The strip the idle timer took down, kept for one more second for Tab alone.
+    ///
+    /// The strip goes five seconds after the last key. A writer who reads five words slowly
+    /// and then decides presses Tab around that moment, and a Tab a tenth of a second late
+    /// went to the app: the word was not typed and, in a chat app, focus left the message box.
+    /// Nothing is drawn during this second. Tab types the word the ring was on, after the
+    /// usual read of the field; any other key, a click or another field ends it.
+    private struct GraceStrip {
+        let strip: Showing
+        let arrowedSlot: Int?
+    }
+    private var graceStrip: GraceStrip?
+    private var graceEnds: DispatchWorkItem?
+    var tabGraceAfterIdleSeconds: TimeInterval = 1.0
     private var pendingDecision: PendingDecision?
     /// The key that last picked a word, until another key is pressed. macOS repeats a key held
     /// down, and each repeat of this one is taken from the app and does nothing (`claimsRepeat`).
@@ -335,7 +365,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         self.learn = learn
     }
 
-    var isCapturing: Bool { showing != nil }
+    /// True during the second after the idle timer took the strip down as well, so the tap
+    /// that can keep a Tab from the app stays in place for it (`GraceStrip`).
+    var isCapturing: Bool { showing != nil || graceStrip != nil }
 
     func start() {
         panel.onSelectIndex = { [weak self] index in
@@ -343,7 +375,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             self?.idle.noteActivity()
             self?.pickClicked(slot: index)
         }
-        idle.whenRunOut { [weak self] in self?.hide(because: "left alone too long") }
+        idle.whenRunOut { [weak self] in self?.hideLeftAlone() }
         panel.onClickOutside = { [weak self] in
             self?.forgetTextFromKeys()
             self?.hide(because: "a click outside it")
@@ -392,6 +424,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// drawn a moment after the click it would take the next Tab there.
     func notePointerDown() {
         pointerDowns &+= 1
+        endGrace()
         // Escape was for the word at the old place. Left in force, the first word typed where the
         // writer clicked drew no strip, and nothing said why.
         isSuppressed = false
@@ -795,11 +828,65 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         awaitTimeout = nil
         awaited = nil
         pendingDecision = nil
+        let ringedSlot = arrowedSlot ?? 0
         arrowedSlot = nil
         guard showing != nil else { return }
+        lastGone = GoneStrip(reason: reason, uptime: DispatchTime.now().uptimeNanoseconds, word: word(inSlot: ringedSlot) ?? "")
         showing = nil
         panel.hide()
         onCaptureStateChanged?()
+    }
+
+    /// The idle timer's hide: the strip goes from the screen, and stays good for Tab for one
+    /// more second where Tab takes a word at all (`GraceStrip`).
+    private func hideLeftAlone() {
+        guard var strip = showing, tabTakesWord || arrowedSlot != nil else {
+            hide(because: "left alone too long")
+            return
+        }
+        // Set first, so `isCapturing` never reads false in between and the tap is not torn
+        // down and made again around this.
+        strip.isStale = true
+        graceStrip = GraceStrip(strip: strip, arrowedSlot: arrowedSlot)
+        hide(because: "left alone too long")
+        let ends = DispatchWorkItem { [weak self] in self?.endGrace() }
+        graceEnds = ends
+        DispatchQueue.main.asyncAfter(deadline: .now() + tabGraceAfterIdleSeconds, execute: ends)
+    }
+
+    private func endGrace() {
+        guard graceStrip != nil else { return }
+        graceEnds?.cancel()
+        graceEnds = nil
+        graceStrip = nil
+        if showing == nil { onCaptureStateChanged?() }
+    }
+
+    /// Tab during the second of grace: the strip is the controller's again for this one key.
+    /// It is stale, so the pick reads the field before it types (`refreshIfStale`).
+    private func takeBackGraceStrip(for event: CapturedInputEvent, modifiers: ShortcutModifierMask) -> Bool {
+        guard let grace = graceStrip, event.keyCode == KeyCode.tab, modifiers.isEmpty, !event.isRepeat,
+              grace.strip.focusChangeSequence == field?.sequence else { return false }
+        graceEnds?.cancel()
+        graceEnds = nil
+        graceStrip = nil
+        showing = grace.strip
+        arrowedSlot = grace.arrowedSlot
+        return true
+    }
+
+    /// A plain Tab with no strip up, soon after one was: the record hears which strip and why
+    /// it had gone. `after` is the time since, in milliseconds.
+    private func noteTabWithNoStrip(_ event: CapturedInputEvent, modifiers: ShortcutModifierMask) {
+        guard event.keyCode == KeyCode.tab, modifiers.isEmpty, !event.isRepeat, let gone = lastGone else { return }
+        let since = DispatchTime.now().uptimeNanoseconds &- gone.uptime
+        lastGone = nil
+        guard since < Self.tabStillMeansTheStripNanoseconds else { return }
+        CotabbyLogger.suggestion.debug("Tab with no strip: it went \(since / 1_000_000) ms ago (\(gone.reason))")
+        var note = TrainingNote(kind: "tabPassed", how: gone.reason)
+        note.word = gone.word
+        note.after = Int(since / 1_000_000)
+        onNote?(note)
     }
 
     // MARK: - Keys
@@ -889,7 +976,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// Whether a strip is on screen for this key to act on. When none is, the key is followed
     /// for the strip it may start.
     private func isStripUp(for event: CapturedInputEvent, modifiers: ShortcutModifierMask) -> Bool {
-        guard showing != nil else {
+        if showing == nil, !takeBackGraceStrip(for: event, modifiers: modifiers) {
+            noteTabWithNoStrip(event, modifiers: modifiers)
             followKeyWithNoStripUp(event, modifiers: modifiers)
             return false
         }
@@ -923,6 +1011,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private func noteKeyHeard(_ event: CapturedInputEvent) {
         pendingDecision = nil
         if !event.isRepeat { heldPickKey = nil }
+        if graceStrip != nil, event.keyCode != KeyCode.tab || !ShortcutModifierMask(eventFlags: event.flags).isEmpty { endGrace() }
         keysSeen &+= 1
         lastKeyUptimeNanoseconds = DispatchTime.now().uptimeNanoseconds
         lastKeyUptimeForLag = lastKeyUptimeNanoseconds
@@ -1385,6 +1474,20 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     func noteClaimedKeyReachedTheApp() {
         guard keysSeenAtLastClaim == keysSeen else { return }
         claimWhoseKeyReachedTheApp = claimsMade
+    }
+
+    /// macOS switched a key tap off (Cotabby answered one key too late) and has just been asked
+    /// to switch it on again. Until that notice was handled every key went straight to the app
+    /// and none was heard here, so the strip on screen may be for letters the field has moved
+    /// past, and the record of the text is short by those keys. Nothing said so: the strip
+    /// stayed up looking current, and a Tab on it counted its Backspaces against the old
+    /// letters. It is marked stale, so a pick reads the field first, and the text is taken from
+    /// the field again once it is quiet. The strip is not taken down; nothing flickers.
+    func noteKeysMayHaveGoneUnheard() {
+        showing?.isStale = true
+        awaited?.showing.isStale = true
+        keys.settle(on: nil)
+        settleOnTheFieldOnceQuiet()
     }
 
     /// Keys typed since the strip was computed are in the field but not in the strip; re-read the
