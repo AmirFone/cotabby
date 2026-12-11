@@ -251,7 +251,15 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// Where the caret stood at the last read of this field: where a strip goes that is drawn from
     /// a key while none is up. A key moves the caret by a letter, and the next read places the
     /// strip exactly.
+    /// The text whose strip was held for the language model until the wait ran out
+    /// (`showOrAwait`); nil once the answer is in or another word is begun.
+    private var textHeldTooLong: String?
     private var lastCaretRect: CGRect?
+    /// Where the caret stands when this field is empty, from the last read that showed it so.
+    /// After Return in a chat app the caret is back there before any read says so, and the
+    /// caret remembered from the end of the sent line is a whole line off: the strip for the
+    /// first word of the next message was drawn where the last message ended.
+    private var caretRectInTheEmptyField: CGRect?
     /// The text before the caret as the keys say it must be by now, and the states it passed
     /// through since the field was last read (`TextFromKeys`). It is never typed from; it is
     /// what a read of the field is held against, to tell a host that has published the writer's
@@ -402,7 +410,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // is not going to (the app took the key for something else), and the field is then right
         // and the keys are wrong.
         let sinceKey = DispatchTime.now().uptimeNanoseconds &- lastKey
-        return sinceKey < Self.longestHostLagNanoseconds && keys.isEarlierState(precedingText)
+        return sinceKey < Self.longestHostLagNanoseconds
+            && (keys.isEarlierState(precedingText) || keys.isShortOfTheKeys(precedingText))
     }
 
     func alreadyShows(typed: String, in precedingText: String) -> Bool? {
@@ -418,8 +427,10 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // strip can be drawn on a guess. A fix typed from the keys cannot: it would put a
         // capital in the middle of that line. A field still reading as it did before Return
         // has not said anything yet.
+        // Nor has one that is still a letter or two short of that line (an earlier state
+        // like any other): taken as news, it let the capital through.
         if let before = textBeforeUnconfirmedReturn {
-            guard context.precedingText != before else { return nil }
+            guard context.precedingText.isEmpty || !before.hasPrefix(context.precedingText) else { return nil }
             textBeforeUnconfirmedReturn = nil
         }
         return text + typed
@@ -477,8 +488,11 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     }
 
     private func settleKeys(onQuietRead context: FocusedInputSnapshot?) {
+        // Not on a read with a selection: the text before it is not what the next key adds to
+        // (Delete removes the selection, not the letter before it), and a strip or a pick
+        // counted from there deletes the wrong letters.
         guard keysFollowTheField, let context, !context.isSecure, context.focusChangeSequence == field?.sequence,
-              editToCheck == nil, awaited == nil else { return }
+              context.selection.length == 0, editToCheck == nil, awaited == nil else { return }
         keys.settle(on: context.precedingText)
         lastCaretRect = context.caretRect
         if context.precedingText.allSatisfy(\.isWhitespace) { forgetTheTextThatWasHere() }
@@ -489,6 +503,15 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// predict from), so what was remembered of the old text stayed: a paste count that kept the
     /// next short message from being learned, and the discarded line, learned at the next Return.
     func noteFieldHasNoText() {
+        let emptyRead = focusModel.snapshot.context.flatMap {
+            $0.focusChangeSequence == field?.sequence && $0.precedingText.isEmpty ? $0 : nil
+        }
+        // Also when the writer has typed since and this read is behind them: the caret of the
+        // empty field is nearer to where they are typing than the end of the text that was here.
+        if let emptyRead {
+            caretRectInTheEmptyField = emptyRead.caretRect
+            lastCaretRect = emptyRead.caretRect
+        }
         guard !isBehindTheKeys("") else { return }
         keys.settle(on: "")
         forgetTheTextThatWasHere()
@@ -737,6 +760,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         lastNotedText = ""
         keys.settle(on: nil)
         lastCaretRect = nil
+        caretRectInTheEmptyField = nil
         hide(because: "focus moved")
         if field != nil { settleOnTheFieldOnceQuiet() }
     }
@@ -750,17 +774,43 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// stale, so a pick re-reads the field), and if the model takes longer than `languageModelWait`
     /// the table's order is shown after all. The model only has to be waited for once per word: the
     /// letters typed afterwards reuse its answer.
+    ///
+    /// The wait is counted from the first key that was held, once per word. It used to start
+    /// over at every key, and the answer is "pending" for every letter of a word until it
+    /// lands, so a writer typing faster than the wait saw no strip for the whole word whenever
+    /// the model was slow (a long text to read again, a pass that could not be stopped). And
+    /// once the wait has run out and the table's order is on screen, the rest of that word is
+    /// drawn key by key like any strip: holding again left the first letter's words standing
+    /// over the second and third.
     private func showOrAwait(_ next: Showing, for text: String) {
-        awaitTimeout?.cancel()
-        guard isLanguageModelPending(text) else {
+        let isPending = isLanguageModelPending(text)
+        let waitIsOver = Self.isSameWord(text, goingOnFrom: textHeldTooLong)
+        if !isPending || !waitIsOver { textHeldTooLong = nil }
+        guard isPending, !waitIsOver else {
+            awaitTimeout?.cancel()
+            awaitTimeout = nil
             awaited = nil
             show(next, for: text)
             return
         }
+        let isSameHold = awaitTimeout != nil && Self.isSameWord(text, goingOnFrom: awaited?.text)
         awaited = (next, text)
-        let timeout = DispatchWorkItem { [weak self] in self?.showAwaited() }
+        guard !isSameHold else { return }
+        awaitTimeout?.cancel()
+        let timeout = DispatchWorkItem { [weak self] in
+            self?.textHeldTooLong = self?.awaited?.text
+            self?.showAwaited()
+        }
         awaitTimeout = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + languageModelWait(), execute: timeout)
+    }
+
+    /// True when `text` is `earlier` with more letters of the same word typed on (or nothing
+    /// more). The language model's answer is asked for once per word, so this is "the same
+    /// answer is still being waited for".
+    private static func isSameWord(_ text: String, goingOnFrom earlier: String?) -> Bool {
+        guard let earlier, text.hasPrefix(earlier) else { return false }
+        return text.dropFirst(earlier.count).allSatisfy { $0.isLetter || $0 == "'" || $0 == "\u{2019}" }
     }
 
     /// Draws the strip that was held back, predicted again so it has the model's order if the
@@ -903,9 +953,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
 
     /// Tab during the second of grace: the strip is the controller's again for this one key.
     /// It is stale, so the pick reads the field before it types (`refreshIfStale`).
+    ///
+    /// Option with the digit of a word that was on it counts the same. Left to the app, that
+    /// key typed a symbol (Option+2 is a trademark sign) where the writer meant the second word.
     private func takeBackGraceStrip(for event: CapturedInputEvent, modifiers: ShortcutModifierMask) -> Bool {
-        guard let grace = graceStrip, event.keyCode == KeyCode.tab, modifiers.isEmpty, !event.isRepeat,
-              grace.strip.focusChangeSequence == field?.sequence else { return false }
+        guard let grace = graceStrip, !event.isRepeat, grace.strip.focusChangeSequence == field?.sequence,
+              Self.picks(event, from: grace.strip) else { return false }
         graceEnds?.cancel()
         graceEnds = nil
         graceStrip = nil
@@ -913,6 +966,15 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         arrowedSlot = grace.arrowedSlot
         ringedSlotOnScreen = grace.ringedSlot
         return true
+    }
+
+    /// True for the keys that pick a word of `strip`: a plain Tab, or Option with the digit
+    /// of a word that is on it.
+    private static func picks(_ event: CapturedInputEvent, from strip: Showing) -> Bool {
+        let modifiers = ShortcutModifierMask(eventFlags: event.flags)
+        if event.keyCode == KeyCode.tab { return modifiers.isEmpty }
+        return modifiers == .option
+            && KeyCode.digits.firstIndex(of: event.keyCode).map(strip.prediction.words.indices.contains) == true
     }
 
     /// A plain Tab with no strip up, soon after one was: the record hears which strip and why
@@ -982,6 +1044,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
         keys.jump(to: next)
         textBeforeUnconfirmedReturn = next.isEmpty ? old : nil
+        // The caret is no longer at the end of the old line. Where it is known to stand in an
+        // empty field the strip can be drawn there at once; otherwise it waits for a read.
+        if next.isEmpty { lastCaretRect = caretRectInTheEmptyField }
     }
 
     private var isInSingleLineField: Bool {
@@ -1125,7 +1190,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private func noteKeyHeard(_ event: CapturedInputEvent) {
         pendingDecision = nil
         if !event.isRepeat { heldPickKey = nil }
-        if graceStrip != nil, event.keyCode != KeyCode.tab || !ShortcutModifierMask(eventFlags: event.flags).isEmpty { endGrace() }
+        if let grace = graceStrip, !Self.picks(event, from: grace.strip) { endGrace() }
         keysSeen &+= 1
         lastKeyUptimeNanoseconds = DispatchTime.now().uptimeNanoseconds
         lastKeyUptimeForLag = lastKeyUptimeNanoseconds

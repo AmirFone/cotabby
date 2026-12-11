@@ -90,10 +90,14 @@ nonisolated struct LanguageModelContext: Equatable, Sendable {
     ///
     /// With letters typed: a word begun against a quote, a bracket, a hyphen or a long dash, or
     /// one of several words joined by a dot or a slash (`users.na`, `read/wr`). With no letter
-    /// yet: the places the n-gram predictor offers the next word (`opensTheNextWord`), so the
-    /// two never disagree about whether there is a strip to fill.
+    /// yet: the places the n-gram predictor offers the next word (`opensTheNextWord`).
+    ///
+    /// Except right after a dot. The strip is drawn there from the table alone: most dots end
+    /// a sentence, the space comes one key later, and that space asks the model about a text it
+    /// counts as another one. Reading for the dot as well was two passes at every sentence end
+    /// with the first thrown away, and on a slower Mac the second waited behind it.
     private static func startsAWord(after before: Character, prefix: String, in textBefore: String) -> Bool {
-        if prefix.isEmpty { return CurrentWordExtractor.opensTheNextWord(before, in: textBefore) }
+        if prefix.isEmpty { return before != "." && CurrentWordExtractor.opensTheNextWord(before, in: textBefore) }
         if CurrentWordExtractor.longDashes.contains(before) { return true }
         guard "\"(“‘-./_\u{FFFC}".contains(before) else { return false }
         return !"./".contains(before) || CurrentWordExtractor.endsInJoinedWords(textBefore)

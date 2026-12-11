@@ -30,6 +30,10 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     private(set) var text: String?
     /// The ends of the states the text passed through since the last read, oldest first.
     private var earlier: [String] = []
+    /// While `text` is unknown: what the keys have typed since it became so. The text is then
+    /// "something, and then these characters", which is enough to tell a read that has caught
+    /// up with the keys from one that has not (`isShortOfTheKeys`).
+    private var typedSinceUnknown = ""
 
     /// Texts are compared by their last characters: the focus reader keeps only the last few
     /// thousand characters before the caret, so in a long document one typed key pushes a
@@ -38,17 +42,29 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     static let comparedTailLength = 200
     /// More states than a writer types keys in the longest time a host is waited for.
     static let mostEarlierStates = 64
+    /// Stands for the unknown text in front of `typedSinceUnknown` when a key is applied to
+    /// it. A key that removes it (a Delete with nothing typed since) reached into text nobody
+    /// knows, and nothing is known again.
+    private static let unknownText: Character = "\u{0}"
+    /// As many of the last typed characters as a read is compared against.
+    private static let mostTypedSinceUnknown = 32
 
     /// The field was read and holds `text`; nil when no field is known.
     mutating func settle(on text: String?) {
         self.text = text
         earlier = []
+        typedSinceUnknown = ""
     }
 
     /// A key did `change` to the text: the new text, or nil when the key alone does not tell.
     /// After a key of the second kind nothing is known until the next read.
     mutating func apply(_ change: (String) -> String?) {
-        guard let current = text else { return }
+        guard let current = text else {
+            let next = change(String(Self.unknownText) + typedSinceUnknown)
+            let isStillBehindTheUnknown = next?.first == Self.unknownText
+            typedSinceUnknown = isStillBehindTheUnknown ? String((next ?? "").dropFirst().suffix(Self.mostTypedSinceUnknown)) : ""
+            return
+        }
         guard let next = change(current) else {
             settle(on: nil)
             return
@@ -62,6 +78,38 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         if let current = text { remember(current) }
         steps.forEach { remember($0) }
         text = next
+        typedSinceUnknown = ""
+    }
+
+    /// True when the text is not known, keys have typed since, and `read` does not end with
+    /// what they typed: the host has not published those keys yet.
+    ///
+    /// After a click, an arrow key or a move to another field, the text is unknown until a
+    /// read, and the writer usually types at once. In an app that publishes keys late the
+    /// first read to arrive shows part of that burst. Believed, it left this model a letter or
+    /// two short for the rest of the burst (no later read is one of "its" states, so each is
+    /// believed in turn), and a pick or a fix counted its Backspaces on the short text: the
+    /// doubled first letter. A read that ends with every character typed since is the host
+    /// caught up, and is the first one worth believing.
+    ///
+    /// Compared without case and with plain quotes and spaces, because a host may capitalize
+    /// the first letter, curl a quote or keep a space from breaking as it shows them. A host
+    /// that changes more than that reads as short until the writer pauses, and is believed
+    /// then (`WordPredictionController.settleOnTheFieldOnceQuiet`).
+    func isShortOfTheKeys(_ read: String) -> Bool {
+        guard text == nil, !typedSinceUnknown.isEmpty else { return false }
+        return !Self.plain(read.suffix(typedSinceUnknown.count + 4)).hasSuffix(Self.plain(Substring(typedSinceUnknown)))
+    }
+
+    private static func plain(_ text: Substring) -> String {
+        String(text.lowercased().map { character -> Character in
+            switch character {
+            case "\u{2018}", "\u{2019}": return "'"
+            case "\u{201C}", "\u{201D}": return "\""
+            case "\u{00A0}": return " "
+            default: return character
+            }
+        })
     }
 
     /// True when the field reads as the text the keys left.

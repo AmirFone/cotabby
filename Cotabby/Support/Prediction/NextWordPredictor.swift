@@ -651,7 +651,7 @@ nonisolated enum NextWordPredictor {
             // Right after a mark that joins words or opens a quote or bracket, the next word is
             // suggested as after a space. A dot there is read as a join, like the dot in
             // `users.na`: the word before it is the context (`name.` offers what follows `name`).
-            guard CurrentWordExtractor.opensTheNextWord(last, in: text) else { return nil }
+            guard opensTheNextWord(last, in: text) else { return nil }
             joinsAfterDot = last == "."
         }
         if joinsAfterDot, let dot = body.indices.last {
@@ -660,6 +660,22 @@ nonisolated enum NextWordPredictor {
             body = body[..<dot] + " "
         }
         return Parsed(context: lastContextTokens(of: body[sentenceStart(of: body)...]), prefix: prefix)
+    }
+
+    /// `CurrentWordExtractor.opensTheNextWord`, less the dot of an abbreviation or an initial
+    /// (`e.g.`, `Mr.`, `J.`): that dot joins nothing, and the word after it comes a space later.
+    private static func opensTheNextWord(_ mark: Character, in text: String) -> Bool {
+        guard CurrentWordExtractor.opensTheNextWord(mark, in: text) else { return false }
+        return mark != "." || !endsInAnAbbreviation(text)
+    }
+
+    /// True when the last token of `text` is a known abbreviation, or its last dotted part is
+    /// a single letter (an initial, `U.S.`).
+    private static func endsInAnAbbreviation(_ text: String) -> Bool {
+        let lastRun = text.split(whereSeparator: \.isWhitespace).last.map { $0.lowercased() } ?? ""
+        let word = lastRun.drop { !$0.isLetter }
+        if SentenceCapitalization.abbreviations.contains(String(word)) { return true }
+        return word.dropLast().split(separator: ".").last.map { $0.count == 1 } ?? false
     }
 
     /// How much of the end of a sentence is read for its last words before the whole of it is.

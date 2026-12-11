@@ -223,7 +223,21 @@ final class InputMonitor {
     private var keyDownsObservedByConsumingTap = RecentKeyDowns()
     /// Whether an inline panel takes the last key-down from the app, decided when the panels
     /// heard the key (`observeKeyDown`) and used by the consuming tap for that same key.
-    private var captureDecision: (timestamp: UInt64, decision: InputMonitorAcceptTapDecision)?
+    /// What the panels decided for each key the listening tap has heard and the consuming tap
+    /// has not yet had its turn for, oldest first.
+    ///
+    /// One slot was kept, for "the key". But keys reach the two taps in batches when the main
+    /// thread was busy: the listening tap hears a Tab and the letter after it before the
+    /// consuming tap is handed the Tab. The letter's answer replaced the Tab's, the panels were
+    /// asked again and had moved on, and the Tab went to the app while the word it picked was
+    /// being typed.
+    private var captureDecisions: [(timestamp: UInt64, decision: InputMonitorAcceptTapDecision)] = []
+    private static let mostCaptureDecisions = 16
+
+    private func takeCaptureDecision(forKeyAt timestamp: UInt64) -> InputMonitorAcceptTapDecision? {
+        guard let index = captureDecisions.lastIndex(where: { $0.timestamp == timestamp }) else { return nil }
+        return captureDecisions.remove(at: index).decision
+    }
     /// Marks a replayed key-down. Unlike the synthetic marker this one means "the writer typed this":
     /// both taps treat a replayed key exactly like a fresh one, except that it is never held again.
     nonisolated static let replayedEventUserData: Int64 = 0x436F_7461_6262_7A
@@ -793,7 +807,8 @@ final class InputMonitor {
         // in between (its pick ran, or the field changed) forgot the claim, and Tab went to the
         // app as well.
         let decision = emojiCaptureKeyDecider(keyEvent)
-        captureDecision = (event.timestamp, decision)
+        captureDecisions.append((event.timestamp, decision))
+        if captureDecisions.count > Self.mostCaptureDecisions { captureDecisions.removeFirst() }
         if decision == .consume, isConsumingTapOff(forKeyAt: event.timestamp) {
             CotabbyLogger.app.warning("A panel took a key while the consuming tap was off; the app has it too")
             onClaimedKeyReachedTheApp?()
@@ -815,11 +830,28 @@ final class InputMonitor {
     ///
     /// Only with the consuming tap on: with it off the Space has reached the app, no fix will
     /// be typed in its place, and nothing would collect the key that was left for it.
+    ///
+    /// And only a key that types on. A Backspace was aimed at the word as the writer typed it:
+    /// replayed after a fix that added or dropped a letter it would cut the fixed word in the
+    /// wrong place. A Tab or Option+digit replayed after the fix would pick from the next word's
+    /// strip, which the fix draws and the writer had not seen when they pressed the key. Those
+    /// keys are acted on at once, as before: the fix is given up and the Space goes through.
     private func holdBehindAFixStillToBeTyped(_ event: CGEvent) {
         guard let fixKey = keyWithFixReady, event.timestamp > fixKey, !isHoldingTyping, !isReplayed(event),
-              !isConsumingTapOff(forKeyAt: fixKey) else { return }
+              Self.typesOn(event), !isConsumingTapOff(forKeyAt: fixKey) else { return }
         CotabbyLogger.app.debug("A key was heard before the fix for the key before it was typed; held behind the fix")
         holdTypingWhileEditsDrain()
+    }
+
+    /// True for a key that adds to the text: a letter, a digit, a mark, a Space, Return. False
+    /// for the keys that edit, move or command (Delete, Tab, Escape, the arrows and their
+    /// neighbours, anything with Command, Control or Option).
+    private static func typesOn(_ event: CGEvent) -> Bool {
+        guard event.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate]) else { return false }
+        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+        // 48 Tab, 51 Delete, 53 Escape, 117 Forward Delete, 115 to 126 Home, Page Up, End,
+        // Page Down and the four arrows (with F-keys between them, which type nothing either).
+        return ![48, 51, 53].contains(keyCode) && !(115...126).contains(keyCode)
     }
 
     /// True when a key a panel has just taken cannot be kept from the app. macOS switches a tap
@@ -869,7 +901,7 @@ final class InputMonitor {
     private func hearKeyTheAppAlreadyHas(_ event: CGEvent) -> Unmanaged<CGEvent>? {
         let timestamp = event.timestamp
         let wasLeftForHolding = keyDownsLeftForHolding.remove(timestamp) != nil
-        let wasClaimed = captureDecision.map { $0.timestamp == timestamp && $0.decision == .consume } ?? false
+        let wasClaimed = takeCaptureDecision(forKeyAt: timestamp) == .consume
         let wasHeard = keyDownsSeenByObserver.remove(timestamp)
         if wasLeftForHolding || !wasHeard {
             if !wasHeard { keyDownsObservedByConsumingTap.insert(timestamp) }
@@ -881,7 +913,6 @@ final class InputMonitor {
             onClaimedKeyReachedTheApp?()
         }
         if keyWithFixReady == timestamp { keyWithFixReady = nil }
-        if captureDecision?.timestamp == timestamp { captureDecision = nil }
         return Unmanaged.passUnretained(event)
     }
 
@@ -979,8 +1010,7 @@ final class InputMonitor {
     /// fix is only ever typed for a key nothing else wanted.
     private func isTakenFromTheApp(_ event: CGEvent) -> Bool {
         let keyEvent = InputMonitorKeyEvent(keyCode: keyCode(from: event), flags: event.flags)
-        let decided = captureDecision.flatMap { $0.timestamp == event.timestamp ? $0.decision : nil }
-        captureDecision = nil
+        let decided = takeCaptureDecision(forKeyAt: event.timestamp)
         // Whatever becomes of this key, a fix that was ready in its place is not ready in place
         // of a later one (a panel may take the key, and then the fix is not asked for at all).
         defer { if keyWithFixReady == event.timestamp { keyWithFixReady = nil } }

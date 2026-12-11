@@ -11,6 +11,61 @@ final class TextFromKeysTests: XCTestCase {
         return keys
     }
 
+    private func typedWithTheTextUnknown(_ added: String) -> TextFromKeys {
+        var keys = TextFromKeys()
+        keys.settle(on: nil)
+        for character in added { keys.apply { $0 + String(character) } }
+        return keys
+    }
+
+    func test_textUnknown_aReadWithoutTheLastKeys_isShortOfThem() {
+        // #given a click, and then `too` typed before any read
+        let keys = typedWithTheTextUnknown("too")
+
+        // #then a host that has published two of the three letters is behind, and the read
+        // that ends with all three is the one to believe
+        XCTAssertTrue(keys.isShortOfTheKeys("I want to"))
+        XCTAssertTrue(keys.isShortOfTheKeys("I want "))
+        XCTAssertFalse(keys.isShortOfTheKeys("I want too"))
+    }
+
+    func test_textUnknown_withNothingTypedSince_anyReadIsBelieved() {
+        XCTAssertFalse(typedWithTheTextUnknown("").isShortOfTheKeys("I want to"))
+    }
+
+    func test_textKnown_noReadIsShortOfTheKeys() {
+        XCTAssertFalse(typed("o", after: "I want to").isShortOfTheKeys("I want to"))
+    }
+
+    func test_textUnknown_aHostThatCapitalizesOrCurlsAQuote_hasStillCaughtUp() {
+        XCTAssertFalse(typedWithTheTextUnknown("hi").isShortOfTheKeys("Hi"))
+        XCTAssertFalse(typedWithTheTextUnknown("don't ").isShortOfTheKeys("don\u{2019}t\u{00A0}"))
+    }
+
+    func test_textUnknown_deleteTakesBackATypedLetter_andOneMoreReachesIntoTheUnknown() {
+        // #given two letters and one Delete
+        var keys = typedWithTheTextUnknown("to")
+        keys.apply { String($0.dropLast()) }
+
+        // #then one letter is still expected of a read
+        XCTAssertTrue(keys.isShortOfTheKeys("I want "))
+        XCTAssertFalse(keys.isShortOfTheKeys("I want t"))
+
+        // #when two more Deletes go past the typed letter into text nobody knows
+        keys.apply { String($0.dropLast()) }
+        keys.apply { String($0.dropLast()) }
+
+        // #then nothing is expected of a read any more
+        XCTAssertFalse(keys.isShortOfTheKeys("I wan"))
+    }
+
+    func test_textUnknown_aKeyWhoseEffectIsNotKnown_startsOver() {
+        var keys = typedWithTheTextUnknown("to")
+        keys.apply { _ in nil }
+
+        XCTAssertFalse(keys.isShortOfTheKeys("anything"))
+    }
+
     func test_everyKeyIsApplied() {
         // #given a read and five keys
         let keys = typed("want ", after: "I ")

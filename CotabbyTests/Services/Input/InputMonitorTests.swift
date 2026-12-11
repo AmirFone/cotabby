@@ -165,6 +165,29 @@ final class InputMonitorTests: XCTestCase {
         }
     }
 
+    func test_backspaceOrTabHeardBeforeTheSpacesTurn_isActedOnAtOnce_notReplayedAfterTheFix() throws {
+        try runOnMainActor {
+            for (keyCode, flags) in [(51, CGEventFlags()), (48, CGEventFlags()), (18, CGEventFlags.maskAlternate)] {
+                // #given a fix ready in place of the space, and a consuming tap that is on
+                let (monitor, _) = makeFixingMonitor(ready: true)
+                monitor.isConsumingTapOffOverride = { false }
+                var heard: [CGKeyCode] = []
+                monitor.onEvent = { heard.append($0.keyCode); return true }
+                let next = try Self.keyDown(CGKeyCode(keyCode), timestamp: 2_122)
+                next.flags = flags
+
+                // #when the space and then a key that edits or picks are heard
+                _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(49, timestamp: 2_121))
+                _ = monitor.handleObserverTap(type: .keyDown, event: next)
+
+                // #then that key is acted on now: after the fix it would cut the fixed word, or
+                // pick from a strip the writer had not seen
+                XCTAssertEqual(heard, [49, CGKeyCode(keyCode)])
+                XCTAssertFalse(monitor.isHoldingTyping)
+            }
+        }
+    }
+
     func test_nextKeyWithTheConsumingTapOff_isActedOnAsBefore() throws {
         try runOnMainActor {
             // #given a fix ready in place of the space, and no tap that could hold a key back
@@ -226,6 +249,33 @@ final class InputMonitorTests: XCTestCase {
             // #then that key is not taken for the fix
             XCTAssertNotNil(delivered)
             XCTAssertEqual(typed(), 0)
+        }
+    }
+
+    func test_tabAPanelTook_isStillKeptFromTheApp_whenTheNextKeyWasHeardBeforeItsTurn() throws {
+        try runOnMainActor {
+            // #given a panel that takes Tab and nothing else, and a consuming tap that is on
+            let (monitor, _) = makeFixingMonitor(ready: false)
+            var isPanelUp = true
+            monitor.emojiCaptureKeyDecider = { key in
+                defer { isPanelUp = false }
+                return key.keyCode == 48 && isPanelUp ? .consume : .notHandled
+            }
+            monitor.isConsumingTapOffOverride = { false }
+            let tab = try Self.keyDown(48, timestamp: 2_131)
+            let letter = try Self.keyDown(13, timestamp: 2_132)
+
+            // #when the listening tap is handed Tab and the next letter before the consuming
+            // tap is handed Tab (the panel has gone by the time it is)
+            _ = monitor.handleObserverTap(type: .keyDown, event: tab)
+            _ = monitor.handleObserverTap(type: .keyDown, event: letter)
+            let tabDelivered = monitor.handleAcceptTap(type: .keyDown, event: tab)
+            let letterDelivered = monitor.handleAcceptTap(type: .keyDown, event: letter)
+
+            // #then the Tab is kept from the app, as the panel decided when it was heard, and
+            // the letter goes through
+            XCTAssertNil(tabDelivered)
+            XCTAssertNotNil(letterDelivered)
         }
     }
 

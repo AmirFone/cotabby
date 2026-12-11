@@ -100,7 +100,9 @@ final class NextWordPredictorTests: XCTestCase {
 
     func test_dotThatIsNotAJoin_offersNothing() {
         // A web address, a file name, a number, dots that trail off, a comma.
-        for text in ["see example.com.", "open notes.txt.", "it was 3.", "I want..", "I want,"] {
+        // And an abbreviation or an initial, whose dot joins nothing.
+        for text in ["see example.com.", "open notes.txt.", "it was 3.", "I want..", "I want,",
+                     "I want e.g.", "ask Mr.", "I want etc.", "in the U.S."] {
             XCTAssertNil(NextWordPredictor.predict(textBefore: text, sources: sources()), text)
         }
     }

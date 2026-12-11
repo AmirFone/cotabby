@@ -73,15 +73,22 @@ final class WordLanguageModelTests: XCTestCase {
         }
     }
 
-    func test_context_rightAfterADotOrAnOpeningBracket_theNextWordIsReadFor() {
-        // #given a dot typed against a word, and an opening bracket after a space
-        let afterDot = LanguageModelContext.make(textBefore: "the table is users.")
+    func test_context_rightAfterAnOpeningBracketOrASlash_theNextWordIsReadFor() {
+        // #given an opening bracket after a space, and a slash typed against a word
         let afterBracket = LanguageModelContext.make(textBefore: "the table is (")
+        let afterSlash = LanguageModelContext.make(textBefore: "the table is read/")
 
         // #then the model reads up to the mark and gives the word that follows it directly
-        XCTAssertEqual(afterDot?.key, .init(text: "the table is users.", isSpaced: false))
-        XCTAssertEqual(afterDot?.prefix, "")
         XCTAssertEqual(afterBracket?.key, .init(text: "the table is (", isSpaced: false))
+        XCTAssertEqual(afterBracket?.prefix, "")
+        XCTAssertEqual(afterSlash?.key, .init(text: "the table is read/", isSpaced: false))
+    }
+
+    func test_context_rightAfterADot_theModelIsNotAsked_untilALetterOrASpace() {
+        // The strip at a dot comes from the table; a pass here is thrown away at the space.
+        XCTAssertNil(LanguageModelContext.make(textBefore: "the table is users."))
+        XCTAssertEqual(LanguageModelContext.make(textBefore: "the table is users.n")?.prefix, "n")
+        XCTAssertEqual(LanguageModelContext.make(textBefore: "the table is users. ")?.key.isSpaced, true)
     }
 
     func test_context_textWithinReach_isReadWhole() {
