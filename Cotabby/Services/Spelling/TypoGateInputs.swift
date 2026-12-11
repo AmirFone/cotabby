@@ -79,6 +79,11 @@ final class TypoGateInputs {
     /// The evidence behind the last local ranking of each finished word, for `autoFixConfidence`.
     private var rankedByFinishedWord: [String: [RankedSpellingCandidate]] = [:]
     private var confidenceByFinishedWord: [String: Double] = [:]
+    /// The trained wrong-word check's answer for each word. The decision is asked for at the
+    /// key and again, of these same inputs, once the field has shown the key; the check (up
+    /// to eight alternatives, each scored against the sentence) ran both times for every
+    /// correctly spelled word, and the text it reads does not change in between.
+    private var trainedRealWordByWord: [String: [SpellingCandidate]] = [:]
     /// Lowercased personal word -> the casing the writer uses (`lindqvist` → Lindqvist).
     private var personalCasing: [String: String] = [:]
     private static let personalWordBaseLogCount = 8.0
@@ -539,7 +544,11 @@ final class TypoGateInputs {
             usedJevVerdict = true
             return mapped.candidates.filter { $0.score >= 0.3 }
         }
-        if let trained = trainedRealWordCandidates(word, previous: previousWord) { return trained }
+        if let known = trainedRealWordByWord[word] { return known }
+        if let trained = trainedRealWordCandidates(word, previous: previousWord) {
+            trainedRealWordByWord[word] = trained
+            return trained
+        }
         let count: (String, String) -> Int64? = { bigrams.count(first: $0, second: $1) }
         var flagged = RealWordErrorDetector.candidates(word: word, previous: previousWord, count: count)
         // The word-pair counts see one previous word and split contractions (`think it's` looks

@@ -55,8 +55,60 @@ final class TextFromKeysTests: XCTestCase {
         keys.apply { String($0.dropLast()) }
         keys.apply { String($0.dropLast()) }
 
-        // #then nothing is expected of a read any more
-        XCTAssertFalse(keys.isShortOfTheKeys("I wan"))
+        // #then no read can be told from one that shows only some of the Deletes
+        XCTAssertTrue(keys.isShortOfTheKeys("I wan"))
+
+        // #when a letter is typed, and a read ends with it
+        keys.apply { $0 + "d" }
+
+        // #then that read has caught up
+        XCTAssertTrue(keys.isShortOfTheKeys("I wan"))
+        XCTAssertFalse(keys.isShortOfTheKeys("I wad"))
+    }
+
+    func test_textUnknown_aReadThatShowsTheStartOfTheBurst_tellsTheText() {
+        // #given a click, and `too ` typed before any read
+        var keys = typedWithTheTextUnknown("too ")
+
+        // #when the host has published two of the four keys
+        XCTAssertTrue(keys.catchUp(with: "I want to"))
+
+        // #then the text is that read and the keys it does not show yet, and the reads on
+        // the way there are a host that is behind
+        XCTAssertEqual(keys.text, "I want too ")
+        XCTAssertTrue(keys.isEarlierState("I want to"))
+        XCTAssertTrue(keys.isEarlierState("I want too"))
+        XCTAssertTrue(keys.holds("I want too "))
+    }
+
+    func test_textUnknown_oneShownCharacter_tellsNothing() {
+        // #given a field that ends in `l`, and `lot` typed after a click
+        var keys = typedWithTheTextUnknown("lot")
+
+        // #then a read ending in `l` may show none of the keys, and is not built on
+        XCTAssertFalse(keys.catchUp(with: "al"))
+        XCTAssertNil(keys.text)
+    }
+
+    func test_textUnknown_aReadThatFitsTwoCounts_tellsNothing() {
+        var keys = typedWithTheTextUnknown("hahah")
+
+        XCTAssertFalse(keys.catchUp(with: "haha"))
+        XCTAssertNil(keys.text)
+    }
+
+    func test_textUnknown_aReadThatShowsNoneOfTheBurst_tellsNothing() {
+        var keys = typedWithTheTextUnknown("too")
+
+        XCTAssertFalse(keys.catchUp(with: "I want "))
+        XCTAssertNil(keys.text)
+    }
+
+    func test_textKnown_catchUpChangesNothing() {
+        var keys = typed("too", after: "I want ")
+
+        XCTAssertFalse(keys.catchUp(with: "I want to"))
+        XCTAssertEqual(keys.text, "I want too")
     }
 
     func test_textUnknown_aKeyWhoseEffectIsNotKnown_startsOver() {

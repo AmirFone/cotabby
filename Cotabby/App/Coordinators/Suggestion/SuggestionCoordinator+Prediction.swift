@@ -113,22 +113,7 @@ extension SuggestionCoordinator {
         }
 
         guard SuggestionRequestFactory.shouldGenerateSuggestion(for: rawContext.precedingText) else {
-            wordPredictionPresenter?.hidePredictions()
-            wordPredictionPresenter?.noteFieldHasNoText()
-            // The word the spelling bar was offered for is gone with the rest of the text. Left
-            // up, the bar went on taking Tab and the arrows for five seconds with nothing to fix.
-            candidateOfferPresenter?.dismissChoices()
-            // Fixes waiting for their verdict were made in text that is gone (`observe`).
-            _ = autoFixOutcomes.observe(
-                rawContext.precedingText, field: rawContext.focusChangeSequence, element: rawContext.elementIdentifier
-            )
-            // So is the word watched for a correction by hand. A one-word message (`thx `) has
-            // nothing before it, so the first word of the next message read as that word retyped,
-            // and three such starts made `thx` a slip that is fixed without a question.
-            selfCorrections.reset()
-            clearSuggestion()
-            hideOverlay(reason: "Overlay hidden because the field has no typed text yet.")
-            state = .idle
+            standDownForFieldWithNoText(rawContext)
             return
         }
 
@@ -577,6 +562,32 @@ extension SuggestionCoordinator {
         }
     }
 
+    /// The field reads as empty (or as white space only): nothing to suggest for, and whatever
+    /// was up for the text that was here goes.
+    private func standDownForFieldWithNoText(_ rawContext: FocusedInputSnapshot) {
+        // Not while the writer has typed since and this read is only behind them: after
+        // Return the first letter's strip is drawn from the key, and an app that still
+        // read as empty took it down again until it had published the letter.
+        if wordPredictionPresenter?.isBehindTheKeys(rawContext.precedingText) != true {
+            wordPredictionPresenter?.hidePredictions(because: "the field reads as empty")
+        }
+        wordPredictionPresenter?.noteFieldHasNoText()
+        // The word the spelling bar was offered for is gone with the rest of the text. Left
+        // up, the bar went on taking Tab and the arrows for five seconds with nothing to fix.
+        candidateOfferPresenter?.dismissChoices()
+        // Fixes waiting for their verdict were made in text that is gone. One that was
+        // standing when the line was sent is confirmed by that (`observe`). The result
+        // used to be thrown away here.
+        settleAutoFixOutcomes(precedingText: rawContext.precedingText)
+        // So is the word watched for a correction by hand. A one-word message (`thx `) has
+        // nothing before it, so the first word of the next message read as that word retyped,
+        // and three such starts made `thx` a slip that is fixed without a question.
+        selfCorrections.reset()
+        clearSuggestion()
+        hideOverlay(reason: "Overlay hidden because the field has no typed text yet.")
+        state = .idle
+    }
+
     /// Does the spelling work for the word at the caret the moment a character is typed, instead of
     /// after the host has published that key. The field will read `precedingText` a few milliseconds
     /// from now; until then the main thread is only waiting, so the dictionary lookups and the system
@@ -877,7 +888,7 @@ extension SuggestionCoordinator {
         workID: UInt64
     ) -> Bool {
         // The spelling bar or a suppressed typo owns this word; predictions wait.
-        wordPredictionPresenter?.hidePredictions()
+        wordPredictionPresenter?.hidePredictions(because: "the spelling bar or a held slip has this word")
         reportDecision(decision, inputs: inputs, precedingText: rawContext.precedingText)
 
         switch decision {
@@ -1050,7 +1061,7 @@ extension SuggestionCoordinator {
 
     func noteTextForWordStrip(_ context: FocusedInputSnapshot) {
         guard !isInlinePanelOwningKeys else {
-            wordPredictionPresenter?.hidePredictions()
+            wordPredictionPresenter?.hidePredictions(because: "another panel has the keys")
             return
         }
         wordPredictionPresenter?.noteTypedText(
@@ -1289,7 +1300,7 @@ extension SuggestionCoordinator {
     /// snapshot or a user who resumed typing cannot make Cotabby delete an unrelated suffix.
     /// An automatic fix owns the word, so the word strip and any spelling bar for it go away.
     private func closePanelsForAutomaticCorrection() {
-        wordPredictionPresenter?.hidePredictions()
+        wordPredictionPresenter?.hidePredictions(because: "an automatic fix is being typed")
         candidateOfferPresenter?.dismissChoices()
         traceTyping("panels closed")
     }
@@ -1906,7 +1917,9 @@ extension SuggestionCoordinator {
         }
 
         CotabbyLogger.suggestion.debug("Predictions disabled: \(reason)")
-        wordPredictionPresenter?.hidePredictions()
+        // A fixed label, not `reason`: the strip's reason goes to the training record, and
+        // this one can name the app or the field.
+        wordPredictionPresenter?.hidePredictions(because: "suggestions are off for this field")
         cancelPredictionWork()
         resetCachedGenerationContext()
         visualContextCoordinator.cancel(resetState: true)
@@ -1929,7 +1942,7 @@ extension SuggestionCoordinator {
 
         // Like `disablePredictions`: a strip left up over a field that no longer takes
         // suggestions (its text became selected, say) still took Tab.
-        wordPredictionPresenter?.hidePredictions()
+        wordPredictionPresenter?.hidePredictions(because: "suggestions are off for this field as it stands")
         cancelPredictionWork()
         resetCachedGenerationContext()
         interactionState.resetAll()

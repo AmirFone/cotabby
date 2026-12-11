@@ -374,7 +374,11 @@ protocol WordPredictionPresenting: AnyObject {
     /// True while the strip is on: it owns Tab, so ghost text is not generated.
     var replacesGhostText: Bool { get }
     func noteTypedText(_ precedingText: String, caretRect: CGRect, focusChangeSequence: UInt64)
-    func hidePredictions()
+    /// `reason` is what the debug log and the training record say about a Tab that then finds
+    /// no strip. Every caller used to get the same words, so the record could not tell which
+    /// part of Cotabby had taken the strip down. A fixed phrase: never text from the field,
+    /// and never an app's name.
+    func hidePredictions(because reason: String)
     /// True when `precedingText` is the field as it stood a few keys ago: a host that has not yet
     /// told Accessibility about the writer's last keys. The presenter follows the keys themselves,
     /// so it is the one that can tell; the coordinator asks before it takes a read of the field

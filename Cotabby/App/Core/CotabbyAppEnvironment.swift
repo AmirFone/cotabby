@@ -737,7 +737,7 @@ final class CotabbyAppEnvironment {
             .sink { [weak candidateListController, weak sentenceCheckController, weak wordPredictionController] _ in
                 candidateListController?.dismissChoices()
                 sentenceCheckController?.standDown()
-                wordPredictionController?.hidePredictions()
+                wordPredictionController?.hidePredictions(because: "Cotabby was switched off or paused")
             }
             .store(in: &cancellables)
 

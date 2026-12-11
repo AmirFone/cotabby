@@ -1750,6 +1750,32 @@ final class SuggestionCoordinatorSpellingModelTests: XCTestCase {
         XCTAssertEqual(strip.fixesNoted, ["We met at the restaurant "])
     }
 
+    func test_emptyReadBehindTheKeys_doesNotTakeTheStripDown() async throws {
+        // #given a field that still reads as empty, and a strip that says the writer has
+        // typed since (the first letter after Return, drawn from the key)
+        let (rig, strip) = try makeStripRig(text: "")
+        strip.fieldIsBehindTheKeys = true
+
+        // #when the coordinator looks at the field
+        scheduleCycleForTypedText(in: rig)
+        await waitUntil("The strip was never told about the empty field") { strip.timesToldTheFieldIsEmpty > 0 }
+
+        // #then the strip stays up
+        XCTAssertEqual(strip.timesHidden, 0)
+    }
+
+    func test_emptyReadThatIsTheFieldNow_takesTheStripDown() async throws {
+        // #given an empty field nobody has typed into since
+        let (rig, strip) = try makeStripRig(text: "")
+
+        // #when the coordinator looks at the field
+        scheduleCycleForTypedText(in: rig)
+        await waitUntil("The strip was never told about the empty field") { strip.timesToldTheFieldIsEmpty > 0 }
+
+        // #then the strip is taken down, and told why in words of its own
+        XCTAssertEqual(strip.reasonsHidden, ["the field reads as empty"])
+    }
+
     func test_fixDecidedWhileTheFieldIsBehindTheKeys_isNotTypedAndIsNoted() async throws {
         // #given a fix the engine decides, while the strip says the writer has typed on
         let (rig, strip) = try makeStripRig(text: "We met at the restarant ")
@@ -1808,7 +1834,13 @@ private final class StripRecorder: WordPredictionPresenting {
     private(set) var timesHidden = 0
 
     func noteTypedText(_ precedingText: String, caretRect: CGRect, focusChangeSequence: UInt64) { noted.append(precedingText) }
-    func hidePredictions() { timesHidden += 1 }
+    private(set) var reasonsHidden: [String] = []
+    func hidePredictions(because reason: String) {
+        timesHidden += 1
+        reasonsHidden.append(reason)
+    }
+    private(set) var timesToldTheFieldIsEmpty = 0
+    func noteFieldHasNoText() { timesToldTheFieldIsEmpty += 1 }
     /// True stands for a strip that has the spelling bar's first fix on screen.
     var listsWhateverIsAsked = false
     private(set) var askedAbout: [String] = []

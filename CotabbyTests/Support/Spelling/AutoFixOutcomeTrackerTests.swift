@@ -34,7 +34,7 @@ final class AutoFixOutcomeTrackerTests: XCTestCase {
         XCTAssertEqual(tracker.observe("the "), [])
 
         // #when the message is sent (the field is empty) and the next one starts with the slip
-        XCTAssertEqual(tracker.observe(""), [])
+        XCTAssertEqual(tracker.observe(""), [.init(kind: .confirmed, typo: "teh", fix: "the")])
         let outcomes = tracker.observe("teh ")
 
         // #then nothing was undone: the first fix went with its message
@@ -91,12 +91,173 @@ final class AutoFixOutcomeTrackerTests: XCTestCase {
         XCTAssertEqual(tracker.observe("I saw teh ").first?.kind, .reverted)
     }
 
-    func test_editingEarlierText_dropsTheFixWithoutAVerdict() {
+    func test_oneEarlierWordEdited_stillSettlesTheFix() {
+        // #given a fix, and an earlier word changed where it stood (by the writer or the app)
         var tracker = AutoFixOutcomeTracker()
         tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw teh ")
 
-        XCTAssertEqual(tracker.observe("We saw the cat "), [])
+        // #then the fix is judged where it now stands
+        XCTAssertEqual(tracker.observe("We saw the cat "), [.init(kind: .confirmed, typo: "teh", fix: "the")])
         XCTAssertEqual(tracker.pendingCount, 0)
+    }
+
+    func test_appAutocorrectOfAnEarlierWord_stillSettlesTheFix() {
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "im sure teh ")
+        XCTAssertEqual(tracker.observe("im sure the "), [])
+
+        XCTAssertEqual(tracker.observe("I'm sure the cat "), [.init(kind: .confirmed, typo: "teh", fix: "the")])
+    }
+
+    func test_undoingTheFirstOfTwoFixes_settlesBoth() {
+        // #given two fixes to two words in a row, the first seen in the field
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw teh ")
+        XCTAssertEqual(tracker.observe("I saw the "), [])
+        tracker.noteAutoFix(typo: "wich", fix: "which", precedingText: "I saw the wich ")
+
+        // #when the writer puts the first slip back and types on
+        let outcomes = tracker.observe("I saw teh which is ")
+
+        // #then the first is undone and the second, still standing, is confirmed
+        XCTAssertEqual(outcomes, [
+            .init(kind: .reverted, typo: "teh", fix: "the"), .init(kind: .confirmed, typo: "wich", fix: "which")
+        ])
+    }
+
+    func test_editWithTheCaretBackAtTheEarlierWord_waits() {
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw teh ")
+        XCTAssertEqual(tracker.observe("I saw the "), [])
+
+        // #when the caret is at the earlier word being changed
+        XCTAssertEqual(tracker.observe("I sat", trailingText: " the cat "), [])
+        XCTAssertEqual(tracker.pendingCount, 1)
+
+        // #then the read with the caret back at the end settles the fix
+        XCTAssertEqual(tracker.observe("I sat the cat "), [.init(kind: .confirmed, typo: "teh", fix: "the")])
+    }
+
+    func test_pasteOverAnEarlierWord_dropsTheFixWithoutAVerdict() {
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw teh ")
+        XCTAssertEqual(tracker.observe("I saw the "), [])
+
+        XCTAssertEqual(tracker.observe("I pasted a whole line here the "), [])
+        XCTAssertEqual(tracker.pendingCount, 0)
+    }
+
+    func test_wordInsertedBeforeTheFix_dropsItWithoutAVerdict() {
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw teh ")
+        XCTAssertEqual(tracker.observe("I saw the "), [])
+
+        XCTAssertEqual(tracker.observe("I really saw the cat "), [])
+        XCTAssertEqual(tracker.pendingCount, 0)
+    }
+
+    func test_fixJoinedOntoTheWordBefore_isNoVerdict() {
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw teh ")
+        XCTAssertEqual(tracker.observe("I saw the "), [])
+
+        XCTAssertEqual(tracker.observe("I sawthe cat "), [])
+        XCTAssertEqual(tracker.pendingCount, 0)
+    }
+
+    func test_slipStillStandingAfterAnEarlierEdit_beforeTheFixWasSeen_isNoVerdict() {
+        // #given a fix no read has shown yet
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw teh ")
+
+        // #then the slip in a read with an earlier word edited is the text from before the fix
+        XCTAssertEqual(tracker.observe("I sat teh "), [])
+    }
+
+    func test_readShortOfTheTextBeforeTheFix_keepsTheFixWaiting() {
+        // #given a fix typed from the keys, and an app that has not reported the line yet
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw teh ")
+
+        // #when a read shows less than the text before the fix
+        XCTAssertEqual(tracker.observe("I saw"), [])
+
+        // #then the fix is still waiting, and is settled by the reads that follow
+        XCTAssertEqual(tracker.pendingCount, 1)
+        XCTAssertEqual(tracker.observe("I saw the cat "), [.init(kind: .confirmed, typo: "teh", fix: "the")])
+    }
+
+    func test_backspaceHeldPastTheFix_thenTheSlipRetyped_isTheFixUndone() {
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw teh ")
+        XCTAssertEqual(tracker.observe("I saw the "), [])
+
+        XCTAssertEqual(tracker.observe("I sa"), [])
+        XCTAssertEqual(tracker.observe("I saw teh "), [.init(kind: .reverted, typo: "teh", fix: "the")])
+    }
+
+    func test_lineSentWithTheFixAsItsLastWord_confirmsIt() {
+        // #given a fix to the last word of a message, seen in the field
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "tomorow", fix: "tomorrow", precedingText: "see you tomorow ")
+        XCTAssertEqual(tracker.observe("see you tomorrow "), [])
+
+        // #when the message is sent
+        let outcomes = tracker.observe("")
+
+        // #then the fix stood to the end, and is confirmed
+        XCTAssertEqual(outcomes, [.init(kind: .confirmed, typo: "tomorow", fix: "tomorrow")])
+        XCTAssertEqual(tracker.pendingCount, 0)
+    }
+
+    func test_lineClearedWhileTheFixWasBeingRetyped_isNoVerdict() {
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw teh ")
+        XCTAssertEqual(tracker.observe("I saw the "), [])
+        XCTAssertEqual(tracker.observe("I saw th"), [])
+
+        XCTAssertEqual(tracker.observe(""), [])
+        XCTAssertEqual(tracker.pendingCount, 0)
+    }
+
+    func test_lineSentBeforeTheFixWasEverSeen_isNoVerdict() {
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw teh ")
+
+        XCTAssertEqual(tracker.observe(""), [])
+        XCTAssertEqual(tracker.pendingCount, 0)
+    }
+
+    func test_caretAtTheStartOfALineThatStillHasText_isNotTheLineSent() {
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "I saw teh ")
+        XCTAssertEqual(tracker.observe("I saw the "), [])
+
+        XCTAssertEqual(tracker.observe("", trailingText: "I saw the cat"), [])
+        XCTAssertEqual(tracker.pendingCount, 1)
+    }
+
+    func test_fixThatMakesTwoWordsOfOne_isConfirmedByTypingOn() {
+        // #given `alot ` made into `a lot `
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "alot", fix: "a lot", precedingText: "thanks alot ")
+        XCTAssertEqual(tracker.observe("thanks a lot "), [])
+
+        // #then the next finished word confirms it, like any fix
+        XCTAssertEqual(tracker.observe("thanks a lot for "), [.init(kind: .confirmed, typo: "alot", fix: "a lot")])
+    }
+
+    func test_fixThatMakesTwoWordsOfOne_secondWordBeingRetyped_isNotReplaced() {
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "alot", fix: "a lot", precedingText: "thanks alot ")
+        XCTAssertEqual(tracker.observe("thanks a lot "), [])
+
+        // #when the writer backspaces into the second word
+        XCTAssertEqual(tracker.observe("thanks a "), [])
+        XCTAssertEqual(tracker.pendingCount, 1)
+
+        // #then the one word put back is the fix undone
+        XCTAssertEqual(tracker.observe("thanks alot "), [.init(kind: .reverted, typo: "alot", fix: "a lot")])
     }
 
     func test_capitalizationFix_isNotTracked() {
@@ -126,7 +287,10 @@ final class AutoFixOutcomeTrackerTests: XCTestCase {
 
         // #then the fix, still standing after the caret, is not reported as replaced
         XCTAssertEqual(outcomes, [])
-        XCTAssertEqual(tracker.pendingCount, 0)
+
+        // #then it goes on waiting, and is confirmed once the writer types on past it
+        XCTAssertEqual(tracker.pendingCount, 1)
+        XCTAssertEqual(tracker.observe("I saw a the cat "), [.init(kind: .confirmed, typo: "teh", fix: "the")])
     }
 
     func test_longerWordAfterTheCaret_doesNotHideAReplacedFix() {

@@ -177,6 +177,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         let reason: String
         let uptime: UInt64
         let word: String
+        /// The sentence up to the word the strip was for. Without it the note of the Tab
+        /// could not be put in its sentence when the record is read, and came out loose.
+        let before: String
     }
     private var lastGone: GoneStrip?
     /// A Tab this long after a strip went is still about that strip.
@@ -190,7 +193,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// Nothing is drawn during this second. Tab types the word the ring was on, after the
     /// usual read of the field; any other key, a click or another field ends it.
     private struct GraceStrip {
-        let strip: Showing
+        var strip: Showing
         let arrowedSlot: Int?
         let ringedSlot: Int
     }
@@ -431,6 +434,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // like any other): taken as news, it let the capital through.
         if let before = textBeforeUnconfirmedReturn {
             guard context.precedingText.isEmpty || !before.hasPrefix(context.precedingText) else { return nil }
+            if context.precedingText.count > before.count, context.precedingText.hasPrefix(before) {
+                caretRectInTheEmptyField = nil
+            }
             textBeforeUnconfirmedReturn = nil
         }
         return text + typed
@@ -458,6 +464,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         awaitTimeout?.cancel()
         awaitTimeout = nil
         awaited = nil
+        textHeldTooLong = nil
         forgetTextFromKeys()
         settleOnTheFieldOnceQuiet()
     }
@@ -579,6 +586,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
         lastNotedText = precedingText
         keys.settle(on: precedingText)
+        // Return added a line here, it did not send one: the caret of this field when it was
+        // empty is the top of the document, and the next Return's first letter was given a
+        // strip up there.
+        if let sent = textBeforeUnconfirmedReturn, precedingText.count > sent.count, precedingText.hasPrefix(sent) {
+            caretRectInTheEmptyField = nil
+        }
         textBeforeUnconfirmedReturn = nil
         lastCaretRect = caretRect
         stripUse.note(readTook: focusModel.lastReadMilliseconds)
@@ -749,6 +762,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             field?.sequence = sequence
             showing?.focusChangeSequence = sequence
             awaited?.showing.focusChangeSequence = sequence
+            // The strip kept for a late Tab is this field's too. Left with the old number
+            // it was refused when a message box grew by a line during its second.
+            graceStrip?.strip.focusChangeSequence = sequence
             return
         }
         field = sequence.map { Field(sequence: $0, element: element) }
@@ -761,6 +777,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         keys.settle(on: nil)
         lastCaretRect = nil
         caretRectInTheEmptyField = nil
+        textHeldTooLong = nil
         hide(because: "focus moved")
         if field != nil { settleOnTheFieldOnceQuiet() }
     }
@@ -785,7 +802,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private func showOrAwait(_ next: Showing, for text: String) {
         let isPending = isLanguageModelPending(text)
         let waitIsOver = Self.isSameWord(text, goingOnFrom: textHeldTooLong)
-        if !isPending || !waitIsOver { textHeldTooLong = nil }
+        if !isPending || !waitIsOver {
+            textHeldTooLong = nil
+        } else if let held = textHeldTooLong, text.count < held.count {
+            // Deleted back inside the word: the letters typed next go on from here.
+            textHeldTooLong = text
+        }
         guard isPending, !waitIsOver else {
             awaitTimeout?.cancel()
             awaitTimeout = nil
@@ -805,12 +827,19 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         DispatchQueue.main.asyncAfter(deadline: .now() + languageModelWait(), execute: timeout)
     }
 
-    /// True when `text` is `earlier` with more letters of the same word typed on (or nothing
-    /// more). The language model's answer is asked for once per word, so this is "the same
-    /// answer is still being waited for".
+    /// True when `text` and `earlier` are the same word at two moments: one is the other with
+    /// more of its letters (or they are equal). The language model's answer is asked for once
+    /// per word, so this is "the same answer is still being waited for".
+    ///
+    /// In both directions. Only letters added counted, so a Backspace inside a word that was
+    /// being held started the whole wait again, and after the wait had run out it brought
+    /// the hold back: type, delete a letter, type, and the strip did not come until the
+    /// writer stopped.
     private static func isSameWord(_ text: String, goingOnFrom earlier: String?) -> Bool {
-        guard let earlier, text.hasPrefix(earlier) else { return false }
-        return text.dropFirst(earlier.count).allSatisfy { $0.isLetter || $0 == "'" || $0 == "\u{2019}" }
+        guard let earlier else { return false }
+        let (shorter, longer) = text.count <= earlier.count ? (text, earlier) : (earlier, text)
+        guard longer.hasPrefix(shorter) else { return false }
+        return longer.dropFirst(shorter.count).allSatisfy { $0.isLetter || $0 == "'" || $0 == "\u{2019}" }
     }
 
     /// Draws the strip that was held back, predicted again so it has the model's order if the
@@ -902,8 +931,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         DispatchQueue.main.asyncAfter(deadline: .now() + heldKeyQuiet, execute: check)
     }
 
-    func hidePredictions() {
-        hide(because: "another part of Cotabby asked")
+    func hidePredictions(because reason: String) {
+        hide(because: reason)
     }
 
     /// `reason` goes to the debug log: a strip that is gone when Tab is pressed types a tab into the
@@ -919,7 +948,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // The word Tab would have typed: the one the ring was drawn on. None in a one-line
         // field or a code editor, where no ring is drawn and Tab is the app's.
         let ringedWord = ringedSlotOnScreen.flatMap { word(inSlot: $0) } ?? ""
-        lastGone = GoneStrip(reason: reason, uptime: DispatchTime.now().uptimeNanoseconds, word: ringedWord)
+        let before = StripUseTracker.sentenceSoFar(String(shownText.dropLast(showing?.prediction.prefix.count ?? 0)))
+        lastGone = GoneStrip(reason: reason, uptime: DispatchTime.now().uptimeNanoseconds, word: ringedWord, before: before)
         showing = nil
         ringedSlotOnScreen = nil
         panel.hide()
@@ -987,6 +1017,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         CotabbyLogger.suggestion.debug("Tab with no strip: it went \(since / 1_000_000) ms ago (\(gone.reason))")
         var note = TrainingNote(kind: "tabPassed", how: gone.reason)
         note.word = gone.word
+        note.before = gone.before
         note.after = Int(since / 1_000_000)
         onNote?(note)
     }
@@ -1043,6 +1074,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             return
         }
         keys.jump(to: next)
+        // The next line's first word is another word, even when it starts with the letters
+        // this line was sent on.
+        textHeldTooLong = nil
         textBeforeUnconfirmedReturn = next.isEmpty ? old : nil
         // The caret is no longer at the end of the old line. Where it is known to stand in an
         // empty field the strip can be drawn there at once; otherwise it waits for a read.
@@ -2091,8 +2125,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         guard sentence != lastLearnedSentence else { return }
         lastLearnedSentence = sentence
         guard closingMarks > 0 else {
-            learn(sentence)
-            onSentenceSettled?(sentence, text)
+            learnOnceTheKeysRest(sentence, textBefore: text, triesLeft: 8)
             return
         }
         let asWritten = line[start...].trimmingCharacters(in: .whitespaces)
@@ -2100,6 +2133,36 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             sentence, finished: FinishedSentenceExtractor.extract(from: text + " ")?.sentence ?? asWritten, textBefore: text
         )
     }
+
+    /// Learns a line that was sent, a moment later and not while keys are still coming.
+    ///
+    /// It was learned inside the handling of Return itself. Learning spell-checks each word of
+    /// the line and runs the local proofreader over it: tens of milliseconds for a line with
+    /// a few slips, during which Return had not reached the app, and the first keys of the
+    /// next message queued behind it. Nothing needs the line that soon. The delay is the
+    /// shorter of `learnDelay` and a quarter of a second, and is put off while the writer is
+    /// typing, eight times at most.
+    private func learnOnceTheKeysRest(_ sentence: String, textBefore: String, triesLeft: Int) {
+        let wait = min(learnDelay, Self.sentLineLearnDelay)
+        guard wait > 0 else {
+            learn(sentence)
+            onSentenceSettled?(sentence, textBefore)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self else { return }
+            let sinceKey = self.lastKeyUptimeForLag.map { DispatchTime.now().uptimeNanoseconds &- $0 }
+            if triesLeft > 0, let sinceKey, sinceKey < Self.keysAtRestNanoseconds {
+                self.learnOnceTheKeysRest(sentence, textBefore: textBefore, triesLeft: triesLeft - 1)
+                return
+            }
+            self.learn(sentence)
+            self.onSentenceSettled?(sentence, textBefore)
+        }
+    }
+
+    private static let sentLineLearnDelay: TimeInterval = 0.25
+    private static let keysAtRestNanoseconds: UInt64 = 150_000_000
 
     /// Where the last sentence of `body` begins: after the last closing mark that ends one, or at
     /// the start. A mark ends a sentence only when white space follows it; the dot in a file
@@ -2161,6 +2224,19 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
     }
 
+    /// With the text unknown (a click, an arrow, another field) and a burst typed since, a read
+    /// that shows the start of that burst tells what the text is (`TextFromKeys.catchUp`).
+    /// The next key then has its strip, and a word finished in the burst its spelling check,
+    /// in an app that never catches up between two keys.
+    ///
+    /// The caret of that read is the nearest one known: the caret from before the click is
+    /// somewhere else.
+    private func catchUpWithTheKeys(on context: FocusedInputSnapshot?) {
+        guard let context, context.focusChangeSequence == field?.sequence, context.selection.length == 0,
+              editToCheck == nil, keys.catchUp(with: context.precedingText) else { return }
+        lastCaretRect = context.caretRect
+    }
+
     private func handleFocusSnapshot(_ snapshot: FocusSnapshot) {
         // Before anything that depends on a strip being up: Escape, a held-back strip and the
         // noted line outlive the strip, and must still end with their field. A secure field counts
@@ -2169,6 +2245,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         let readable = snapshot.context.flatMap { $0.isSecure ? nil : $0 }
         enterField(sequence: readable?.focusChangeSequence, element: readable?.elementIdentifier)
         settleKeys(onQuietRead: readable)
+        catchUpWithTheKeys(on: readable)
         guard let current = showing else { return }
         guard let context = readable, context.focusChangeSequence == current.focusChangeSequence else {
             isSuppressed = false
@@ -2176,6 +2253,10 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             return
         }
         guard context.caretRect != current.caretRect else { return }
+        // A read that still shows the line Return sent has that line's caret, at its end.
+        // The strip for the first letter of the next line stands at the caret of the empty
+        // field, and was pulled back there.
+        if let sent = textBeforeUnconfirmedReturn, !context.precedingText.isEmpty, sent.hasPrefix(context.precedingText) { return }
         showing?.caretRect = context.caretRect
         redraw()
     }

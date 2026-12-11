@@ -681,7 +681,7 @@ final class WordPredictionControllerTests: XCTestCase {
         let harness = makeHarness(precedingText: "I want ")
         harness.note("I want ")
         for character in "ot " { _ = harness.controller.observe(Self.typed(String(character), keyCode: character == " " ? 49 : 0)) }
-        harness.controller.hidePredictions()
+        harness.controller.hidePredictions(because: "a test asked")
 
         // #when the strip hears of the fix, with the field not read again yet
         harness.controller.noteFixTyped("to ", replacing: "ot ", after: "I want ")
@@ -794,6 +794,26 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
     }
 
+    func test_tabJustAfterTheStripWasLeftAlone_stillTypesTheWord_whenTheFieldGotANewNumber() {
+        // #given a strip the idle timer has just taken from the screen
+        let idle = InlinePanelIdleTimer(seconds: 0.05)
+        let harness = makeHarness(precedingText: "I want to g", idle: idle)
+        idle.noteActivity()
+        harness.note("I want to g")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertTrue(harness.panel.isHidden)
+
+        // #when the same field is given a new number (its frame changed) and Tab is pressed
+        harness.focus.publish(precedingText: "I want to g", focusChangeSequence: 2, sameElement: true)
+        harness.controller.noteTypedText("I want to g", caretRect: .zero, focusChangeSequence: 2)
+        let taken = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the word the ring was on is still typed
+        XCTAssertTrue(taken)
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+    }
+
     func test_optionDigitJustAfterTheStripWasLeftAlone_typesThatWord_notASymbol() {
         // #given a strip the idle timer has just taken from the screen
         let idle = InlinePanelIdleTimer(seconds: 0.05)
@@ -837,7 +857,7 @@ final class WordPredictionControllerTests: XCTestCase {
         harness.note("I want to g")
         var notes: [TrainingNote] = []
         harness.controller.onNote = { notes.append($0) }
-        harness.controller.hidePredictions()
+        harness.controller.hidePredictions(because: "a test asked")
 
         // #when Tab is pressed a moment later
         let taken = harness.controller.observe(Self.key(48))
@@ -846,7 +866,9 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertFalse(taken)
         XCTAssertEqual(notes.map(\.kind), ["tabPassed"])
         XCTAssertEqual(notes.first?.word, "go")
-        XCTAssertEqual(notes.first?.how, "another part of Cotabby asked")
+        XCTAssertEqual(notes.first?.how, "a test asked")
+        // And where in the sentence, so the note can be put with its sentence.
+        XCTAssertEqual(notes.first?.before, "I want to")
     }
 
     func test_tapSwitchedOffByTheSystem_makesTheNextTabReadTheFieldFirst() {
@@ -1026,6 +1048,50 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.panel.words.first?.hasPrefix("ge"), true)
     }
 
+    func test_backspaceInsideAWordWhoseWaitHasRunOut_doesNotBringTheWaitBack() {
+        // #given a model that never answers, and a word whose wait has run out: `ge` is on
+        // screen in the table's order
+        let harness = makeHarness(precedingText: "I want to ", isLanguageModelPending: { _ in true })
+        harness.note("I want to ")
+        _ = harness.controller.observe(Self.typed("g"))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+        _ = harness.controller.observe(Self.typed("e"))
+        XCTAssertEqual(harness.panel.words.first?.hasPrefix("ge"), true)
+
+        // #when a letter is deleted and another typed in its place
+        var drawsBefore = harness.panel.timesShown
+        _ = harness.controller.observe(Self.typed("\u{7F}", keyCode: 51))
+
+        // #then each key is drawn at once, as for any letter of that word
+        XCTAssertEqual(harness.panel.timesShown, drawsBefore + 1)
+        drawsBefore = harness.panel.timesShown
+        _ = harness.controller.observe(Self.typed("e"))
+        XCTAssertEqual(harness.panel.timesShown, drawsBefore + 1)
+        XCTAssertEqual(harness.panel.words.first?.hasPrefix("ge"), true)
+    }
+
+    func test_readOfTheSentLine_doesNotPullTheNewLinesStripBackToItsCaret() {
+        // #given a field read as empty once (its caret is known), a line typed and sent
+        let harness = makeHarness(precedingText: "", dictionary: ["wave"])
+        harness.note("")
+        harness.controller.noteFieldHasNoText()
+        harness.focus.publish(precedingText: "I want to go", focusChangeSequence: 1, sameElement: true)
+        harness.note("I want to go")
+        _ = harness.controller.observe(Self.key(36))
+        _ = harness.controller.observe(Self.typed("w"))
+        XCTAssertFalse(harness.panel.isHidden)
+        let drawsBefore = harness.panel.timesShown
+
+        // #when the app, still behind, reports the sent line with the caret at its end
+        harness.focus.publish(
+            precedingText: "I want to go", focusChangeSequence: 1, sameElement: true,
+            caretRect: CGRect(x: 400, y: 10, width: 2, height: 18)
+        )
+
+        // #then the strip stays where it was drawn
+        XCTAssertEqual(harness.panel.timesShown, drawsBefore)
+    }
+
     func test_languageModelNumbersChangingUnderAStripOnScreen_leaveItsOrderAlone() {
         // #given a strip on screen in the model's order
         var answer = LanguageModelFixture.scores(textBefore: "I want to ", ["be": 0.6, "go": 0.2, "get": 0.05])
@@ -1118,7 +1184,7 @@ final class WordPredictionControllerTests: XCTestCase {
         let answer = LanguageModelFixture.scores(textBefore: "I want to ", ["be": 0.6])
         let harness = makeHarness(precedingText: "I want to ", languageModel: { _ in answer })
         harness.note("I want to ")
-        harness.controller.hidePredictions()
+        harness.controller.hidePredictions(because: "a test asked")
 
         harness.controller.redrawWithLanguageModel()
 
@@ -1221,6 +1287,28 @@ final class WordPredictionControllerTests: XCTestCase {
         flushMainQueue()
 
         XCTAssertEqual(harness.learned.values, ["We ship on Friday"])
+    }
+
+    func test_chatLineSentWithReturn_isLearnedAfterTheKey_andNotWhileTheWriterTypesOn() {
+        // #given a line sent with Return (learning waits 50 ms here)
+        let harness = makeHarness(precedingText: "see you at the gym", learnDelay: 0.05)
+        harness.note("see you at the gym")
+        _ = harness.controller.observe(Self.key(36))
+
+        // #then nothing is learned inside the key
+        XCTAssertTrue(harness.learned.values.isEmpty)
+
+        // #when the writer starts the next message at once
+        RunLoop.main.run(until: Date().addingTimeInterval(0.04))
+        _ = harness.controller.observe(Self.typed("w"))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+
+        // #then learning stands back for the keys
+        XCTAssertTrue(harness.learned.values.isEmpty)
+
+        // #then it happens once they rest
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(harness.learned.values, ["see you at the gym"])
     }
 
     func test_chatLineSentWithReturn_isLearned() {
@@ -2148,7 +2236,8 @@ final class WordPredictionControllerTests: XCTestCase {
         isAnotherPanelUp: @escaping () -> Bool = { false },
         idle: InlinePanelIdleTimer? = nil,
         dictionary: Set<String> = [],
-        pickFollow: TimeInterval = 5
+        pickFollow: TimeInterval = 5,
+        learnDelay: TimeInterval = 0
     ) -> Harness {
         let model = NextWordModelFixture.make([
             "": (100, [("the", 30), ("to", 20)]),
@@ -2176,7 +2265,7 @@ final class WordPredictionControllerTests: XCTestCase {
             isEnabled: { true },
             learn: { learned.values.append($0) },
             isSpellingPending: isSpellingPending,
-            learnDelay: 0,
+            learnDelay: learnDelay,
             isLanguageModelPending: isLanguageModelPending,
             languageModelWait: 0.03,
             isAnotherPanelUp: isAnotherPanelUp,
@@ -2410,6 +2499,44 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then the text is known, whole
         XCTAssertEqual(harness.controller.textAfterKeys(typing: ""), "I want to")
+    }
+
+    func test_typedRightAfterAClick_inAnAppThatNeverCatchesUp_theNextKeyStillHasAStrip() {
+        // #given a click with no strip up, and `to g` typed before any read
+        let harness = makeHarness(precedingText: "I want ")
+        harness.note("I want ")
+        _ = harness.controller.observe(Self.key(53))
+        harness.controller.notePointerDown()
+        for letter in ["t", "o", " "] { _ = harness.controller.observe(Self.typed(letter)) }
+
+        // #when the app reports the first two of those keys, and the next letter is typed
+        harness.focus.publish(precedingText: "I want to", focusChangeSequence: 1, sameElement: true)
+        XCTAssertTrue(harness.controller.isBehindTheKeys("I want to"))
+        _ = harness.controller.observe(Self.typed("g"))
+        flushMainQueue()
+
+        // #then the text is known whole, and that letter has its strip
+        XCTAssertEqual(harness.controller.textAfterKeys(typing: ""), "I want to g")
+        XCTAssertFalse(harness.panel.isHidden)
+        XCTAssertEqual(harness.panel.words.first, "go")
+    }
+
+    func test_clickThenDeleteThenRetype_aReadWithOnlySomeOfTheDeletes_isNotTakenForTheText() {
+        // #given a click at the end of `tehn`, and two Deletes before any read
+        let harness = makeHarness(precedingText: "and tehn")
+        harness.note("and tehn")
+        _ = harness.controller.observe(Self.key(53))
+        harness.controller.notePointerDown()
+        _ = harness.controller.observe(Self.typed("\u{7F}", keyCode: 51))
+        _ = harness.controller.observe(Self.typed("\u{7F}", keyCode: 51))
+
+        // #when the app has shown one of the two
+        harness.focus.setPrecedingText("and teh")
+
+        // #then nothing is settled on that read
+        XCTAssertTrue(harness.controller.isBehindTheKeys("and teh"))
+        harness.note("and teh")
+        XCTAssertNil(harness.controller.textAfterKeys(typing: ""))
     }
 
     func test_returnThatAddsALine_isSettledByTheNextRead() {
@@ -2914,11 +3041,20 @@ final class StripFocus: SuggestionFocusProviding {
     }
 
     /// Another field unless `sameElement` says the field only got a new number (its frame changed).
-    func publish(precedingText: String, focusChangeSequence: UInt64, sameElement: Bool = false) {
+    func publish(precedingText: String, focusChangeSequence: UInt64, sameElement: Bool = false, caretRect: CGRect? = nil) {
         snapshot = Self.make(
             precedingText: precedingText, focusChangeSequence: focusChangeSequence, role: role, bundleIdentifier: bundleIdentifier,
             elementIdentifier: sameElement ? "field-1" : "field-\(focusChangeSequence)"
         )
+        if let caretRect, let context = snapshot.context {
+            snapshot = FocusSnapshot(
+                applicationName: "TestApp", bundleIdentifier: "com.test.app", capability: .supported,
+                context: CotabbyTestFixtures.focusedInputSnapshot(
+                    bundleIdentifier: bundleIdentifier, elementIdentifier: context.elementIdentifier, role: role,
+                    caretRect: caretRect, precedingText: precedingText, focusChangeSequence: focusChangeSequence
+                )
+            )
+        }
         subject.send(snapshot)
     }
 

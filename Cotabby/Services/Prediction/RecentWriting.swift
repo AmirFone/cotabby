@@ -38,8 +38,14 @@ final class RecentWriting {
     /// spent on that text (`LanguageModelContext.Reach`).
     static let fieldTextThatNeedsNone = 800
 
-    private(set) var texts: [String] = []
+    private(set) var texts: [String] = [] {
+        didSet { lastPreamble = nil }
+    }
     private var length = 0
+    /// The last answer of `preamble`, with the finished text it was for. One prediction asks
+    /// three times, and every letter of a word asks about the same finished text: each time
+    /// was a search for every kept text inside the field's text.
+    private var lastPreamble: (finished: String, preamble: String)?
 
     /// Fewer words than this say little about the writer's subject, and a line as short as
     /// `Thanks` is in the next field's text half the time, which would take it in and out of what
@@ -98,7 +104,10 @@ final class RecentWriting {
             end = textBefore.index(before: end)
         }
         let finished = textBefore[..<end]
+        if let last = lastPreamble, last.finished == finished { return last.preamble }
         let shown = texts.filter { !finished.contains($0) }
-        return shown.isEmpty ? "" : shown.joined(separator: "\n") + "\n"
+        let preamble = shown.isEmpty ? "" : shown.joined(separator: "\n") + "\n"
+        lastPreamble = (String(finished), preamble)
+        return preamble
     }
 }

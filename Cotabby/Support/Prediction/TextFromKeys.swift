@@ -34,6 +34,9 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// "something, and then these characters", which is enough to tell a read that has caught
     /// up with the keys from one that has not (`isShortOfTheKeys`).
     private var typedSinceUnknown = ""
+    /// While `text` is unknown: a Delete went past everything typed since, into text nobody
+    /// knows. How much of that a read shows cannot be told from the read.
+    private var hasDeletedIntoTheUnknown = false
 
     /// Texts are compared by their last characters: the focus reader keeps only the last few
     /// thousand characters before the caret, so in a long document one typed key pushes a
@@ -54,6 +57,7 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         self.text = text
         earlier = []
         typedSinceUnknown = ""
+        hasDeletedIntoTheUnknown = false
     }
 
     /// A key did `change` to the text: the new text, or nil when the key alone does not tell.
@@ -63,6 +67,9 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
             let next = change(String(Self.unknownText) + typedSinceUnknown)
             let isStillBehindTheUnknown = next?.first == Self.unknownText
             typedSinceUnknown = isStillBehindTheUnknown ? String((next ?? "").dropFirst().suffix(Self.mostTypedSinceUnknown)) : ""
+            // A key that tells nothing (an arrow) starts over. A Delete that took the marker
+            // took a character of the unknown text with it.
+            if !isStillBehindTheUnknown { hasDeletedIntoTheUnknown = next != nil }
             return
         }
         guard let next = change(current) else {
@@ -79,6 +86,42 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         steps.forEach { remember($0) }
         text = next
         typedSinceUnknown = ""
+        hasDeletedIntoTheUnknown = false
+    }
+
+    /// Works the text out from a read that shows the first of the keys typed since it became
+    /// unknown, and the rest not yet. True when it did.
+    ///
+    /// Waiting for a read that ends with every key typed since (`isShortOfTheKeys`) is right
+    /// for a host that catches up between two keys. One that publishes later than the writer's
+    /// next key never shows such a read inside a burst: the first words typed after a click
+    /// had no strip and no spelling check until the writer paused. But a read that ends with
+    /// the first two or more of those keys has said as much as the full one. It is the field
+    /// after the click, and the text is that read and the keys it does not show yet. The
+    /// states between are remembered, so the reads that follow are a host that is behind, like
+    /// in any burst.
+    ///
+    /// Not on one shown character: a field whose last letter happens to be the first one typed
+    /// shows none of the keys (`al` and a typed `l`). And not when more than one count fits
+    /// (`haha` shown of `hahah`): the wrong one would leave the text two letters off.
+    mutating func catchUp(with read: String) -> Bool {
+        guard text == nil else { return false }
+        let typed = Array(typedSinceUnknown)
+        guard typed.count >= 3 else { return false }
+        let shownCounts = (2..<typed.count).filter { count in
+            Self.plain(read.suffix(count + 4)).hasSuffix(Self.plain(Substring(String(typed[..<count]))))
+        }
+        guard shownCounts.count == 1, let shown = shownCounts.first else { return false }
+        earlier = []
+        var state = read
+        for character in typed[shown...] {
+            remember(state)
+            state.append(character)
+        }
+        text = state
+        typedSinceUnknown = ""
+        hasDeletedIntoTheUnknown = false
+        return true
     }
 
     /// True when the text is not known, keys have typed since, and `read` does not end with
@@ -96,8 +139,14 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// the first letter, curl a quote or keep a space from breaking as it shows them. A host
     /// that changes more than that reads as short until the writer pauses, and is believed
     /// then (`WordPredictionController.settleOnTheFieldOnceQuiet`).
+    ///
+    /// After a Delete into the unknown text, with nothing typed since, no read can be told
+    /// from one that shows only some of the Deletes. Click at the end of a word, Delete twice,
+    /// retype: the read with one Delete was believed, the keys went on from a text one letter
+    /// too long, and the doubled letter was back. Such a read waits for the pause too.
     func isShortOfTheKeys(_ read: String) -> Bool {
-        guard text == nil, !typedSinceUnknown.isEmpty else { return false }
+        guard text == nil else { return false }
+        guard !typedSinceUnknown.isEmpty else { return hasDeletedIntoTheUnknown }
         return !Self.plain(read.suffix(typedSinceUnknown.count + 4)).hasSuffix(Self.plain(Substring(typedSinceUnknown)))
     }
 

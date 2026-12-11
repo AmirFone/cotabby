@@ -144,6 +144,19 @@ final class RecentWritingTests: XCTestCase {
         XCTAssertEqual(recent.preamble(for: "sounds good to me "), "")
     }
 
+    func test_preamble_askedAgainAfterATextIsAdded_hasTheNewText() {
+        // #given an answer already given for this field text
+        let recent = RecentWriting()
+        recent.add("We ship the report on Friday")
+        XCTAssertEqual(recent.preamble(for: "Can you "), "We ship the report on Friday\n")
+
+        // #when another text is kept and the same field text is asked about again
+        recent.add("The build is green again")
+
+        // #then the answer is made anew, not the remembered one
+        XCTAssertEqual(recent.preamble(for: "Can you "), "We ship the report on Friday\nThe build is green again\n")
+    }
+
     func test_clear_forgetsEverything() {
         let recent = RecentWriting()
         recent.add("an older message here")
