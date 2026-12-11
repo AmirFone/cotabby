@@ -73,6 +73,29 @@ final class InputMonitorTests: XCTestCase {
         }
     }
 
+    func test_twoKeysActedOnBeforeAHold_areBothLetThrough() throws {
+        try runOnMainActor {
+            // #given the observer acted on a letter and then on the Tab after it, before the
+            // active tap was handed either (the main thread was behind)
+            let monitor = makeMonitor()
+            var observed = 0
+            monitor.onEvent = { _ in observed += 1; return true }
+            let letter = try Self.keyDown(35, timestamp: 1_011)
+            let tab = try Self.keyDown(48, timestamp: 1_012)
+            _ = monitor.handleObserverTap(type: .keyDown, event: letter)
+            _ = monitor.handleObserverTap(type: .keyDown, event: tab)
+
+            // #when the Tab's pick has started a hold by the time the active tap sees the letter
+            monitor.isHoldingTyping = true
+            let delivered = monitor.handleAcceptTap(type: .keyDown, event: letter)
+
+            // #then the letter goes to the app now, before the pick's keys: held, it was typed
+            // after the picked word
+            XCTAssertNotNil(delivered)
+            XCTAssertEqual(observed, 2)
+        }
+    }
+
     func test_keyHeldBeforeTheObserverSeesIt_isNotActedOn() throws {
         try runOnMainActor {
             // #given the active tap got the key first and held it

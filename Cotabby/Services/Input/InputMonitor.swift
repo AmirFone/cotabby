@@ -209,9 +209,16 @@ final class InputMonitor {
     /// both acted on now and replayed later.
     private var keyDownsLeftForHolding: Set<UInt64> = []
     private var keyDownsAlreadyHeld: Set<UInt64> = []
-    /// The last key-down the observer acted on. If a hold starts before the active tap sees that
-    /// same key, the key is let through: replaying it would make the app see it twice.
-    private var lastActedOnKeyDownTimestamp: UInt64?
+    /// The key-downs the observer acted on and the active tap has not seen yet. If a hold
+    /// starts before the active tap sees one of them, the key is let through: the handlers have
+    /// counted it as typed, and replaying it after the edit would type it in the wrong place
+    /// and have it heard twice.
+    ///
+    /// Only the last one was remembered. With the main thread behind, the observer is handed
+    /// a letter and the Tab after it before the active tap is handed the letter: the Tab's
+    /// pick started a hold, the letter was no longer "the last key", and it was kept back and
+    /// typed after the picked word (`the rep` and Tab gave `thereport p`).
+    private var keyDownsActedOn = RecentKeyDowns()
     /// The key-downs the listening tap was handed lately, whatever it did with them. A key-down
     /// that reaches the consuming tap and is not among them has not been through the listening
     /// tap yet (see `observeKeyDown`).
@@ -467,7 +474,7 @@ final class InputMonitor {
     private func hold(_ event: CGEvent) -> Bool {
         guard !isReplayed(event) else { return false }
         let wasLeftByObserver = keyDownsLeftForHolding.remove(event.timestamp) != nil
-        let wasActedOn = !wasLeftByObserver && event.timestamp == lastActedOnKeyDownTimestamp
+        let wasActedOn = !wasLeftByObserver && keyDownsActedOn.remove(event.timestamp)
         guard wasLeftByObserver || (isHoldingTyping && !wasActedOn), let copy = event.copy() else { return false }
         if !wasLeftByObserver {
             // Bounded: an observer turn that never comes would leave its entry for good.
@@ -775,7 +782,7 @@ final class InputMonitor {
         if isLeftForHolding(event) {
             return
         }
-        lastActedOnKeyDownTimestamp = event.timestamp
+        keyDownsActedOn.insert(event.timestamp)
 
         // Short-circuit before classification when Cotabby won't act on events for the
         // current app. Even though this tap is listen-only, classification still does work
