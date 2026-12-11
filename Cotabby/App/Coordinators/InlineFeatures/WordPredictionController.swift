@@ -2407,11 +2407,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
         showing = next
         redraw()
-        if let typed = keys.text, typed.count > text.count, typed.hasPrefix(text) {
+        // Only a strip that came from a read. One drawn ahead is for the text its key leaves,
+        // and the keys are told of that key after this: every Backspace was "one past" here,
+        // twenty lines in one on-screen run and none of them the thing looked for.
+        if !next.isStale, let typed = keys.text, typed.count > text.count, typed.hasPrefix(text) {
             // See `logReadThatSteppedBack`: the other way a finished word's strip can come back.
-            CotabbyLogger.suggestion.debug(
-                "Strip drawn for a text the keys are past: by \(typed.count - text.count), drawn ahead \(next.isStale)"
-            )
+            CotabbyLogger.suggestion.debug("Strip drawn for a text the keys are past: by \(typed.count - text.count)")
         }
         // For the on-screen suite, whose key checks need the words that are on the strip: since the
         // strip learns the writer, a tool without that history no longer predicts them. Trace
