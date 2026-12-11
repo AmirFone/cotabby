@@ -60,6 +60,11 @@ final class FocusTracker {
     /// Keeps the field through a read the app in front did not answer in time, which is not the
     /// same as an answer that the field is gone (`UnansweredReadGrace`).
     private var unansweredGrace = UnansweredReadGrace()
+    /// The element the system named as focused: in the capture just made, and at the last read
+    /// that was believed. Identities only (a hash and a process number, nothing is asked of the
+    /// app). See `UnansweredReadGrace.believesField`.
+    private var focusedIdentityInLastCapture: String?
+    private var focusedIdentityLastBelieved: String?
 
     /// How long the last read of the field took, in milliseconds.
     var lastReadMilliseconds: Int {
@@ -250,10 +255,25 @@ final class FocusTracker {
         pacing.noteRead(started: started, ended: ended)
         lastCaptureUptimeNanoseconds = ended
 
-        if capture.snapshot.context != nil {
+        let leftUnanswered = AXHelper.unansweredReadCount != unansweredBefore
+        if let read = capture.snapshot.context {
+            if let published = snapshot.context, !unansweredGrace.believesField(
+                leftUnanswered: leftUnanswered,
+                isSameFocus: focusedIdentityInLastCapture != nil && focusedIdentityInLastCapture == focusedIdentityLastBelieved,
+                isSameElement: !capture.didChangeFocusedInput || read.elementIdentifier == published.elementIdentifier,
+                at: ended
+            ) {
+                // The capture gave the stand-in a new number before anyone could judge it.
+                lastFocusedInputSignature = fieldBefore.signature
+                focusChangeSequence = fieldBefore.sequence
+                fieldKeptThroughUnansweredReadCount &+= 1
+                CotabbyLogger.focus.debug("Field kept: another element answered for it while the app left a read unanswered")
+                return false
+            }
+            focusedIdentityLastBelieved = focusedIdentityInLastCapture
             unansweredGrace.noteFieldSeen(at: ended)
         } else if snapshot.context != nil, unansweredGrace.keepsField(
-            leftUnanswered: AXHelper.unansweredReadCount != unansweredBefore,
+            leftUnanswered: leftUnanswered,
             sameApplication: Self.isSameApplicationInFront(as: snapshot),
             at: ended
         ) {
@@ -309,6 +329,7 @@ final class FocusTracker {
             chromiumAccessibilityEnabler.primeIfNeeded(application: frontmost)
         }
 
+        focusedIdentityInLastCapture = nil
         let focusedElement: AXUIElement
         var preresolvedApplication: NSRunningApplication?
         if let systemFocused = AXHelper.focusedElement() {
@@ -377,6 +398,7 @@ final class FocusTracker {
         }
         noteCaptureResumedIfNeeded()
 
+        focusedIdentityInLastCapture = AXHelper.elementIdentity(for: focusedElement)
         let resolveStart = ContinuousClock.now
         let firstPassSnapshot = snapshotResolver.resolveSnapshot(
             focusedElement: focusedElement,

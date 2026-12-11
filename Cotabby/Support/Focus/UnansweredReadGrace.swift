@@ -39,6 +39,35 @@ nonisolated struct UnansweredReadGrace: Equatable, Sendable {
         fieldLastSeenAt = nil
     }
 
+    /// Whether a capture at `now` that did read a field is believed.
+    ///
+    /// The reader looks for the field among the focused element, two of its ancestors and their
+    /// children, and takes the first that answers everything. That is how a web page's wrapper
+    /// leads to its editable. It is also how, when the focused text view misses its 50 ms on
+    /// one question, the one-line search field next to it in the same window answers in its
+    /// place: a read of another element's text and kind, under the same focus. The strip that
+    /// was standing then belonged to "a one-line field", where Tab is the app's key, and the
+    /// Tab pressed in that moment went to the app with the ring on a word.
+    ///
+    /// So a field that is another element than the one published for the same focus is not
+    /// believed when the app left a read unanswered while it was found. Bounded like the other
+    /// case: after `longestNanoseconds` without a believed read, whatever answers is the field.
+    /// The caller does not call `noteFieldSeen` for a capture this turns away.
+    ///
+    /// What the two questions mean, because both have a wrong answer that looks right:
+    /// - `isSameFocus`: the element the system names as focused is the one it named at the
+    ///   last believed read. Not "the field has the same number": a stand-in is of another kind
+    ///   and place, which is exactly what gives a field a new number, so by that test a
+    ///   stand-in was never under the same focus and was always believed.
+    /// - `isSameElement`: the read is of the same element, or of one of the same kind in the
+    ///   same place. Some apps hand out a new element for a field that has not changed
+    ///   (a web editor redrawing itself), and a field that grows a line keeps its element.
+    ///   Neither is a stand-in, and turning those away left a slow app's good reads unused.
+    func believesField(leftUnanswered: Bool, isSameFocus: Bool, isSameElement: Bool, at now: UInt64) -> Bool {
+        guard leftUnanswered, isSameFocus, !isSameElement, let seen = fieldLastSeenAt, now >= seen else { return true }
+        return now - seen >= Self.longestNanoseconds
+    }
+
     /// Whether the field last seen is kept although the capture at `now` found none.
     /// `leftUnanswered`: the app failed to answer at least one read during that capture.
     func keepsField(leftUnanswered: Bool, sameApplication: Bool, at now: UInt64) -> Bool {

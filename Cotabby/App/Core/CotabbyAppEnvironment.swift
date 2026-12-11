@@ -674,7 +674,7 @@ final class CotabbyAppEnvironment {
         // `SuggestionCoordinator.routeFixFromKeys`). Not while an input method is composing:
         // there the Space belongs to the composition.
         suggestionCoordinator.canTakeKeyForFix = { [weak inputMonitor, weak keyboardInputSourceMonitor] in
-            inputMonitor?.isConsumingTapInstalled == true && keyboardInputSourceMonitor?.isComposingIMEActive != true
+            inputMonitor?.canConsumeKeysNow == true && keyboardInputSourceMonitor?.isComposingIMEActive != true
         }
         inputMonitor.fixInPlaceOfKey = FixInPlaceOfKey(
             mayComeAtNextKey: { [weak suggestionCoordinator] in suggestionCoordinator?.isWordInProgressForFix ?? false },

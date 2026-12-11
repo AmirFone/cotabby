@@ -68,6 +68,35 @@ final class TextFromKeysTests: XCTestCase {
         XCTAssertTrue(keys.isCaretBehindItsText(before: "the r", after: "e"))
     }
 
+    func test_readThatIsBehindTheKeys_withACaretFromEvenEarlier_isNotACaretInsideAWord() {
+        // #given `rep` typed, and a host that has shown `re` so far
+        let keys = typed("rep", after: "the ")
+
+        // #then a read of `re` with the caret from before both letters is a read taken while
+        // keys were landing, like one that shows all three
+        XCTAssertTrue(keys.isCaretBehindItsText(before: "the ", after: "re"))
+        XCTAssertTrue(keys.isCaretBehindItsText(before: "the r", after: "e"))
+    }
+
+    func test_letterDeletedInFrontOfTheSameLetter_leavesARealCaretInsideAWord() {
+        // #given `wro` typed in front of `old`, and the `o` deleted again
+        var keys = typed("wro", after: "Please ")
+        keys.apply { String($0.dropLast()) }
+
+        // #then `wr` followed by `old` is the field as it stands: the state `wro` came before
+        // the one the caret is in, not after it
+        XCTAssertFalse(keys.isCaretBehindItsText(before: "Please wr", after: "old"))
+    }
+
+    func test_keyBeingHeardNow_countsAsTyped() {
+        // #given `g` typed; the field shows the next letter before its key is heard
+        let keys = typed("g", after: "to ")
+
+        // #then judged with that key, the letter is the key's own; without it, text after the caret
+        XCTAssertTrue(keys.isCaretBehindItsText(before: "to g", after: "e", textNow: "to ge"))
+        XCTAssertFalse(keys.isCaretBehindItsText(before: "to g", after: "e"))
+    }
+
     func test_caretReallyInsideAWord_staysOne() {
         // #given the same keys, and a caret with other letters after it
         let keys = typed("re", after: "the ")

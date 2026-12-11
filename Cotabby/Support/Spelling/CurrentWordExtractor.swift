@@ -99,6 +99,31 @@ enum CurrentWordExtractor {
     /// of the next clause, not the second half of a compound.
     static let longDashes: Set<Character> = ["—", "–"]
 
+    /// The marks that open something a word is then begun against, with no space: a quote or a
+    /// bracket (`("th`). Only when they follow a space or start the text; after a letter the
+    /// same quote closes what it opened.
+    static let openingMarks: Set<Character> = ["\"", "(", "“", "‘"]
+
+    /// Whether the next word is suggested right after `mark`, the last character of `text`,
+    /// with no letter of it typed yet. The same places a word begun against the mark is
+    /// completed, one key earlier:
+    /// - after a dot, a slash, a hyphen or an underscore that joins plain words (`name.`,
+    ///   `read/`, `follow-`, `my_`). Not in a web address, a path, a file name or a number.
+    /// - after a long dash typed against a word, which is followed by the next clause. Not
+    ///   after one that follows a number (`5–`), which is a range.
+    /// - after an opening quote or bracket.
+    ///
+    /// A dot used to be left out: most dots end a sentence, and the word after those comes a
+    /// space later. But the writer who types `name.folder` got nothing at the dot, where every
+    /// other joining mark offered the next word, and the strip went away for one key at every
+    /// sentence end only to come back at the space. Now it stays, with the words that follow
+    /// the word before the dot.
+    static func opensTheNextWord(_ mark: Character, in text: String) -> Bool {
+        if longDashes.contains(mark) { return text.dropLast().last?.isLetter == true }
+        if openingMarks.contains(mark) { return text.dropLast().last?.isWhitespace ?? true }
+        return stripJoiningMarks.contains(mark) && endsInJoinedWords(text)
+    }
+
     /// The letters after the last hyphen of `word`: what the writer is typing in a compound that
     /// is not finished (`kn` in `well-kn`). The whole word when it has no hyphen.
     static func partBeingTyped(of word: String) -> Substring {

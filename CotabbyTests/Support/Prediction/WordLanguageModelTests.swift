@@ -36,7 +36,7 @@ final class WordLanguageModelTests: XCTestCase {
     }
 
     func test_context_rightAfterPunctuationOrADigit_isNothingToPredict() {
-        XCTAssertNil(LanguageModelContext.make(textBefore: "It works."))
+        XCTAssertNil(LanguageModelContext.make(textBefore: "It works,"))
         XCTAssertNil(LanguageModelContext.make(textBefore: "the 3rd"))
         XCTAssertNil(LanguageModelContext.make(textBefore: "mail @jo"))
     }
@@ -67,10 +67,21 @@ final class WordLanguageModelTests: XCTestCase {
         XCTAssertNil(LanguageModelContext.make(textBefore: "pages 5\u{2013}"))
     }
 
-    func test_context_addressesPathsAndABareDot_areStillNothingToPredict() {
-        for text in ["see example.com/ab", "open ~/Desktop/fi", "mail jo@example.c", "version v1.x", "I am done.", "see www.ex"] {
+    func test_context_addressesPathsAndNumbers_areStillNothingToPredict() {
+        for text in ["see example.com/ab", "open ~/Desktop/fi", "mail jo@example.c", "version v1.x", "it was 3.", "see www.ex", "I am done,"] {
             XCTAssertNil(LanguageModelContext.make(textBefore: text), text)
         }
+    }
+
+    func test_context_rightAfterADotOrAnOpeningBracket_theNextWordIsReadFor() {
+        // #given a dot typed against a word, and an opening bracket after a space
+        let afterDot = LanguageModelContext.make(textBefore: "the table is users.")
+        let afterBracket = LanguageModelContext.make(textBefore: "the table is (")
+
+        // #then the model reads up to the mark and gives the word that follows it directly
+        XCTAssertEqual(afterDot?.key, .init(text: "the table is users.", isSpaced: false))
+        XCTAssertEqual(afterDot?.prefix, "")
+        XCTAssertEqual(afterBracket?.key, .init(text: "the table is (", isSpaced: false))
     }
 
     func test_context_textWithinReach_isReadWhole() {

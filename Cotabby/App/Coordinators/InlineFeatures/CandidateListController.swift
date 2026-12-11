@@ -99,9 +99,17 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
     /// word strip's).
     var onNote: ((TrainingNote) -> Void)?
 
-    /// How often, and how far apart, a pick looks at the field again before it gives up.
-    static let pickRereads = 3
-    static let pickRereadSeconds: TimeInterval = 0.06
+    /// How long a pick waits before each further look at the field, until it gives up.
+    ///
+    /// The bar is offered from the keys the moment a word is finished, so in an app that is
+    /// slow to report text it can be up, and Tab pressed on it, before the field shows the
+    /// word. Three looks 60 ms apart gave up after 180 ms where such an app takes up to 400:
+    /// Tab was taken, the bar closed, and nothing was typed. The waits now reach as far as a
+    /// slow app is believed to be behind at all (about 1.2 s, the strip's own allowance). A
+    /// pick still stops at the first look that shows the word, so a quick app waits no longer
+    /// than before, and at the first key the writer types meanwhile.
+    /// Settable so tests need not wait a second for a pick to give up.
+    var pickRereadWaits: [TimeInterval] = [0.06, 0.12, 0.25, 0.4, 0.4]
 
     init(
         panel: any CandidateListPanelPresenting,
@@ -416,7 +424,7 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
     private func typeAgainOrGiveUp(
         choice: String, from offer: CandidateOffer, pickedRunnerUp: Bool, attempt: Int, miss: String = "wordChanged"
     ) {
-        guard attempt < Self.pickRereads else {
+        guard attempt < pickRereadWaits.count else {
             CotabbyLogger.suggestion.debug("candidate commit skipped: \(miss)")
             var note = TrainingNote(kind: "pickMiss", how: miss)
             note.what = "bar"
@@ -425,7 +433,7 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
             return
         }
         let keysHeardAtThePick = keysHeard
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pickRereadSeconds) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + pickRereadWaits[attempt]) { [weak self] in
             guard let self, case .idle = self.phase else { return }
             // The writer typed on. The field may show the word by now and not yet what they
             // typed after it, and a plan made from that read would delete their new letters.

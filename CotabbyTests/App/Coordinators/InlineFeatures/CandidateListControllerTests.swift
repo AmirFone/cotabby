@@ -536,6 +536,8 @@ final class CandidateListControllerTests: XCTestCase {
         controller.start()
         let owned: [AnyObject] = [controller, panel, focus, inserter, memory, metrics, counter]
         retained.append(contentsOf: owned)
+        // The app's own waits add up to over a second; three short ones test the same path.
+        controller.pickRereadWaits = [0.06, 0.06, 0.06]
         return Harness(
             controller: controller,
             panel: panel,

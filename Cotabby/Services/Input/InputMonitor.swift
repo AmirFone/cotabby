@@ -105,6 +105,8 @@ final class InputMonitor {
     /// answer is kept with the key's timestamp in `keyWithFixReady`.
     var fixInPlaceOfKey: FixInPlaceOfKey?
     private var keyWithFixReady: CGEventTimestamp?
+    /// How held keys are put back. Tests replace it: the real one posts key events to the Mac.
+    var replayHeldKeys: ([CGEvent], @escaping () -> Void) -> Void = { HeldKeyReplayer.post($0, completion: $1) }
     /// The third reason to keep the consuming tap installed, next to a visible suggestion and
     /// an open panel: a word is being typed whose Space may be taken for a fix. Without it the
     /// tap was only there while a panel happened to be up, which in an app that is slow to
@@ -114,6 +116,18 @@ final class InputMonitor {
 
     /// True while the tap that can keep a key from the app is installed.
     var isConsumingTapInstalled: Bool { acceptTap != nil }
+
+    /// True while that tap is installed and switched on: a key pressed now can be kept from
+    /// the app. Installed alone is not enough, macOS switches a slow tap off and leaves it there.
+    var canConsumeKeysNow: Bool { !isConsumingTapOff }
+
+    /// When the consuming tap last came on (made, or switched back on), on the clock key events
+    /// are stamped with. A key pressed before this went to the app without passing the tap,
+    /// whatever the tap's state is by the time the key is heard. See `isConsumingTapOff(forKeyAt:)`.
+    var consumingTapOnSince: CGEventTimestamp = 0
+    /// The key the consuming tap is acting on although the app has it already, so the hold
+    /// does not park it. See `hearKeyTheAppAlreadyHas`.
+    private var keyTheAppAlreadyHas: CGEventTimestamp?
 
     /// Reads the current word-accept binding atomically at event time.
     var acceptanceBindingProvider: @MainActor () -> (keyCode: CGKeyCode, modifiers: ShortcutModifierMask) = {
@@ -414,7 +428,7 @@ final class InputMonitor {
         heldKeyDowns = []
         isReplayingHeldKeys = true
         CotabbyLogger.app.debug("Replaying \(batch.count) key(s) typed during an edit")
-        HeldKeyReplayer.post(batch) { [weak self] in
+        replayHeldKeys(batch) { [weak self] in
             self?.isReplayingHeldKeys = false
             self?.releaseHeldTypingIfDrained()
         }
@@ -427,7 +441,7 @@ final class InputMonitor {
     /// Observer side of the handshake: true when this key-down belongs to the active tap (it was
     /// held already, or it will be), so the observer must not act on it now.
     private func isLeftForHolding(_ event: CGEvent) -> Bool {
-        guard !isReplayed(event) else { return false }
+        guard !isReplayed(event), event.timestamp != keyTheAppAlreadyHas else { return false }
         if keyDownsAlreadyHeld.remove(event.timestamp) != nil { return true }
         guard isHoldingTyping else { return false }
         keyDownsLeftForHolding.insert(event.timestamp)
@@ -538,6 +552,7 @@ final class InputMonitor {
         }
 
         CGEvent.tapEnable(tap: tap, enable: true)
+        consumingTapOnSince = DispatchTime.now().uptimeNanoseconds
     }
 
     private func installToggleTapIfNeeded() {
@@ -739,6 +754,8 @@ final class InputMonitor {
             return
         }
 
+        holdBehindAFixStillToBeTyped(event)
+
         // A key the active tap is holding back has not been typed yet as far as the app is
         // concerned; it is acted on when it comes through again as a replayed key.
         if isLeftForHolding(event) {
@@ -777,10 +794,32 @@ final class InputMonitor {
         // app as well.
         let decision = emojiCaptureKeyDecider(keyEvent)
         captureDecision = (event.timestamp, decision)
-        if decision == .consume, isConsumingTapOff {
+        if decision == .consume, isConsumingTapOff(forKeyAt: event.timestamp) {
             CotabbyLogger.app.warning("A panel took a key while the consuming tap was off; the app has it too")
             onClaimedKeyReachedTheApp?()
         }
+    }
+
+    /// A fix is ready in place of the Space, the consuming tap has not had its turn for that
+    /// Space yet, and here is the writer's next key already. This happens whenever keys reach
+    /// Cotabby in a batch: its main thread was inside a slow read of the field while the writer
+    /// typed `we`, Space, `w`, and this tap is handed all three before the other tap is handed
+    /// the first. Acting on the `w` used to throw the ready fix away (it is "the fix for the
+    /// last key heard"), so the Space went through and the word was never fixed or given its
+    /// capital, in exactly the apps that are slow.
+    ///
+    /// So the `w` waits its turn, the way a key typed during an edit does: typing is held from
+    /// here, the consuming tap types the fix when the Space reaches it and collects the `w`
+    /// behind it, and the `w` is replayed, and heard, after the fix. If the fix is not typed
+    /// after all, the hold ends by itself a moment later and the key is replayed all the same.
+    ///
+    /// Only with the consuming tap on: with it off the Space has reached the app, no fix will
+    /// be typed in its place, and nothing would collect the key that was left for it.
+    private func holdBehindAFixStillToBeTyped(_ event: CGEvent) {
+        guard let fixKey = keyWithFixReady, event.timestamp > fixKey, !isHoldingTyping, !isReplayed(event),
+              !isConsumingTapOff(forKeyAt: fixKey) else { return }
+        CotabbyLogger.app.debug("A key was heard before the fix for the key before it was typed; held behind the fix")
+        holdTypingWhileEditsDrain()
     }
 
     /// True when a key a panel has just taken cannot be kept from the app. macOS switches a tap
@@ -794,6 +833,56 @@ final class InputMonitor {
         // No tap at all holds a key back as little as one that is switched off.
         guard let acceptTap else { return true }
         return !CGEvent.tapIsEnabled(tap: acceptTap)
+    }
+
+    /// The same question for one key: could the tap have kept this key from the app?
+    ///
+    /// The tap's state now is not its state when the key was pressed. Keys pressed while the
+    /// tap was off (or before it was made) went straight to the app and wait only at the
+    /// listening tap, behind the notice that switches the consuming tap back on. By the time
+    /// they are heard the tap reads as on, a panel takes the Tab, and its word was typed on
+    /// top of a Tab the app had already acted on. So a key stamped before the tap last came on
+    /// counts as one the app has. A stamp from another clock (an event built by a tool, more
+    /// than ten seconds "before") says nothing and is not judged by it.
+    private func isConsumingTapOff(forKeyAt timestamp: CGEventTimestamp) -> Bool {
+        if isConsumingTapOff { return true }
+        return timestamp < consumingTapOnSince && consumingTapOnSince - timestamp < 10_000_000_000
+    }
+
+    /// True in the consuming tap's own callback when macOS has switched the tap off: the key
+    /// in hand is the one that took too long (or one queued behind it), and the system has
+    /// passed it on to the app already. Nothing this callback returns changes that.
+    private var isConsumingTapSwitchedOff: Bool {
+        if let isConsumingTapOffOverride { return isConsumingTapOffOverride() }
+        guard let acceptTap else { return false }
+        return !CGEvent.tapIsEnabled(tap: acceptTap)
+    }
+
+    /// The consuming tap's turn for a key the app already has. The key is heard (once, here or
+    /// by the listening tap) and nothing more: every other thing this tap does assumes the key
+    /// can still be kept back, and each went wrong when it could not.
+    /// - A fix typed "in place of the Space" drops one Backspace for the Space it withheld.
+    ///   The app had the Space, so the Backspaces stopped one short and the word came out with
+    ///   its first letter doubled (`tthe`).
+    /// - A key held for replay behind an edit was typed by the app and then typed again.
+    /// - Ghost text accepted on a Tab the app had already moved focus with.
+    private func hearKeyTheAppAlreadyHas(_ event: CGEvent) -> Unmanaged<CGEvent>? {
+        let timestamp = event.timestamp
+        let wasLeftForHolding = keyDownsLeftForHolding.remove(timestamp) != nil
+        let wasClaimed = captureDecision.map { $0.timestamp == timestamp && $0.decision == .consume } ?? false
+        let wasHeard = keyDownsSeenByObserver.remove(timestamp)
+        if wasLeftForHolding || !wasHeard {
+            if !wasHeard { keyDownsObservedByConsumingTap.insert(timestamp) }
+            keyTheAppAlreadyHas = timestamp
+            observeKeyDown(event)
+            keyTheAppAlreadyHas = nil
+        } else if wasClaimed {
+            CotabbyLogger.app.warning("A panel took a key the consuming tap was too late to keep; the app has it too")
+            onClaimedKeyReachedTheApp?()
+        }
+        if keyWithFixReady == timestamp { keyWithFixReady = nil }
+        if captureDecision?.timestamp == timestamp { captureDecision = nil }
+        return Unmanaged.passUnretained(event)
     }
 
     /// How long ago an event was made, in milliseconds: the time a key spent waiting for this
@@ -840,6 +929,7 @@ final class InputMonitor {
             onTapDisabled?(type == .tapDisabledByTimeout ? "timeout" : "userInput")
             if let acceptTap {
                 CGEvent.tapEnable(tap: acceptTap, enable: true)
+                consumingTapOnSince = DispatchTime.now().uptimeNanoseconds
             }
             return Unmanaged.passUnretained(event)
 
@@ -850,6 +940,16 @@ final class InputMonitor {
             // swallow our own inserted text. Pass synthetic events straight through.
             if suppressionController.isSynthetic(event) {
                 return Unmanaged.passUnretained(event)
+            }
+
+            // A later key is here and the key a fix was ready for never came through this tap
+            // (it went past before the tap was made): nothing waits for that fix any longer.
+            if let fixKey = keyWithFixReady, event.timestamp > fixKey, !isReplayed(event) {
+                keyWithFixReady = nil
+            }
+
+            if isConsumingTapSwitchedOff {
+                return hearKeyTheAppAlreadyHas(event)
             }
 
             if hold(event) {
@@ -881,6 +981,15 @@ final class InputMonitor {
         let keyEvent = InputMonitorKeyEvent(keyCode: keyCode(from: event), flags: event.flags)
         let decided = captureDecision.flatMap { $0.timestamp == event.timestamp ? $0.decision : nil }
         captureDecision = nil
+        // Whatever becomes of this key, a fix that was ready in its place is not ready in place
+        // of a later one (a panel may take the key, and then the fix is not asked for at all).
+        defer { if keyWithFixReady == event.timestamp { keyWithFixReady = nil } }
+        // A Tab that goes on to the app while a panel is up is the failure a writer sees as
+        // "Tab did nothing", and the log has to say which of the ways it got past.
+        if keyEvent.keyCode == 48, captureInterceptionActive, decided != .consume {
+            let asked = decided.map { "\($0)" } ?? "not asked when heard"
+            CotabbyLogger.app.debug("Tab with a panel up: panels \(asked), ghost text owns Tab \(isAcceptTapOwningAcceptKeys)")
+        }
         switch resolveAcceptKeyDown(keyEvent, captureDecision: decided) {
         case .consume:
             return true

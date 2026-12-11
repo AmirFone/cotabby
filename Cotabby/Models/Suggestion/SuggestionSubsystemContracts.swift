@@ -406,6 +406,10 @@ protocol WordPredictionPresenting: AnyObject {
     /// spelling bar up for an unfinished word: a bar that only repeats what the strip already
     /// offers would take the strip down for nothing.
     func isOffering(_ word: String) -> Bool
+    /// True after Escape on the strip, until the word being typed ends. The writer waved the
+    /// suggestions for this word away; the spelling bar does not then come up for the same
+    /// word when they pause. A fix at the Space is not affected.
+    var isSilencedForThisWord: Bool { get }
     /// The field was read and holds no text (a message was sent, or everything was deleted).
     /// Such a read has nothing to predict from and is not reported through `noteTypedText`;
     /// the presenter still needs to know, to start following the keys from an empty field and
@@ -415,6 +419,7 @@ protocol WordPredictionPresenting: AnyObject {
 
 extension WordPredictionPresenting {
     func isOffering(_ word: String) -> Bool { false }
+    var isSilencedForThisWord: Bool { false }
     func noteFieldHasNoText() {}
 }
 

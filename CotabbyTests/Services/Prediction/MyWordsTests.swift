@@ -224,8 +224,8 @@ final class MyWordsTests: XCTestCase {
         XCTAssertEqual(context?.prefix, "")
     }
 
-    func test_languageModelContext_withThePreface_stillHasNothingRightAfterASentenceEnds() {
-        XCTAssertNil(LanguageModelContext.make(textBefore: "We are done.", preface: MyWords.line(for: ["rhythm"])))
+    func test_languageModelContext_withThePreface_stillHasNothingRightAfterAComma() {
+        XCTAssertNil(LanguageModelContext.make(textBefore: "We are done,", preface: MyWords.line(for: ["rhythm"])))
     }
 
     func test_listedWords_areReadBackFromTheTextTheModelReads() {

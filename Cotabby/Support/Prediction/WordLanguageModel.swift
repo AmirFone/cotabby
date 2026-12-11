@@ -52,9 +52,10 @@ nonisolated struct LanguageModelContext: Equatable, Sendable {
         static let standard = Reach()
     }
 
-    /// Nil where no word is being typed or about to be: directly after punctuation, a digit, or a
-    /// symbol (`3rd`, `@jo`, `word.`), the same places the n-gram predictor stays quiet. A word
-    /// joined to the one before by a dot, slash or hyphen is a word being typed (`users.na`).
+    /// Nil where no word is being typed or about to be: directly after a comma, a digit, or a
+    /// symbol (`3rd`, `@jo`, `word,`), the same places the n-gram predictor stays quiet. A word
+    /// joined to the one before by a dot, slash or hyphen is a word being typed (`users.na`),
+    /// and right after such a mark one is about to be (`name.`).
     ///
     /// `preface` is read before everything else and is never cut, however long the text: the
     /// writer's word list (`MyWords.line`), which has to reach the model in a long document too.
@@ -70,19 +71,7 @@ nonisolated struct LanguageModelContext: Equatable, Sendable {
         let prefix = String(body[prefixStart...])
         body = body[..<prefixStart]
         if let before = body.last, !before.isWhitespace {
-            // A word begun against a quote, a bracket or a hyphen, or one of several words joined by
-            // a dot or a slash (`users.na`, `read/wr`). With no letter yet, only a slash or a hyphen
-            // counts: a bare dot is the end of a sentence. The same rule as the n-gram predictor's.
-            // A long dash opens the next clause, with letters after it or (against a word) without.
-            if CurrentWordExtractor.longDashes.contains(before) {
-                guard !prefix.isEmpty || body.dropLast().last?.isLetter == true else { return nil }
-            } else {
-                let opensWord = prefix.isEmpty ? "/-_".contains(before) : "\"(“‘-./_\u{FFFC}".contains(before)
-                guard opensWord else { return nil }
-                if prefix.isEmpty || "./".contains(before) {
-                    guard CurrentWordExtractor.endsInJoinedWords(textBefore) else { return nil }
-                }
-            }
+            guard startsAWord(after: before, prefix: prefix, in: textBefore) else { return nil }
         }
         var end = body.endIndex
         var isSpaced = false
@@ -95,6 +84,19 @@ nonisolated struct LanguageModelContext: Equatable, Sendable {
         return LanguageModelContext(
             key: Key(text: preface + window(of: body[..<end], reach: reach), isSpaced: isSpaced), prefix: prefix
         )
+    }
+
+    /// Whether a word is typed, or about to be, directly against `before` (no space between).
+    ///
+    /// With letters typed: a word begun against a quote, a bracket, a hyphen or a long dash, or
+    /// one of several words joined by a dot or a slash (`users.na`, `read/wr`). With no letter
+    /// yet: the places the n-gram predictor offers the next word (`opensTheNextWord`), so the
+    /// two never disagree about whether there is a strip to fill.
+    private static func startsAWord(after before: Character, prefix: String, in textBefore: String) -> Bool {
+        if prefix.isEmpty { return CurrentWordExtractor.opensTheNextWord(before, in: textBefore) }
+        if CurrentWordExtractor.longDashes.contains(before) { return true }
+        guard "\"(“‘-./_\u{FFFC}".contains(before) else { return false }
+        return !"./".contains(before) || CurrentWordExtractor.endsInJoinedWords(textBefore)
     }
 
     /// The end of `text` the model reads: all of it, or from the first sentence start after a cut

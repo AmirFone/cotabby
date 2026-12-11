@@ -648,10 +648,11 @@ nonisolated enum NextWordPredictor {
                 joinsAfterDot = before == "."
             }
         } else if let last = body.last, !last.isWhitespace {
-            // Right after a slash or a hyphen the next word is suggested as after a space. After a
-            // dot it is not: that dot is nearly always the end of a sentence, a space away from
-            // the next word.
-            guard opensTheNextWord(last, in: text) else { return nil }
+            // Right after a mark that joins words or opens a quote or bracket, the next word is
+            // suggested as after a space. A dot there is read as a join, like the dot in
+            // `users.na`: the word before it is the context (`name.` offers what follows `name`).
+            guard CurrentWordExtractor.opensTheNextWord(last, in: text) else { return nil }
+            joinsAfterDot = last == "."
         }
         if joinsAfterDot, let dot = body.indices.last {
             // The dot inside `users.na` is not the end of a sentence: the words before it are still
@@ -681,15 +682,6 @@ nonisolated enum NextWordPredictor {
             }
         }
         return Array(contextTokens(of: sentence).suffix(maximumContext))
-    }
-
-    /// Whether the next word is suggested right after `mark`, the last character of `text`, with
-    /// no space typed yet: after a slash or a hyphen that joins plain words (`read/`, `follow-`),
-    /// and after a long dash typed against a word, which is followed by the next clause. Not
-    /// after a dash that follows a number (`5–`), which is a range.
-    private static func opensTheNextWord(_ mark: Character, in text: String) -> Bool {
-        if CurrentWordExtractor.longDashes.contains(mark) { return text.dropLast().last?.isLetter == true }
-        return "/-_".contains(mark) && CurrentWordExtractor.endsInJoinedWords(text)
     }
 
     /// Where the sentence the caret is in begins: after the last `.`, `!`, `?` or line break that

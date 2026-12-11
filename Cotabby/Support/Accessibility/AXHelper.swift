@@ -72,7 +72,10 @@ enum AXHelper {
     /// every app exposes the same Accessibility surface.
     static func attributeNames(on element: AXUIElement) -> [String] {
         var names: CFArray?
-        let result = AXUIElementCopyAttributeNames(element, &names)
+        // Counted like every other read: this is the first question a capture asks of the
+        // field, and an app that misses it leaves a field with "no attributes", which reads
+        // downstream as a field that cannot be used, not as a question left unanswered.
+        let result = noting(AXUIElementCopyAttributeNames(element, &names))
         guard result == .success, let names else {
             return []
         }
@@ -84,7 +87,7 @@ enum AXHelper {
     /// Parameterized attributes are queries such as "bounds for this text range".
     static func parameterizedAttributeNames(on element: AXUIElement) -> [String] {
         var names: CFArray?
-        let result = AXUIElementCopyParameterizedAttributeNames(element, &names)
+        let result = noting(AXUIElementCopyParameterizedAttributeNames(element, &names))
         guard result == .success, let names else {
             return []
         }
@@ -580,9 +583,9 @@ enum AXHelper {
     /// this overload directly from the listen-only pointer event callback.
     static func element(atAccessibilityPoint point: CGPoint) -> AXUIElement? {
         var element: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(
+        guard noting(AXUIElementCopyElementAtPosition(
             systemWideElement(), Float(point.x), Float(point.y), &element
-        ) == .success else {
+        )) == .success else {
             return nil
         }
         return element

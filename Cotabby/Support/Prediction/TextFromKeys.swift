@@ -99,13 +99,31 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// typed into between the two, and the read then looked like a caret in the middle of a
     /// word, where the strip offers nothing: it came down while the writer was typing, and Tab
     /// went to the app.
-    func isCaretBehindItsText(before: String, after: String) -> Bool {
-        guard let text, !after.isEmpty else { return false }
+    ///
+    /// `textNow` is for a key that is being heard at this moment and is not in `text` yet: the
+    /// app can have the key, and the read can show its letter, before Cotabby's own turn to
+    /// hear it comes (its main thread was inside that very read). Judged against the text
+    /// without that key, the letter was "a letter after the caret" and the strip came down
+    /// one key before Tab.
+    ///
+    /// The text of such a read can itself be old: a host that publishes a key 150 ms late
+    /// answers with `re` while the keys have left `rep`, and with the caret from before both
+    /// letters. That is still this kind of read, when the letters after the caret make up a
+    /// state the keys passed through *after* the state the caret is from. The order matters:
+    /// after `wro` typed in front of `old` and its `o` deleted again, `wr` followed by `old`
+    /// is the field as it stands, and the caret is where it says.
+    func isCaretBehindItsText(before: String, after: String, textNow: String? = nil) -> Bool {
+        guard let text = textNow ?? text, !after.isEmpty else { return false }
         let now = Self.end(of: text)
+        // A caret at the text as it is now is not from before anything.
+        guard Self.end(of: before) != now else { return false }
+        let caretState = earlier.lastIndex(of: Self.end(of: before))
         var joined = before
         for character in after.prefix(Self.mostKeysDuringOneRead) {
             joined.append(character)
-            if Self.end(of: joined) == now { return true }
+            let end = Self.end(of: joined)
+            if end == now { return true }
+            if let caretState, let textState = earlier.lastIndex(of: end), textState > caretState { return true }
         }
         return false
     }

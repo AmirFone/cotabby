@@ -76,11 +76,33 @@ final class NextWordPredictorTests: XCTestCase {
         XCTAssertEqual(afterDot?.prefix, "t")
     }
 
-    func test_rightAfterASlashOrHyphen_theNextWordIsSuggested_butNotAfterADot() {
-        // A dot with nothing after it is nearly always the end of a sentence, one space short.
-        XCTAssertEqual(NextWordPredictor.predict(textBefore: "I want/", sources: sources())?.words.first, "to")
-        XCTAssertEqual(NextWordPredictor.predict(textBefore: "I want-", sources: sources())?.words.first, "to")
-        XCTAssertNil(NextWordPredictor.predict(textBefore: "I want.", sources: sources()))
+    func test_rightAfterAJoiningMark_theNextWordIsSuggested_fromTheWordBeforeIt() {
+        // #given a slash, a hyphen, an underscore and a dot typed against a word, nothing after
+        for mark in ["/", "-", "_", "."] {
+            // #when the strip is asked
+            let prediction = NextWordPredictor.predict(textBefore: "I want" + mark, sources: sources())
+
+            // #then the word before the mark is the context, as after a space, with no capital
+            XCTAssertEqual(prediction?.words.first, "to", mark)
+            XCTAssertEqual(prediction?.prefix, "", mark)
+        }
+    }
+
+    func test_rightAfterAnOpeningQuoteOrBracket_theNextWordIsSuggested() {
+        // #given an opening bracket and an opening quote after a space
+        for mark in ["(", "\"", "\u{201C}"] {
+            XCTAssertEqual(NextWordPredictor.predict(textBefore: "I want " + mark, sources: sources())?.words.first, "to", mark)
+        }
+        // A quote or bracket against a word closes, or is code: nothing is offered there.
+        XCTAssertNil(NextWordPredictor.predict(textBefore: "I want\"", sources: sources()))
+        XCTAssertNil(NextWordPredictor.predict(textBefore: "I want(", sources: sources()))
+    }
+
+    func test_dotThatIsNotAJoin_offersNothing() {
+        // A web address, a file name, a number, dots that trail off, a comma.
+        for text in ["see example.com.", "open notes.txt.", "it was 3.", "I want..", "I want,"] {
+            XCTAssertNil(NextWordPredictor.predict(textBefore: text, sources: sources()), text)
+        }
     }
 
     func test_wordStartedRightAfterALongDash_isCompleted() {

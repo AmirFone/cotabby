@@ -18,6 +18,43 @@ final class UnansweredReadGraceTests: XCTestCase {
         XCTAssertTrue(keeps)
     }
 
+    func test_anotherElementAnsweringForTheField_afterAnUnansweredRead_isNotBelieved() {
+        // #given a field read at 1 s
+        var grace = UnansweredReadGrace()
+        grace.noteFieldSeen(at: 1_000 * millisecond)
+
+        // #when the next capture leaves a read unanswered and finds another element under the same focus
+        let believes = grace.believesField(leftUnanswered: true, isSameFocus: true, isSameElement: false, at: 1_080 * millisecond)
+
+        // #then that element is not taken for the field
+        XCTAssertFalse(believes)
+    }
+
+    func test_fieldReadInFull_orUnderANewFocus_orTheSameElement_isBelieved() {
+        // #given a field read at 1 s
+        var grace = UnansweredReadGrace()
+        grace.noteFieldSeen(at: 1_000 * millisecond)
+        let now = 1_080 * millisecond
+
+        // #then each of these is a read to believe: every question answered, focus that moved,
+        // and the same element as before
+        XCTAssertTrue(grace.believesField(leftUnanswered: false, isSameFocus: true, isSameElement: false, at: now))
+        XCTAssertTrue(grace.believesField(leftUnanswered: true, isSameFocus: false, isSameElement: false, at: now))
+        XCTAssertTrue(grace.believesField(leftUnanswered: true, isSameFocus: true, isSameElement: true, at: now))
+    }
+
+    func test_elementThatKeepsAnsweringForTheField_isBelievedAfterTheLongestWait() {
+        // #given a field read at 1 s, and no believed read since
+        var grace = UnansweredReadGrace()
+        grace.noteFieldSeen(at: 1_000 * millisecond)
+
+        // #when another element still answers 1.3 s later
+        let believes = grace.believesField(leftUnanswered: true, isSameFocus: true, isSameElement: false, at: 2_300 * millisecond)
+
+        // #then it is the field: the app really did change what has focus
+        XCTAssertTrue(believes)
+    }
+
     func test_answerThatSaysNoField_isBelievedAtOnce() {
         // #given a field read at 1 s
         var grace = UnansweredReadGrace()

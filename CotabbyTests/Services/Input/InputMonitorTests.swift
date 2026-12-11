@@ -136,6 +136,53 @@ final class InputMonitorTests: XCTestCase {
         }
     }
 
+    func test_nextKeyHeardBeforeTheSpacesTurn_waitsBehindTheFix_andTheFixIsStillTyped() throws {
+        try runOnMainActor {
+            // #given a fix ready in place of the space, and a consuming tap that is on
+            let (monitor, typed) = makeFixingMonitor(ready: true)
+            monitor.isConsumingTapOffOverride = { false }
+            var replayed: [CGEvent] = []
+            monitor.replayHeldKeys = { keys, _ in replayed += keys }
+            var heard: [CGKeyCode] = []
+            monitor.onEvent = { heard.append($0.keyCode); return true }
+            let space = try Self.keyDown(49, timestamp: 2_101)
+            let letter = try Self.keyDown(13, timestamp: 2_102)
+
+            // #when the observer is handed the space and the next letter before the consuming
+            // tap is handed the space, as after a main thread that was busy
+            _ = monitor.handleObserverTap(type: .keyDown, event: space)
+            _ = monitor.handleObserverTap(type: .keyDown, event: letter)
+            let spaceDelivered = monitor.handleAcceptTap(type: .keyDown, event: space)
+            let letterDelivered = monitor.handleAcceptTap(type: .keyDown, event: letter)
+
+            // #then the fix is typed in place of the space, and the letter is neither acted on
+            // nor given to the app ahead of it: it is kept for replay
+            XCTAssertNil(spaceDelivered)
+            XCTAssertEqual(typed(), 1)
+            XCTAssertNil(letterDelivered)
+            XCTAssertEqual(heard, [49])
+            XCTAssertTrue(monitor.isHoldingTyping)
+        }
+    }
+
+    func test_nextKeyWithTheConsumingTapOff_isActedOnAsBefore() throws {
+        try runOnMainActor {
+            // #given a fix ready in place of the space, and no tap that could hold a key back
+            let (monitor, _) = makeFixingMonitor(ready: true)
+            monitor.isConsumingTapOffOverride = { true }
+            var heard: [CGKeyCode] = []
+            monitor.onEvent = { heard.append($0.keyCode); return true }
+
+            // #when the space and the next letter are heard
+            _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(49, timestamp: 2_111))
+            _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(13, timestamp: 2_112))
+
+            // #then both are acted on at once: nothing would ever collect a key left waiting
+            XCTAssertEqual(heard, [49, 13])
+            XCTAssertFalse(monitor.isHoldingTyping)
+        }
+    }
+
     func test_keyWithNoFixReady_goesToTheApp() throws {
         try runOnMainActor {
             let (monitor, typed) = makeFixingMonitor(ready: false)
@@ -199,6 +246,69 @@ final class InputMonitorTests: XCTestCase {
 
             // #then only the first is reported: the app has that key, whatever the panel decided
             XCTAssertEqual(reports, 1)
+        }
+    }
+
+    func test_keyPressedBeforeTheTapCameBackOn_isReported_thoughTheTapIsOnWhenItIsHeard() throws {
+        try runOnMainActor {
+            // #given a panel that takes the key, and a tap that came back on a moment ago
+            let (monitor, _) = makeFixingMonitor(ready: false)
+            monitor.emojiCaptureKeyDecider = { _ in .consume }
+            monitor.isConsumingTapOffOverride = { false }
+            monitor.consumingTapOnSince = 5_000_000_000
+            var reports = 0
+            monitor.onClaimedKeyReachedTheApp = { reports += 1 }
+
+            // #when a key pressed before that is heard, and then one pressed after
+            _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(48, timestamp: 4_990_000_000))
+            _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(48, timestamp: 5_010_000_000))
+
+            // #then only the first is reported: it went to the app while the tap was off
+            XCTAssertEqual(reports, 1)
+        }
+    }
+
+    func test_spaceTheSwitchedOffTapIsHandedLate_isNotTakenForAFix() throws {
+        try runOnMainActor {
+            // #given a fix ready in place of the space, heard while the tap still read as on
+            var isOff = false
+            let (monitor, typed) = makeFixingMonitor(ready: true)
+            monitor.isConsumingTapOffOverride = { isOff }
+            let space = try Self.keyDown(49, timestamp: 2_201)
+            _ = monitor.handleObserverTap(type: .keyDown, event: space)
+
+            // #when macOS has switched the tap off by the time the tap is handed the space
+            isOff = true
+            let delivered = monitor.handleAcceptTap(type: .keyDown, event: space)
+
+            // #then the app has the space already: no fix is typed as if it had been kept back
+            XCTAssertNotNil(delivered)
+            XCTAssertEqual(typed(), 0)
+        }
+    }
+
+    func test_keyTheSwitchedOffTapIsHandedDuringAnEdit_isHeardOnce_andNotReplayed() throws {
+        try runOnMainActor {
+            // #given an edit of Cotabby's going out, and a consuming tap macOS has switched off
+            let (monitor, _) = makeFixingMonitor(ready: false)
+            monitor.isHoldingTyping = true
+            var isOff = false
+            monitor.isConsumingTapOffOverride = { isOff }
+            var replayed = 0
+            monitor.replayHeldKeys = { keys, _ in replayed += keys.count }
+            var heard: [CGKeyCode] = []
+            monitor.onEvent = { heard.append($0.keyCode); return true }
+            let letter = try Self.keyDown(13, timestamp: 2_202)
+
+            // #when the observer leaves the letter for the consuming tap, which gets it too late
+            _ = monitor.handleObserverTap(type: .keyDown, event: letter)
+            isOff = true
+            let delivered = monitor.handleAcceptTap(type: .keyDown, event: letter)
+
+            // #then the letter the app already typed is heard once and no copy is kept to replay
+            XCTAssertNotNil(delivered)
+            XCTAssertEqual(heard, [13])
+            XCTAssertEqual(replayed, 0)
         }
     }
 

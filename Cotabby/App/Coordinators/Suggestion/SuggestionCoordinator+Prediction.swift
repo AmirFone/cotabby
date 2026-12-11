@@ -846,6 +846,9 @@ extension SuggestionCoordinator {
             // bar that says the same, and back again at the next letter, is the flicker a
             // writer who pauses inside a word used to get on every pause.
             if let fix = Self.firstFix(in: decision), self.wordPredictionPresenter?.isOffering(fix) == true { return }
+            // Escape on the strip said "not for this word". A bar for the same word at the
+            // next pause was the thing they had just dismissed coming back in another shape.
+            if self.wordPredictionPresenter?.isSilencedForThisWord == true { return }
             _ = self.present(decision, inputs: inputs, rawContext: context, workID: self.currentWorkID)
         }
         heldSpellingBar = held
@@ -1376,9 +1379,11 @@ extension SuggestionCoordinator {
         let units = Array(livePrecedingText.utf16)
         let kept = String(decoding: units.dropLast(replacement.backspaceCount), as: UTF16.self)
         let replaced = String(decoding: units.suffix(replacement.backspaceCount), as: UTF16.self)
-        wordPredictionPresenter?.noteFixTyped(replacement.replacementText, replacing: replaced, after: kept)
         // After the keys, and before the flash below: the flash is skipped while the bar is up.
+        // Before the strip hears of the fix: it draws the next word's strip then, and closing
+        // the panels afterwards took that strip down again.
         closePanelsForAutomaticCorrection()
+        wordPredictionPresenter?.noteFixTyped(replacement.replacementText, replacing: replaced, after: kept)
         focusModel.invalidateTransientCaretCaches()
         cancelPredictionWork()
         clearSuggestion(clearDiagnostics: false)
