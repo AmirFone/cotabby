@@ -47,6 +47,50 @@ HOST=CotabbyE2EHost
 HOST_FILES="$HOME/Library/Caches/CotabbyE2E"
 KEYS="$HOST_FILES/keys.txt"
 : > "$KEYS"; : > "$KEYS.ack"
+# A run that was killed (not stopped: its exit handler never ran) leaves what it taught in the
+# writer's files: `teh` as one of their words, and "the writer undid this fix" for `teh` and
+# `becuase`. The app then rightly leaves those words alone, for the writer and for every later
+# run, whose first cases fail with nothing in the code to find. Those leftovers are taken out
+# before the snapshot is made, with the app stopped so it does not write them back. Only the
+# suite's own two slips, which nobody keeps on purpose.
+drop_leftovers_of_a_killed_run() {
+  local dir="$HOME/Library/Application Support/Cotabby"
+  grep -qs '"teh"\|"becuase"' "$dir/personal_words.json" "$dir/correction-journal.jsonl" \
+    || defaults read "$DOMAIN" cotabbyKeptWords 2>/dev/null | grep -qw 'teh\|becuase' || return 0
+  echo "INFO  a past run was cut short: its slips are taken out of the kept words"
+  pkill -f "Cotabby Dev.app/Contents/MacOS"; sleep 1.5
+  python3 -I - "$dir" "$DOMAIN" <<'PY'
+import json, os, plistlib, subprocess, sys
+slips = {"teh", "becuase"}
+folder, domain = sys.argv[1], sys.argv[2]
+words = os.path.join(folder, "personal_words.json")
+if os.path.exists(words):
+    kept = json.load(open(words))
+    if isinstance(kept, dict) and slips & set(kept):
+        json.dump({word: count for word, count in kept.items() if word not in slips}, open(words, "w"))
+journal = os.path.join(folder, "correction-journal.jsonl")
+if os.path.exists(journal):
+    lines = open(journal).read().splitlines(keepends=True)
+    def is_leftover(line):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            return False
+        return entry.get("kind") == "autoFixUndone" and entry.get("typed") in slips
+    if any(is_leftover(line) for line in lines):
+        open(journal, "w").writelines(line for line in lines if not is_leftover(line))
+exported = subprocess.run(["defaults", "export", domain, "-"], capture_output=True).stdout
+standing = plistlib.loads(exported).get("cotabbyKeptWords", []) if exported else []
+if slips & set(standing):
+    rest = [word for word in standing if word not in slips]
+    subprocess.run(["defaults", "delete", domain, "cotabbyKeptWords"])
+    if rest:
+        subprocess.run(["defaults", "write", domain, "cotabbyKeptWords", "-array"] + rest)
+PY
+  open "/Applications/Cotabby Dev.app"; sleep 2
+}
+drop_leftovers_of_a_killed_run
+
 # The test picks and keeps words like a writer would; snapshot the writer's history and restore it
 # afterwards so a test run never teaches Cotabby anything.
 SNAPSHOT=$(mktemp -t cotabby-e2e-prefs)
