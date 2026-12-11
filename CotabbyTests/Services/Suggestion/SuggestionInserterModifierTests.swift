@@ -16,7 +16,7 @@ final class SuggestionInserterModifierTests: XCTestCase {
             let inserter = SuggestionInserter(suppressionController: InputSuppressionController())
             inserter.heldModifiers = { modifier }
             var deletingEdits = 0
-            inserter.onWillPostDeletingEdit = { deletingEdits += 1 }
+            inserter.onWillPostDeletingEdit = { _ in deletingEdits += 1 }
 
             // #when a fix would be typed
             let replaced = inserter.replace(deletingUTF16Count: 3, with: "the")

@@ -371,7 +371,7 @@ final class CandidateListControllerTests: XCTestCase {
         // #given a mid-word bar
         let harness = makeHarness(precedingText: "ask Kubernets")
         var announced: [String] = []
-        harness.controller.onPickAddedSpace = { announced.append($0) }
+        harness.controller.onPickTyped = { text, addedSpace in if addedSpace { announced.append(text) } }
         harness.controller.presentChoices(harness.barOffer(typo: "Kubernets", fixes: ["Kubernetes"]))
 
         // #when the quoted slot is picked
@@ -428,7 +428,7 @@ final class CandidateListControllerTests: XCTestCase {
         // #given a listener for "the pick typed its own space" and a caret in front of a comma
         let harness = makeHarness(precedingText: "I saw my dady", trailingText: ", and left")
         var announced: [String] = []
-        harness.controller.onPickAddedSpace = { announced.append($0) }
+        harness.controller.onPickTyped = { text, addedSpace in if addedSpace { announced.append(text) } }
         harness.controller.presentChoices(harness.barOffer(typo: "dady", fixes: ["dad", "day"]))
 
         // #when the best fix is picked
@@ -439,11 +439,65 @@ final class CandidateListControllerTests: XCTestCase {
         XCTAssertEqual(announced, [])
     }
 
+    func test_pickAfterTheWritersOwnSpace_tellsTheStripTheTextItLeaves() {
+        // #given a bar answered after the word's Space, which is the usual case
+        let harness = makeHarness(precedingText: "I saw my dady ")
+        var told: [String] = []
+        var spaces: [Bool] = []
+        harness.controller.onPickTyped = { text, addedSpace in
+            told.append(text)
+            spaces.append(addedSpace)
+        }
+        harness.controller.presentChoices(harness.barOffer(typo: "dady", fixes: ["dad", "day"]))
+
+        // #when the best fix is picked
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the strip hears what the field holds now, and that the space was the writer's
+        XCTAssertEqual(told, ["I saw my dad "])
+        XCTAssertEqual(spaces, [false])
+    }
+
+    func test_pickWhileTheFieldIsBehindTheWritersSpace_countsItsBackspacesOnTheKeys() {
+        // #given a bar for a slip, a Space typed since, and an app that has not published it
+        let harness = makeHarness(precedingText: "see teh")
+        harness.controller.isBehindTheKeys = { $0 == "see teh" }
+        harness.controller.textTheKeysLeft = { _ in "see teh " }
+        harness.controller.presentChoices(harness.barOffer(typo: "teh", fixes: ["the"]))
+
+        // #when the fix is picked
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the space is deleted with the word and typed back, never `tthe `
+        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [4])
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["the "])
+    }
+
+    func test_pickWhileTheFieldIsBehindKeysThatDoNotTellTheText_typesNothing() {
+        // #given a bar for a slip, and a read that is behind keys whose effect nobody knows
+        let harness = makeHarness(precedingText: "see teh")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        harness.controller.isBehindTheKeys = { _ in true }
+        harness.controller.presentChoices(harness.barOffer(typo: "teh", fixes: ["the"]))
+
+        // #when the fix is picked, and every second look has been taken
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        latePickRunMainLoop(for: 0.4)
+
+        // #then nothing is counted against a text that may not be there, and the record says why
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+        XCTAssertEqual(notes.filter { $0.kind == "pickMiss" }.map(\.how), ["fieldBehind"])
+    }
+
     func test_midWordPickAtTheEndOfTheField_announcesTheTextItLeaves() {
         // #given a listener and a mid-word slip with an emoji earlier in the field
         let harness = makeHarness(precedingText: "👍🏽 my dady")
         var announced: [String] = []
-        harness.controller.onPickAddedSpace = { announced.append($0) }
+        harness.controller.onPickTyped = { text, addedSpace in if addedSpace { announced.append(text) } }
         harness.controller.presentChoices(harness.barOffer(typo: "dady", fixes: ["dad", "day"]))
 
         // #when the best fix is picked

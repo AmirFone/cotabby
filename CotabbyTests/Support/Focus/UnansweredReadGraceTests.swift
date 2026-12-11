@@ -123,21 +123,22 @@ final class UnansweredReadGraceTests: XCTestCase {
         var grace = UnansweredReadGrace()
         grace.noteFieldSeen(at: 1_000 * millisecond)
 
-        // #when the next capture leaves a read unanswered and shows the field without that text
-        let believes = grace.believesText(leftUnanswered: true, lostText: true, at: 1_080 * millisecond)
+        // #when the next capture leaves a read of the text unanswered and shows the field without it
+        let believes = grace.believesText(textLeftUnanswered: true, lostText: true, at: 1_080 * millisecond)
 
         // #then the text is not taken to be gone
         XCTAssertFalse(believes)
     }
 
-    func test_textGone_inACaptureAnsweredInFull_isBelieved() {
+    func test_textGone_whenEveryReadOfTheTextWasAnswered_isBelieved() {
         // #given a field read at 1 s, with text
         var grace = UnansweredReadGrace()
         grace.noteFieldSeen(at: 1_000 * millisecond)
 
-        // #then a capture with every answer is believed, and so is one with a hole that still has its text
-        XCTAssertTrue(grace.believesText(leftUnanswered: false, lostText: true, at: 1_080 * millisecond))
-        XCTAssertTrue(grace.believesText(leftUnanswered: true, lostText: false, at: 1_080 * millisecond))
+        // #then a capture whose text reads were all answered is believed (whatever else went
+        // unanswered in it), and so is one with a hole that still has its text
+        XCTAssertTrue(grace.believesText(textLeftUnanswered: false, lostText: true, at: 1_080 * millisecond))
+        XCTAssertTrue(grace.believesText(textLeftUnanswered: true, lostText: false, at: 1_080 * millisecond))
     }
 
     func test_textThatStaysGone_isBelievedAfterTheLongestWait() {
@@ -146,7 +147,7 @@ final class UnansweredReadGraceTests: XCTestCase {
         grace.noteFieldSeen(at: 1_000 * millisecond)
 
         // #when the field still reads as emptied 1.3 s later, in an app that never answers in full
-        let believes = grace.believesText(leftUnanswered: true, lostText: true, at: 2_300 * millisecond)
+        let believes = grace.believesText(textLeftUnanswered: true, lostText: true, at: 2_300 * millisecond)
 
         // #then the writer did empty it
         XCTAssertTrue(believes)

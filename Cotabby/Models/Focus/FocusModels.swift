@@ -208,6 +208,17 @@ nonisolated struct FocusedInputSnapshot: Equatable {
     /// compiling unchanged.
     let fieldPlaceholder: String?
 
+    /// False when the app left unanswered one of the reads this snapshot's text was put together
+    /// from (where the caret is, how long the text is, the characters on each side).
+    ///
+    /// The text of such a snapshot can have a hole that nothing else marks: the side of the
+    /// caret whose read failed comes back as empty. `FocusTracker` uses this to tell a field the
+    /// writer emptied from one the app was too busy to describe (`UnansweredReadGrace`). It is
+    /// about the text reads only. A capture also asks for frames, caret bounds and the window's
+    /// title, and one of those going unanswered says nothing about the text. The initializer
+    /// default keeps existing call sites compiling unchanged.
+    let textIsWhole: Bool
+
     /// Explicit initializer keeps `focusChangeSequence` immutable while preserving the old
     /// memberwise-call ergonomics for tests that do not care about focus identity.
     ///
@@ -237,7 +248,8 @@ nonisolated struct FocusedInputSnapshot: Equatable {
         focusedURLString: String? = nil,
         resolvedFieldStyle: ResolvedFieldStyle? = nil,
         windowTitle: String? = nil,
-        fieldPlaceholder: String? = nil
+        fieldPlaceholder: String? = nil,
+        textIsWhole: Bool = true
     ) {
         self.applicationName = applicationName
         self.bundleIdentifier = bundleIdentifier
@@ -262,6 +274,7 @@ nonisolated struct FocusedInputSnapshot: Equatable {
         self.resolvedFieldStyle = resolvedFieldStyle
         self.windowTitle = windowTitle
         self.fieldPlaceholder = fieldPlaceholder
+        self.textIsWhole = textIsWhole
     }
 
     var identity: FocusedInputIdentity {

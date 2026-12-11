@@ -104,6 +104,10 @@ struct FocusSnapshotResolver {
     ) -> FocusSnapshot {
         let applicationName = application.localizedName ?? "Unknown"
         let bundleIdentifier = application.bundleIdentifier ?? "unknown.bundle"
+        // Compared with the count taken when the winning candidate's text has been read
+        // (`AXFocusCandidate.unansweredAfterText`): every read up to there decides what the
+        // text is, the reads after it (frames, caret bounds, the walks for geometry) do not.
+        let unansweredAtStart = AXHelper.unansweredReadCount
         let focusedRole =
             AXHelper.stringValue(for: kAXRoleAttribute as CFString, on: focusedElement) ?? "Unknown"
         let focusedSubrole = AXHelper.stringValue(
@@ -334,7 +338,8 @@ struct FocusSnapshotResolver {
             focusedURLString: focusedURLString,
             resolvedFieldStyle: resolvedFieldStyle,
             windowTitle: capturedSurface.windowTitle,
-            fieldPlaceholder: capturedSurface.fieldPlaceholder
+            fieldPlaceholder: capturedSurface.fieldPlaceholder,
+            textIsWhole: resolvedCandidate.unansweredAfterText == unansweredAtStart
         )
 
         if resolvedCandidate.isSecure {
@@ -777,6 +782,7 @@ struct FocusSnapshotResolver {
         let selection = textSelection?.selection
         let selectionForGeometry = nativeSelection ?? markerSelection?.selection
         let textValue = textSelection?.text
+        let unansweredAfterText = AXHelper.unansweredReadCount
 
         if let markerSelection {
             let textLength = (markerSelection.text as NSString).length
@@ -878,6 +884,7 @@ struct FocusSnapshotResolver {
             role: role,
             subrole: subrole,
             textValue: textValue,
+            unansweredAfterText: unansweredAfterText,
             selection: selection,
             caretRect: caretRect,
             caretQuality: caretQuality,
@@ -1021,6 +1028,9 @@ private struct AXFocusCandidate {
     let role: String
     let subrole: String?
     let textValue: String?
+    /// `AXHelper.unansweredReadCount` right after this candidate's text was read. A capture
+    /// whose count was the same when it began had every text read answered (`textIsWhole`).
+    let unansweredAfterText: Int
     let selection: NSRange?
     let caretRect: CGRect?
     let caretQuality: CaretGeometryQuality?

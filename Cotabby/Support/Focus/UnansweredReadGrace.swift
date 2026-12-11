@@ -78,13 +78,19 @@ nonisolated struct UnansweredReadGrace: Equatable, Sendable {
     /// a strip that was on screen for a word typed a second ago found, at Tab, that "the field
     /// had changed" and typed nothing.
     ///
-    /// So a side of the caret that had text and now has none (`lostText`) is not believed in a
-    /// capture the app did not fully answer, for as long as an unanswered read is believed to be
-    /// a busy app. A field the writer really emptied in that moment is seen by the next capture,
-    /// a few milliseconds later. In an app that leaves a read unanswered in every capture it
-    /// is seen after `longestNanoseconds`, like a field that is really gone.
-    func believesText(leftUnanswered: Bool, lostText: Bool, at now: UInt64) -> Bool {
-        guard leftUnanswered, lostText, let seen = fieldLastSeenAt, now >= seen else { return true }
+    /// So a side of the caret that had text and now has none (`lostText`) is not believed when
+    /// one of the reads the text is made from went unanswered (`textLeftUnanswered`), for as
+    /// long as an unanswered read is believed to be a busy app. A field the writer really emptied
+    /// in that moment is seen by the next capture, a few milliseconds later.
+    ///
+    /// Only the text reads count. The first version of this rule doubted the text whenever any
+    /// read of the capture went unanswered, and a capture asks far more about geometry than about
+    /// text (frames, caret bounds, a walk over up to two hundred nodes). In a busy chat app one of
+    /// those is unanswered in a good share of captures, and each such capture after Return hid
+    /// the emptied field for up to `longestNanoseconds`: no strip for the first word of the next
+    /// message, and the sent line still standing for everything that waits for the field to empty.
+    func believesText(textLeftUnanswered: Bool, lostText: Bool, at now: UInt64) -> Bool {
+        guard textLeftUnanswered, lostText, let seen = fieldLastSeenAt, now >= seen else { return true }
         return now - seen >= Self.longestNanoseconds
     }
 

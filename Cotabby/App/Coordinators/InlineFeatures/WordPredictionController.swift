@@ -489,6 +489,16 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             guard let self else { return }
             self.settleOnTheField = nil
             guard self.keys.text == nil, !self.isKeyHeldDown else { return }
+            // "Old enough that a read cannot be from before it" does not hold for a snapshot
+            // the tracker kept because it did not believe its latest read (a busy app, the
+            // text back with a side missing): that snapshot can be from before the key, and
+            // the keys would start again from text the key has already changed (an arrow to
+            // the end of the line, everything selected and deleted). The wait starts over,
+            // and ends with the first read that is believed.
+            guard !self.focusModel.lastReadWasNotBelieved else {
+                self.settleOnTheFieldOnceQuiet()
+                return
+            }
             self.keysFollowTheField = true
             self.settleKeys(onQuietRead: self.focusModel.snapshot.context)
         }
@@ -592,6 +602,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             isPastedLineBehindReturn = false
             if precedingText.allSatisfy(\.isWhitespace) { keysSincePaste = nil }
         }
+        logReadThatSteppedBack(precedingText)
         lastNotedText = precedingText
         keys.settle(on: precedingText)
         // Return added a line here, it did not send one: the caret of this field when it was
@@ -625,6 +636,21 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             return
         }
         showOrAwait(Showing(prediction: prediction, caretRect: caretRect, focusChangeSequence: focusChangeSequence), for: precedingText)
+    }
+
+    /// A week of the writer's record has one word in twelve logged twice: its strip was drawn
+    /// again, for the word without its space, after a read had already shown the space. Which
+    /// path draws it cannot be told from the record. This line says when a read that is believed
+    /// is the read before it with its last characters gone, and is not what the keys left
+    /// (after a Delete it is). Counts only, never the text.
+    private func logReadThatSteppedBack(_ read: String) {
+        let last = lastNotedText
+        guard last.count > read.count, last.hasPrefix(read), let typed = keys.text, !keys.holds(read) else { return }
+        let sinceKey = lastKeyUptimeForLag.map { (DispatchTime.now().uptimeNanoseconds &- $0) / 1_000_000 }
+        let isWhole = focusModel.snapshot.context?.textIsWhole ?? true
+        let steps = "by \(last.count - read.count), keys ahead by \(typed.count - read.count)"
+        let timing = "ms since key \(sinceKey.map(String.init) ?? "none"), text whole \(isWhole)"
+        CotabbyLogger.suggestion.debug("Read stepped back: \(steps), \(timing)")
     }
 
     /// The usual case since the strip is drawn from the keys: by the time the field is read, the
@@ -1543,6 +1569,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         switch refreshIfStale() {
         case .current:
             type(word, attempt: attempt, lettersAtTheKey: lettersAtTheKey)
+        case .heldByKeys:
+            type(word, attempt: attempt, fromKeys: true, lettersAtTheKey: lettersAtTheKey)
         case .behind where appMayStillPublishTheLastKeys:
             guard bringStripUpToTheKeys() else {
                 let keysKnown = keys.text != nil
@@ -1719,6 +1747,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private enum FieldCheck {
         /// The field holds the text the strip is for.
         case current
+        /// The latest read shows less than a strip an earlier read confirmed, and the keys
+        /// still hold all of its text (`readLostTextTheKeysStillHold`).
+        case heldByKeys
         /// The field holds that text without its last few keys: the host has not published them.
         case behind
         /// Another field, other text, or text nobody can vouch for.
@@ -1791,6 +1822,14 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             // field exactly as the strip was drawn for. Reading again costs a few milliseconds
             // and only in that case.
             guard textToReplace(under: shown, fromKeys: false) == nil else { return .current }
+            // A strip drawn after a pick has its own rule for a read that is behind
+            // (`textToReplace`), and its text never came from a read. Anything else under it
+            // is a missed pick, as it always was.
+            guard !shown.followsPick else { return .current }
+            if readLostTextTheKeysStillHold(under: shown) {
+                CotabbyLogger.suggestion.debug("Pick: the last read lost text the keys still hold; typing from the keys")
+                return .heldByKeys
+            }
             CotabbyLogger.suggestion.debug("Pick: the last read does not show the strip's text; reading the field again")
         }
         focusModel.refreshNow()
@@ -1822,6 +1861,27 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             for: context.precedingText
         )
         return .current
+    }
+
+    /// Whether the latest read is one the app answered in part, which shows less than the
+    /// strip's text (nothing, or only its beginning), while the keys still hold all of it.
+    ///
+    /// The strip is one a read confirmed, so the field did show this text. The keys still hold
+    /// it, so the writer has pressed nothing since that changes text: a letter or a Delete
+    /// changes what the keys hold, and a click, an arrow or a shortcut makes it unknown. And the
+    /// read says of itself that a text read went unanswered (`textIsWhole`). Reading again is
+    /// no answer in the app where this happens: after a slow read the tracker rests
+    /// (`FieldReadPacing`) and answers with the same snapshot, the second look comes a third of
+    /// a second later, and a writer who has typed on by then has lost the pick. The keys are
+    /// the better witness.
+    ///
+    /// A shorter read with every answer is not taken this way. It is what a caret moved back
+    /// by something Cotabby did not see looks like, and a word typed there from the keys would
+    /// land in the middle of the line.
+    private func readLostTextTheKeysStillHold(under shown: Showing) -> Bool {
+        guard let context = focusModel.snapshot.context, !context.isSecure, !context.textIsWhole,
+              context.focusChangeSequence == shown.focusChangeSequence, keys.text == shownText else { return false }
+        return shownText.hasPrefix(context.precedingText)
     }
 
     // MARK: - Commit
@@ -1972,14 +2032,22 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// and after `say hello ` it must stay behind the space.
     static let closingPunctuation: Set<Character> = [".", ",", "!", "?", ";", ":", ")", "]", "}", "”"]
 
-    /// Another panel (the spelling bar) typed a word and its space; treat the next key like one after
-    /// a strip pick.
-    func notePickAddedSpace(expectedText: String) {
+    /// Another panel (the spelling bar) typed a word over the one in the field. When it typed
+    /// the word's space too, the next key is treated like one after a strip pick.
+    func notePickTyped(expectedText: String, addedSpace: Bool) {
         guard !expectedText.isEmpty else { return }
-        pickedText = expectedText
+        if addedSpace { pickedText = expectedText }
         // That panel took the key that picked, so `observe` never saw it; the field has moved on
         // from the last settled read all the same.
         keys.jump(to: expectedText)
+    }
+
+    /// The text the writer's keys left, for another panel's pick whose read of the field is
+    /// behind them (`isBehindTheKeys`). Nil when the keys do not tell the text, or when the read
+    /// is not one they passed through: then nobody can say what the field holds. Changes nothing.
+    func textTheKeysLeft(behind read: String) -> String? {
+        guard let text = keys.text, keys.isEarlierState(read) else { return nil }
+        return text
     }
 
     /// A closing mark on its way against a picked word (`movePickSpace`).
@@ -2286,6 +2354,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
         showing = next
         redraw()
+        if let typed = keys.text, typed.count > text.count, typed.hasPrefix(text) {
+            // See `logReadThatSteppedBack`: the other way a finished word's strip can come back.
+            CotabbyLogger.suggestion.debug(
+                "Strip drawn for a text the keys are past: by \(typed.count - text.count), drawn ahead \(next.isStale)"
+            )
+        }
         // For the on-screen suite, whose key checks need the words that are on the strip: since the
         // strip learns the writer, a tool without that history no longer predicts them. Trace
         // level, so the line is only built under `-cotabby-debug`.

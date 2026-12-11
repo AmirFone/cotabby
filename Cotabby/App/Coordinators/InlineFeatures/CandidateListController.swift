@@ -92,9 +92,22 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
     var onDismissedByEscape: (() -> Void)?
     /// Records picks and kept words for tuning (see `CorrectionJournal`). Nil in tests.
     var journal: CorrectionJournal?
-    /// Told the field's expected text when a pick typed the word's space itself, so the word strip can
-    /// keep a following period or Space from fighting it.
-    var onPickAddedSpace: ((_ expectedText: String) -> Void)?
+    /// Told the text a pick leaves before the caret, and whether the pick typed the word's space
+    /// itself. The word strip keeps its record of the keys in step with it (the pick's own keys
+    /// are hidden from it), and after a typed space keeps a following period or Space from
+    /// fighting it.
+    ///
+    /// It used to be told only when the pick typed a space. A bar answered after the word's own
+    /// Space (the usual case) types none, so the strip's record still held the slip while the
+    /// field held the fix: the next word was not checked from the keys, and a letter typed
+    /// before the next read was dropped from the record when that read settled it.
+    var onPickTyped: ((_ expectedText: String, _ addedSpace: Bool) -> Void)?
+    /// Whether a read of the field lacks keys the writer has typed since (the strip's view,
+    /// `WordPredictionController.isBehindTheKeys`). Default: every read is current.
+    var isBehindTheKeys: (_ read: String) -> Bool = { _ in false }
+    /// The text those keys left, or nil when they do not tell it
+    /// (`WordPredictionController.textTheKeysLeft(behind:)`).
+    var textTheKeysLeft: (_ read: String) -> String? = { _ in nil }
     /// A pick from the bar that typed nothing, for the training record (`pickMiss`, like the
     /// word strip's).
     var onNote: ((TrainingNote) -> Void)?
@@ -449,8 +462,38 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
         }
     }
 
+    /// The text before the caret a spelling pick counts its Backspaces on, or nil when nobody
+    /// can say what it is.
+    ///
+    /// The bar stays up while the writer types on, and an app that publishes a key 30 to 400 ms
+    /// late still reads as the word without the Space typed after it. A plan made from that read
+    /// deletes one character too few from the wrong end: three Backspaces for `teh` take the
+    /// space and two letters, and `the ` typed after the `t` that is left gives `tthe `. So a
+    /// read that is behind the keys is not planned against. The keys say what the field will
+    /// hold, and the pick's Backspaces queue behind them, as the word strip's own pick does.
+    private func textToPlanAgainst() -> String? {
+        let read = focusModel.snapshot.context?.precedingText ?? ""
+        guard isBehindTheKeys(read) else { return read }
+        return textTheKeysLeft(read)
+    }
+
     private func type(choice: String, from offer: CandidateOffer, pickedRunnerUp: Bool, attempt: Int = 0) {
-        let precedingText = focusModel.snapshot.context?.precedingText ?? ""
+        if case .continuation = offer.source {
+            // With Option still down (a digit pick, held past the wait for its release) the
+            // letters would be typed as Option symbols. Nothing typed, the alternates gone: the
+            // writer sees that and picks again.
+            guard !ModifierRelease.isChangingTypedText, inserter.insert(choice) else { return }
+            if pickedRunnerUp {
+                qualityMetricsStore.recordAlternatePicked()
+            }
+            focusModel.refreshNow()
+            onCommitted?()
+            return
+        }
+        guard let precedingText = textToPlanAgainst() else {
+            typeAgainOrGiveUp(choice: choice, from: offer, pickedRunnerUp: pickedRunnerUp, attempt: attempt, miss: "fieldBehind")
+            return
+        }
         switch offer.source {
         case .spelling(let typo) where choice == typo:
             keep(typo: typo, offer: offer, precedingText: precedingText)
@@ -479,22 +522,14 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
                 typeAgainOrGiveUp(choice: choice, from: offer, pickedRunnerUp: pickedRunnerUp, attempt: attempt, miss: "notTyped")
                 return
             }
-            if addsSpace {
-                // The planner only plans runs that take one Backspace per character, so dropping
-                // that many characters gives the text the keys leave behind.
-                onPickAddedSpace?(String(precedingText.dropLast(plan.backspaceCount)) + text)
-            }
+            // The planner only plans runs that take one Backspace per character, so dropping
+            // that many characters gives the text the keys leave behind.
+            onPickTyped?(String(precedingText.dropLast(plan.backspaceCount)) + text, addsSpace)
             correctionMemory.recordAccepted(typo: typo, replacement: choice)
             qualityMetricsStore.recordCorrectionAccepted(fromList: true)
             journal?.record(.picked, typed: typo, final: choice, before: Self.textBefore(typo, in: precedingText))
         case .continuation:
-            // With Option still down (a digit pick, held past the wait for its release) the
-            // letters would be typed as Option symbols. Nothing typed, the alternates gone: the
-            // writer sees that and picks again.
-            guard !ModifierRelease.isChangingTypedText, inserter.insert(choice) else { return }
-            if pickedRunnerUp {
-                qualityMetricsStore.recordAlternatePicked()
-            }
+            return
         }
         focusModel.refreshNow()
         onCommitted?()
@@ -518,7 +553,7 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
         if precedingText.hasSuffix(typo), nothingFollowsTheCaret, inserter.insert(" ") {
             // Like the space a pick types: the Space the writer presses next out of habit is
             // then not a second one.
-            onPickAddedSpace?(precedingText + " ")
+            onPickTyped?(precedingText + " ", true)
         }
         focusModel.refreshNow()
         onCommitted?()

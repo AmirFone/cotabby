@@ -34,6 +34,66 @@ final class InputMonitorTests: XCTestCase {
         }
     }
 
+    func test_holdLastsUntilTheEditsOwnKeysHaveComeThroughTheTap() throws {
+        try runOnMainActor {
+            // #given a fix of two keys is being typed, and the writer's next key is held behind it
+            let monitor = makeMonitor()
+            monitor.isConsumingTapOffOverride = { false }
+            var replayed: [CGEvent] = []
+            monitor.replayHeldKeys = { keys, done in replayed += keys; done() }
+            monitor.holdTypingWhileEditsDrain(ownKeyDowns: 2)
+            let key = try Self.keyDown(34, timestamp: 3_001)
+            _ = monitor.handleObserverTap(type: .keyDown, event: key)
+            XCTAssertNil(monitor.handleAcceptTap(type: .keyDown, event: key))
+
+            // #when only the first of the fix's keys has come through, long after posting both
+            // was expected to be over (the posting queue ran late)
+            _ = monitor.handleAcceptTap(type: .keyDown, event: try Self.ownKeyDown(timestamp: 3_002))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+
+            // #then the writer's key is still held: let go now it would land inside the fix
+            XCTAssertTrue(monitor.isHoldingTyping)
+            XCTAssertTrue(replayed.isEmpty)
+
+            // #when the last key of the fix comes through
+            _ = monitor.handleAcceptTap(type: .keyDown, event: try Self.ownKeyDown(timestamp: 3_003))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+
+            // #then the held key is typed after it and the hold is over
+            XCTAssertEqual(replayed.count, 1)
+            XCTAssertFalse(monitor.isHoldingTyping)
+        }
+    }
+
+    func test_holdWithTheConsumingTapOff_doesNotWaitForKeysItWouldNeverSee() throws {
+        try runOnMainActor {
+            // #given no tap that could see Cotabby's keys go past
+            let monitor = makeMonitor()
+            monitor.isConsumingTapOffOverride = { true }
+
+            // #when an edit of three keys starts a hold
+            monitor.holdTypingWhileEditsDrain(ownKeyDowns: 3)
+
+            // #then none of them is waited for: the hold ends on the poster's clock alone
+            XCTAssertEqual(monitor.ownKeyDownsStillToPass, 0)
+        }
+    }
+
+    func test_tapSwitchedOffBySystem_stopsWaitingForTheEditsKeys() throws {
+        try runOnMainActor {
+            // #given a hold waiting for two of Cotabby's keys
+            let monitor = makeMonitor()
+            monitor.isConsumingTapOffOverride = { false }
+            monitor.holdTypingWhileEditsDrain(ownKeyDowns: 2)
+
+            // #when macOS switches the tap off (keys go past it unseen meanwhile)
+            _ = monitor.handleAcceptTap(type: .tapDisabledByTimeout, event: try Self.keyDown(0, timestamp: 3_010))
+
+            // #then the hold no longer waits for keys it cannot count
+            XCTAssertEqual(monitor.ownKeyDownsStillToPass, 0)
+        }
+    }
+
     func test_replayedKey_isActedOnAndDelivered() throws {
         try runOnMainActor {
             // #given a key that was held and is now coming through again, while a hold is still on
@@ -505,6 +565,13 @@ final class InputMonitorTests: XCTestCase {
     private static func keyDown(_ keyCode: CGKeyCode, timestamp: UInt64) throws -> CGEvent {
         let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true))
         event.timestamp = timestamp
+        return event
+    }
+
+    /// A key-down carrying the marker every key Cotabby posts carries.
+    private static func ownKeyDown(timestamp: UInt64) throws -> CGEvent {
+        let event = try keyDown(51, timestamp: timestamp)
+        event.setIntegerValueField(.eventSourceUserData, value: InputSuppressionController.syntheticEventUserData)
         return event
     }
 

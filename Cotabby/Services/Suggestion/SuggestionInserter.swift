@@ -23,10 +23,12 @@ final class SuggestionInserter {
     /// the accept silently fails. Defaults to "no IME" so tests and previews need no wiring.
     var isComposingIMEActiveProvider: @MainActor () -> Bool = { false }
 
-    /// Called just before an edit that deletes text is posted. Wired to
-    /// `InputMonitor.holdTypingWhileEditsDrain` in `CotabbyAppEnvironment`, so a key the writer
-    /// presses while the backspaces are going out cannot land between them.
-    var onWillPostDeletingEdit: (@MainActor () -> Void)?
+    /// Called just before an edit that deletes text is posted, with the number of key-downs the
+    /// edit is made of. Wired to `InputMonitor.holdTypingWhileEditsDrain` in
+    /// `CotabbyAppEnvironment`, so a key the writer presses while the backspaces are going out
+    /// cannot land between them. The count lets the monitor hold typing until it has seen every
+    /// one of those keys go past, instead of for as long as posting them was expected to take.
+    var onWillPostDeletingEdit: (@MainActor (_ ownKeyDowns: Int) -> Void)?
 
     /// In-flight state for the opt-in paste path. The user's real clipboard is snapshotted once and
     /// restored after the paste lands. While a restore is pending, a second paste must NOT re-snapshot
@@ -223,7 +225,7 @@ final class SuggestionInserter {
         }
         suppressionController.registerSyntheticInsertion(expectedKeyDownCount: plan.totalKeyDownCount)
         if plan.backspaceCount > 0 {
-            onWillPostDeletingEdit?()
+            onWillPostDeletingEdit?(plan.totalKeyDownCount)
         }
         SyntheticEventPoster.post(events)
 
@@ -447,11 +449,14 @@ nonisolated enum SyntheticEventPoster {
 
     private static let queue = DispatchQueue(label: "com.cotabby.synthetic-events", qos: .userInteractive)
     private static let lock = NSLock()
-    /// Guarded by `lock`: when the last queued key will have been posted.
-    /// Starts at zero, "long ago", and not at the moment this is first asked: nothing has been
+    /// Guarded by `lock`: when the last queued key will have been posted, and whether a batch is
+    /// still with the queue (see `SyntheticKeyDrainClock` for why an estimate alone is not enough).
+    /// Starts at "long ago", and not at the moment this is first asked: nothing has been
     /// posted yet then, and a first question answered with "keys were posted just now" made the
     /// first edit after launch wait a tenth of a second for keys that never existed.
-    nonisolated(unsafe) private static var drainedAt = DispatchTime(uptimeNanoseconds: 0)
+    nonisolated(unsafe) private static var clock = SyntheticKeyDrainClock()
+    private static var gapNanoseconds: UInt64 { UInt64(gapAfterKeyUpMicroseconds) * 1_000 }
+    private static var now: UInt64 { DispatchTime.now().uptimeNanoseconds }
 
     private struct Batch: @unchecked Sendable {
         let events: [CGEvent]
@@ -464,39 +469,37 @@ nonisolated enum SyntheticEventPoster {
     /// Reading the field before then sees a half-applied edit; starting another deleting edit then
     /// would count backspaces against the wrong text.
     static var secondsUntilSettled: TimeInterval {
-        let remaining = lock.withLock {
-            Double(drainedAt.uptimeNanoseconds) / 1_000_000_000 + settleSeconds
-                - Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000
+        let (untilDrained, sinceDrained) = lock.withLock {
+            let now = Self.now
+            return (
+                clock.nanosecondsUntilDrained(at: now, whilePostingAtLeast: gapNanoseconds),
+                clock.nanosecondsSinceDrained(at: now)
+            )
         }
-        return max(0, remaining)
+        guard untilDrained == 0 else { return Double(untilDrained) / 1_000_000_000 + settleSeconds }
+        return max(0, settleSeconds - Double(sinceDrained) / 1_000_000_000)
     }
 
     /// Seconds until every queued key has been posted. Anything that would disturb key delivery
     /// (tearing down an event tap the keys pass through) must wait at least this long.
     static var secondsUntilDrained: TimeInterval {
-        lock.withLock {
-            let now = DispatchTime.now().uptimeNanoseconds
-            return drainedAt.uptimeNanoseconds > now ? Double(drainedAt.uptimeNanoseconds - now) / 1_000_000_000 : 0
+        let remaining = lock.withLock {
+            clock.nanosecondsUntilDrained(at: now, whilePostingAtLeast: gapNanoseconds)
         }
+        return Double(remaining) / 1_000_000_000
     }
 
     /// Seconds since Cotabby's last queued key was posted (0 while keys are still going out), so
     /// learning code can tell the writer's own edits from the app's.
     static var secondsSinceDrained: TimeInterval {
-        lock.withLock {
-            let now = DispatchTime.now().uptimeNanoseconds
-            return now > drainedAt.uptimeNanoseconds ? Double(now - drainedAt.uptimeNanoseconds) / 1_000_000_000 : 0
-        }
+        Double(lock.withLock { clock.nanosecondsSinceDrained(at: now) }) / 1_000_000_000
     }
 
     /// `events` alternate key-down / key-up; the pause follows each key-up.
     static func post(_ events: [CGEvent]) {
         let batch = Batch(events: events)
         let duration = UInt64(events.count / 2) * UInt64(gapAfterKeyUpMicroseconds) * 1_000
-        lock.withLock {
-            let start = max(drainedAt.uptimeNanoseconds, DispatchTime.now().uptimeNanoseconds)
-            drainedAt = DispatchTime(uptimeNanoseconds: start + duration)
-        }
+        lock.withLock { clock.willPost(lastingNanoseconds: duration, at: now) }
         queue.async {
             for (index, event) in batch.events.enumerated() {
                 event.post(tap: .cghidEventTap)
@@ -504,6 +507,9 @@ nonisolated enum SyntheticEventPoster {
                     usleep(gapAfterKeyUpMicroseconds)
                 }
             }
+            // Reported from the queue itself: only here is it known that the keys are out. The
+            // queue may have started late or slept long, and the estimate cannot know.
+            lock.withLock { clock.didPost(at: now) }
         }
     }
 }

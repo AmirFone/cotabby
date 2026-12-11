@@ -115,4 +115,8 @@ extension FocusTrackingModel: SuggestionFocusProviding {
     var fieldKeptThroughUnansweredReadCount: Int {
         tracker.fieldKeptThroughUnansweredReadCount
     }
+
+    var lastReadWasNotBelieved: Bool {
+        tracker.lastReadWasNotBelieved
+    }
 }

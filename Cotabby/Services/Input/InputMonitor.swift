@@ -200,6 +200,16 @@ final class InputMonitor {
     private var heldKeyDowns: [CGEvent] = []
     private var isReplayingHeldKeys = false
     private var holdStartedUptime: TimeInterval = 0
+    /// Key-downs of the edit the hold is for that have not come through the consuming tap yet.
+    ///
+    /// The hold used to end when posting the edit was expected to be over (so many keys, so many
+    /// milliseconds). That is a guess about another queue, and about the path from there to this
+    /// tap. When the guess was early, the hold ended with the edit's later keys still on their
+    /// way: the writer's next key was let through and reached the app between two Backspaces of
+    /// a fix. Keys reach a tap in the order they will reach the app, so the one exact sign that
+    /// the edit is ahead of everything the writer types next is that its last key has been here.
+    /// Counted only while the consuming tap can see keys at all; the overdue release clears it.
+    private(set) var ownKeyDownsStillToPass = 0
     /// One note per hold: an overdue hold with keys to replay comes through its release twice.
     private var didNoteOverdueHold = false
     /// The two taps see the same key-down in separate callbacks, and the hold can start or end
@@ -399,13 +409,22 @@ final class InputMonitor {
     /// out, the writer's key-downs are collected by the active tap and replayed right after, in the
     /// order they were pressed. The active tap is installed for exactly that long, the same narrow
     /// way it is for a visible suggestion.
-    func holdTypingWhileEditsDrain() {
+    ///
+    /// `ownKeyDowns` is how many key-downs that edit is made of, when the caller knows: the hold
+    /// then lasts until the consuming tap has seen that many of Cotabby's keys go past (see
+    /// `ownKeyDownsStillToPass`). With a tap that is off or missing none would ever be seen, so
+    /// none are waited for and the hold ends on the poster's clock as before.
+    func holdTypingWhileEditsDrain(ownKeyDowns: Int = 0) {
         guard permissionProvider() else { return }
         if !isHoldingTyping {
             isHoldingTyping = true
             didNoteOverdueHold = false
             holdStartedUptime = ProcessInfo.processInfo.systemUptime
+            ownKeyDownsStillToPass = 0
             updateAcceptTapState()
+        }
+        if ownKeyDowns > 0, !isConsumingTapOff {
+            ownKeyDownsStillToPass += ownKeyDowns
         }
         // One turn later the edit has been queued, so its length is known.
         DispatchQueue.main.async { [weak self] in self?.scheduleHoldRelease() }
@@ -423,10 +442,17 @@ final class InputMonitor {
     private func releaseHeldTypingIfDrained() {
         guard isHoldingTyping, !isReplayingHeldKeys else { return }
         let isOverdue = ProcessInfo.processInfo.systemUptime - holdStartedUptime > Self.maximumHoldSeconds
-        // Also wait for any key the observer left for the active tap that has not arrived there yet.
-        guard isOverdue || (SyntheticEventPoster.secondsUntilDrained == 0 && keyDownsLeftForHolding.isEmpty) else {
+        // Also wait for any key the observer left for the active tap that has not arrived there yet,
+        // and for the edit's own keys to have come through that tap: until the last of them has,
+        // a key of the writer's that is let go can still land in the middle of the edit.
+        let ownKeysAreOut = SyntheticEventPoster.secondsUntilDrained == 0 && ownKeyDownsStillToPass == 0
+        guard isOverdue || (ownKeysAreOut && keyDownsLeftForHolding.isEmpty) else {
             scheduleHoldRelease()
             return
+        }
+        if isOverdue, ownKeyDownsStillToPass > 0 {
+            CotabbyLogger.app.debug("Typing hold ended overdue with \(ownKeyDownsStillToPass) of Cotabby's keys not seen")
+            ownKeyDownsStillToPass = 0
         }
         // The hold ran its whole length: for all of it the writer's keys were collected and
         // nothing they typed appeared. One known way there is a key the observer left for the
@@ -965,6 +991,9 @@ final class InputMonitor {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             CotabbyLogger.app.warning("Accept tap was disabled by system, re-enabling")
             onTapDisabled?(type == .tapDisabledByTimeout ? "timeout" : "userInput")
+            // While it was off, keys went past unseen, Cotabby's own among them: a hold must not
+            // go on waiting for keys that will never be counted here.
+            ownKeyDownsStillToPass = 0
             if let acceptTap {
                 CGEvent.tapEnable(tap: acceptTap, enable: true)
                 consumingTapOnSince = DispatchTime.now().uptimeNanoseconds
@@ -977,7 +1006,7 @@ final class InputMonitor {
             // accept key bound to keyCode 0 (the inserter's placeholder virtualKey) would make the tap
             // swallow our own inserted text. Pass synthetic events straight through.
             if suppressionController.isSynthetic(event) {
-                return Unmanaged.passUnretained(event)
+                return letOwnKeyThrough(event)
             }
 
             // A later key is here and the key a fix was ready for never came through this tap
@@ -1010,6 +1039,13 @@ final class InputMonitor {
         default:
             return Unmanaged.passUnretained(event)
         }
+    }
+
+    /// One of Cotabby's own keys at the consuming tap: passed on untouched, and counted off for a
+    /// hold that is waiting to see the whole edit go past (`ownKeyDownsStillToPass`).
+    private func letOwnKeyThrough(_ event: CGEvent) -> Unmanaged<CGEvent>? {
+        if ownKeyDownsStillToPass > 0 { ownKeyDownsStillToPass -= 1 }
+        return Unmanaged.passUnretained(event)
     }
 
     /// Whether a key-down the app's handlers have heard is kept from the host: a panel took it,

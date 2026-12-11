@@ -76,6 +76,11 @@ final class FocusTracker {
     /// busy to answer, on the writer's own Mac.
     private(set) var fieldKeptThroughUnansweredReadCount = 0
 
+    /// True while the published snapshot is older than the latest capture, because that capture
+    /// was not believed (`UnansweredReadGrace`). The snapshot may then be from before the
+    /// writer's last key, however long ago that key was.
+    private(set) var lastReadWasNotBelieved = false
+
     /// True while a request for a read is answered with the snapshot already published.
     var isRestingAfterSlowRead: Bool {
         pacing.isResting(at: DispatchTime.now().uptimeNanoseconds)
@@ -264,6 +269,7 @@ final class FocusTracker {
                 lastFocusedInputSignature = fieldBefore.signature
                 focusChangeSequence = fieldBefore.sequence
                 fieldKeptThroughUnansweredReadCount &+= 1
+                lastReadWasNotBelieved = true
                 CotabbyLogger.focus.debug("Field kept: \(doubt) while the app left a read unanswered")
                 return false
             }
@@ -277,11 +283,13 @@ final class FocusTracker {
             lastFocusedInputSignature = fieldBefore.signature
             focusChangeSequence = fieldBefore.sequence
             fieldKeptThroughUnansweredReadCount &+= 1
+            lastReadWasNotBelieved = true
             CotabbyLogger.focus.debug("Field kept: the app left a read unanswered")
             return false
         } else {
             unansweredGrace.noteFieldGone()
         }
+        lastReadWasNotBelieved = false
 
         let snapshotChanged = capture.snapshot != snapshot
         if snapshotChanged {
@@ -318,8 +326,14 @@ final class FocusTracker {
             (read.precedingText.isEmpty && !published.precedingText.isEmpty)
                 || (read.trailingText.isEmpty && !published.trailingText.isEmpty)
         )
-        if !unansweredGrace.believesText(leftUnanswered: leftUnanswered, lostText: lostText, at: now) {
+        if !unansweredGrace.believesText(textLeftUnanswered: !read.textIsWhole, lostText: lostText, at: now) {
             return "its text came back with a side missing"
+        }
+        if lostText, leftUnanswered {
+            // Believed, and worth a line: a read of something other than the text went
+            // unanswered in the capture that shows the text gone. If a Tab is ever refused
+            // right after this line, the hole was made by a read `textIsWhole` does not cover.
+            CotabbyLogger.focus.debug("Text gone from a side of the caret, believed: every text read was answered")
         }
         return nil
     }

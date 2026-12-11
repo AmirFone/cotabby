@@ -288,8 +288,8 @@ final class CotabbyAppEnvironment {
         let systemMetricsStore = SystemMetricsStore()
         let suggestionInserter = SuggestionInserter(suppressionController: suppressionController)
         // While a fix deletes and retypes text, the writer's own keys wait and are replayed after it.
-        suggestionInserter.onWillPostDeletingEdit = { [weak inputMonitor] in
-            inputMonitor?.holdTypingWhileEditsDrain()
+        suggestionInserter.onWillPostDeletingEdit = { [weak inputMonitor] ownKeyDowns in
+            inputMonitor?.holdTypingWhileEditsDrain(ownKeyDowns: ownKeyDowns)
         }
         // Commit accepted text through an IME-safe path (Accessibility / paste) while a composing IME
         // is active; a synthetic keystroke would be re-absorbed into composition and the accept would
@@ -712,8 +712,14 @@ final class CotabbyAppEnvironment {
             suggestionCoordinator?.feedWordStripAfterHeldKey()
         }
         suggestionCoordinator.wordPredictionPresenter = wordPredictionController
-        candidateListController.onPickAddedSpace = { [weak wordPredictionController] expected in
-            wordPredictionController?.notePickAddedSpace(expectedText: expected)
+        candidateListController.onPickTyped = { [weak wordPredictionController] expected, addedSpace in
+            wordPredictionController?.notePickTyped(expectedText: expected, addedSpace: addedSpace)
+        }
+        candidateListController.isBehindTheKeys = { [weak wordPredictionController] read in
+            wordPredictionController?.isBehindTheKeys(read) ?? false
+        }
+        candidateListController.textTheKeysLeft = { [weak wordPredictionController] read in
+            wordPredictionController?.textTheKeysLeft(behind: read)
         }
         suggestionCoordinator.personalPhraseModel = personalPhraseModel
         suggestionCoordinator.personalVocabulary = personalVocabulary

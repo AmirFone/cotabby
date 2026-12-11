@@ -218,7 +218,9 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
 ///   standing; `keys` what the writer had typed since; `after` the milliseconds from the edit.
 /// - `pickMiss`: the writer picked a word and nothing was typed. `how` is the reason
 ///   (`fieldChanged`, `wordGone`, `hostNeverCaughtUp`, `caretInsideWord`, `editInFlight`,
-///   `keyFollowed`, `uncountable`, `notTyped`).
+///   `keyFollowed`, `uncountable`, `notTyped`; for a pick from the spelling bar also
+///   `wordChanged`, and `fieldBehind` when the field lacked keys typed since and the keys did
+///   not tell the text).
 /// - `fixMiss`: a fix was decided and not typed. `targetChanged` (the word was no longer what
 ///   the field held), `writerTypedOn` (keys had been heard that the field did not show yet),
 ///   `notTyped` (the keys could not be sent).

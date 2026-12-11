@@ -42,12 +42,62 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.inserter.replacements.first?.text, "go ")
     }
 
-    func test_tabAfterAReadThatCameBackWithoutTheText_readsTheFieldAgain_andPicks() {
+    func test_tabAfterAReadThatCameBackWithoutTheText_typesFromTheKeys() {
         // #given a strip a read has confirmed, and then a read the app answered in part: the
-        // same field, with nothing before the caret
+        // same field, with nothing before the caret. Reading again would get the same answer
+        // (the tracker rests after a slow read)
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        harness.focus.setPrecedingTextOfAReadWithAHole("")
+
+        // #when Tab is pressed
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+
+        // #then the word is typed over the letter the keys still hold, with no second read
+        XCTAssertEqual(harness.focus.refreshes, 0)
+        XCTAssertEqual(harness.inserter.replacements.first?.deleteCount, 1)
+        XCTAssertEqual(harness.inserter.replacements.first?.text, "go ")
+    }
+
+    func test_tabAfterAReadThatShowsOnlyTheStartOfTheText_typesFromTheKeys() {
+        // #given a strip a read has confirmed, and then a read that stops short of the last word
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        harness.focus.setPrecedingTextOfAReadWithAHole("I want ")
+
+        // #when Tab is pressed
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the pick is counted on the text the keys hold
+        XCTAssertEqual(harness.inserter.replacements.first?.deleteCount, 1)
+        XCTAssertEqual(harness.inserter.replacements.first?.text, "go ")
+    }
+
+    func test_tabAfterAnEmptyReadThatWasAnsweredInFull_readsTheFieldAgain_andPicks() {
+        // #given a strip a read has confirmed, and a read with every answer that shows nothing
+        // before the caret (the hole is one nothing marked), which a second read puts right
         let harness = makeHarness(precedingText: "I want to g")
         harness.note("I want to g")
         harness.focus.setPrecedingText("")
+        harness.focus.textAtTheNextRefresh = "I want to g"
+
+        // #when Tab is pressed
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the field is read once more, and the word is typed
+        XCTAssertEqual(harness.focus.refreshes, 1)
+        XCTAssertEqual(harness.inserter.replacements.first?.text, "go ")
+    }
+
+    func test_tabAfterAReadOfOtherText_readsTheFieldAgain_andPicks() {
+        // #given a strip a read has confirmed, a read that shows other text, and a field that
+        // shows the strip's text again when asked
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        harness.focus.setPrecedingText("Something else")
         harness.focus.textAtTheNextRefresh = "I want to g"
 
         // #when Tab is pressed
@@ -56,8 +106,62 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then the field is read once more, and the word is typed over the letter
         XCTAssertEqual(harness.focus.refreshes, 1)
-        XCTAssertEqual(harness.inserter.replacements.first?.deleteCount, 1)
         XCTAssertEqual(harness.inserter.replacements.first?.text, "go ")
+    }
+
+    func test_tabOnTheStripAfterAPick_whenTheFieldHoldsOtherText_typesNothingMore() {
+        // #given a pick that has run, the strip for the word after it, and a field that reads
+        // back as neither the text before the pick nor the text after it
+        let harness = makeHarness(precedingText: "I want ")
+        harness.note("I want ")
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        let typedByTheFirstPick = harness.inserter.insertedChunks.count
+        harness.focus.setPrecedingText("I want tto ")
+
+        // #when Tab is pressed again
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the second word is not typed after text nobody can vouch for, and the field is
+        // not read again to settle the keys on it
+        XCTAssertEqual(harness.inserter.insertedChunks.count, typedByTheFirstPick)
+        XCTAssertEqual(harness.focus.refreshes, 0)
+    }
+
+    func test_keysDoNotStartAgainFromASnapshotKeptThroughAnUnbelievedRead() {
+        // #given the caret moved with an arrow, and a tracker that has not believed a read since:
+        // its snapshot is from before the arrow
+        let harness = makeHarness(precedingText: "I want it")
+        harness.note("I want it")
+        harness.focus.lastReadWasNotBelieved = true
+        _ = harness.controller.observe(Self.key(123))
+        wait(0.5)
+
+        // #when a letter is typed
+        _ = harness.controller.observe(Self.typed("g"))
+
+        // #then no strip is drawn from the old text with the letter added to it
+        XCTAssertTrue(harness.panel.isHidden)
+    }
+
+    func test_keysStartAgainFromTheFirstReadThatIsBelieved() {
+        // #given an arrow, a quiet wait that found the latest read not believed, and then a
+        // read that is
+        let harness = makeHarness(precedingText: "I want it")
+        harness.note("I want it")
+        harness.focus.lastReadWasNotBelieved = true
+        _ = harness.controller.observe(Self.key(123))
+        wait(0.5)
+        harness.focus.lastReadWasNotBelieved = false
+        harness.focus.setPrecedingText("I want to ")
+        wait(0.5)
+
+        // #when a letter is typed
+        _ = harness.controller.observe(Self.typed("g"))
+
+        // #then the strip is for that letter after the text the believed read showed
+        XCTAssertEqual(harness.panel.words.first, "go")
     }
 
     func test_tabOnAStripTheLastReadStillShows_doesNotReadTheFieldAgain() {
@@ -3165,6 +3269,8 @@ final class StripFocus: SuggestionFocusProviding {
     /// last snapshot is not what the field holds (a read the app answered in part).
     var textAtTheNextRefresh: String?
     private(set) var refreshes = 0
+    /// The snapshot is one the tracker kept because it did not believe its latest read.
+    var lastReadWasNotBelieved = false
 
     func refreshNow() {
         refreshes += 1
@@ -3177,6 +3283,14 @@ final class StripFocus: SuggestionFocusProviding {
 
     func setPrecedingText(_ text: String) {
         snapshot = Self.make(precedingText: text, focusChangeSequence: 1, role: role, bundleIdentifier: bundleIdentifier)
+    }
+
+    /// A read the app answered in part: `text` is what came back before the caret, and the
+    /// snapshot says its text reads were not all answered.
+    func setPrecedingTextOfAReadWithAHole(_ text: String) {
+        snapshot = Self.make(
+            precedingText: text, focusChangeSequence: 1, role: role, bundleIdentifier: bundleIdentifier, textIsWhole: false
+        )
     }
 
     /// Puts `text` after the caret and leaves the text before it as it is.
@@ -3214,7 +3328,8 @@ final class StripFocus: SuggestionFocusProviding {
         focusChangeSequence: UInt64,
         role: String,
         bundleIdentifier: String,
-        elementIdentifier: String = "field-1"
+        elementIdentifier: String = "field-1",
+        textIsWhole: Bool = true
     ) -> FocusSnapshot {
         FocusSnapshot(
             applicationName: "TestApp",
@@ -3226,7 +3341,8 @@ final class StripFocus: SuggestionFocusProviding {
                 role: role,
                 precedingText: precedingText,
                 trailingText: trailingText,
-                focusChangeSequence: focusChangeSequence
+                focusChangeSequence: focusChangeSequence,
+                textIsWhole: textIsWhole
             )
         )
     }

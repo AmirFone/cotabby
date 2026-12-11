@@ -46,6 +46,10 @@ protocol SuggestionFocusProviding: AnyObject {
     /// How many times so far the field was kept although the app in front did not answer a read
     /// of it in time (`UnansweredReadGrace`). Only ever grows.
     var fieldKeptThroughUnansweredReadCount: Int { get }
+    /// True while the snapshot is older than the provider's latest read, because that read was
+    /// not believed (the app left part of it unanswered). What the snapshot shows may then be
+    /// from before the writer's last key.
+    var lastReadWasNotBelieved: Bool { get }
 
     func refreshNow()
 
@@ -64,6 +68,7 @@ extension SuggestionFocusProviding {
     var isRestingAfterSlowRead: Bool { false }
     var lastReadMilliseconds: Int { 0 }
     var fieldKeptThroughUnansweredReadCount: Int { 0 }
+    var lastReadWasNotBelieved: Bool { false }
 
     /// Default: nothing cached, nothing to invalidate.
     func invalidateTransientCaretCaches() {}
