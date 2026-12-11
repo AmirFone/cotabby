@@ -550,6 +550,29 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.inserter.replacements.last?.text, "go " + second)
     }
 
+    func test_thirdPickBeforeAnyRead_doesNotDropTheCheckOfTheFirst() throws {
+        // #given `g` picked as `go` in an app that did not act on the Backspace, and two more
+        // words picked from the strips that followed before the field was read once
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        for _ in 0..<3 {
+            _ = harness.controller.observe(Self.key(48))
+            flushMainQueue()
+        }
+        try XCTSkipUnless(harness.inserter.insertedChunks.count == 2, "the strips after the pick offered no two words to chain")
+        let later = harness.inserter.insertedChunks.joined()
+
+        // #when the field is read, with the letter still in front of the first word
+        harness.focus.setPrecedingText("I want to ggo " + later)
+        harness.note("I want to ggo " + later)
+
+        // #then the first pick is still checked: the letter and all three words are deleted,
+        // and the words are typed again
+        XCTAssertEqual(harness.inserter.replacements.count, 2)
+        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 4 + later.count)
+        XCTAssertEqual(harness.inserter.replacements.last?.text, "go " + later)
+    }
+
     func test_pickThatLanded_isNotTypedAgain() {
         // #given `g` picked as `go` and the field showing it
         let harness = makeHarness(precedingText: "I want to g")
@@ -1440,6 +1463,99 @@ final class WordPredictionControllerTests: XCTestCase {
         // #then the key is the app's, and the strip steps aside
         XCTAssertFalse(claimed)
         XCTAssertTrue(harness.panel.isHidden)
+    }
+
+    func test_rightArrowAtTheEndOfALineWithALineBelow_movesTheHighlight() {
+        // #given the caret at the end of a line in a note, with another line under it
+        let harness = makeHarness(precedingText: "I want to ", trailingText: "\nthe line below")
+        harness.note("I want to ")
+
+        // #when Right is pressed
+        let claimed = harness.controller.observe(Self.key(124))
+
+        // #then the strip takes it and the highlight is on the second word
+        XCTAssertTrue(claimed)
+        XCTAssertEqual(harness.controller.decideCaptureKey(InputMonitorKeyEvent(keyCode: 124)), .consume)
+        XCTAssertEqual(harness.panel.selectedIndex, 1)
+    }
+
+    func test_rightArrowPastTheLastWord_withALineBelow_stepsTheCaretOntoThatLine() {
+        // #given the highlight walked to the last word, in a note with a line below
+        let harness = makeHarness(precedingText: "I want to ", trailingText: "\nthe line below")
+        harness.note("I want to ")
+        let words = harness.panel.words.count
+        XCTAssertGreaterThan(words, 1)
+        for _ in 1..<words { XCTAssertTrue(harness.controller.observe(Self.key(124))) }
+        XCTAssertEqual(harness.panel.selectedIndex, words - 1)
+
+        // #when Right is pressed once more
+        let claimed = harness.controller.observe(Self.key(124))
+
+        // #then the key is the app's and the strip steps aside: the caret is never held here
+        XCTAssertFalse(claimed)
+        XCTAssertTrue(harness.panel.isHidden)
+    }
+
+    func test_rightArrowPastTheLastWord_atTheEndOfTheField_goesRoundToTheFirst() {
+        // #given the highlight on the last word, with nothing after the caret at all
+        let harness = makeHarness(precedingText: "I want to ")
+        harness.note("I want to ")
+        let words = harness.panel.words.count
+        for _ in 1..<words { _ = harness.controller.observe(Self.key(124)) }
+
+        // #when Right is pressed once more
+        let claimed = harness.controller.observe(Self.key(124))
+
+        // #then the caret has nowhere to go, so the highlight goes round
+        XCTAssertTrue(claimed)
+        XCTAssertEqual(harness.panel.selectedIndex, 0)
+    }
+
+    func test_downAndUp_stepThroughTheWordsOnceRightHasMovedTheHighlight() {
+        // #given Right has moved the highlight to the second word
+        let harness = makeHarness(precedingText: "I want to ")
+        harness.note("I want to ")
+        XCTAssertGreaterThan(harness.panel.words.count, 2)
+        _ = harness.controller.observe(Self.key(124))
+
+        // #when Down and then Up are pressed
+        let downClaimed = harness.controller.observe(Self.key(125))
+        let afterDown = harness.panel.selectedIndex
+        let upClaimed = harness.controller.observe(Self.key(126))
+
+        // #then Down stepped forward and Up stepped back, and neither went to the app
+        XCTAssertTrue(downClaimed)
+        XCTAssertEqual(afterDown, 2)
+        XCTAssertTrue(upClaimed)
+        XCTAssertEqual(harness.panel.selectedIndex, 1)
+    }
+
+    func test_downFirst_isCaretMovement() {
+        // #given a strip no arrow has touched
+        let harness = makeHarness(precedingText: "I want to ")
+        harness.note("I want to ")
+
+        // #when Down is pressed (in a chat box it may be picking from the app's own list)
+        let claimed = harness.controller.observe(Self.key(125))
+
+        // #then the key is the app's, and the strip steps aside
+        XCTAssertFalse(claimed)
+        XCTAssertTrue(harness.panel.isHidden)
+    }
+
+    func test_arrowTheStripTookThatReachedTheAppAsWell_takesTheStripDown() {
+        // #given Right moved the highlight, but the tap that keeps keys from the app was off
+        let harness = makeHarness(precedingText: "I want to ", trailingText: "\nthe line below")
+        harness.note("I want to ")
+        XCTAssertTrue(harness.controller.observe(Self.key(124)))
+        harness.controller.noteClaimedKeyReachedTheApp()
+
+        // #when the claim has its turn
+        flushMainQueue()
+
+        // #then the strip is gone: the caret moved in the app, and nothing was typed
+        XCTAssertTrue(harness.panel.isHidden)
+        XCTAssertTrue(harness.typedNothing)
     }
 
     func test_typingAfterArrowing_putsTheHighlightBackOnTheFirstWord() {

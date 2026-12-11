@@ -401,6 +401,29 @@ final class InputMonitorTests: XCTestCase {
         }
     }
 
+    func test_keyPressedBeforeTheTapWasMade_cannotBeTakenForAFix_thoughTheTapStandsWhenItIsHeard() throws {
+        try runOnMainActor {
+            // #given a tap that came on a moment ago, and a listener that asks at each key
+            // whether that key can still be kept from the app
+            let (monitor, _) = makeFixingMonitor(ready: false)
+            monitor.isConsumingTapOffOverride = { false }
+            monitor.consumingTapOnSince = 5_000_000_000
+            var answers: [Bool] = []
+            monitor.onEvent = { [unowned monitor] _ in
+                answers.append(monitor.canConsumeKeysNow)
+                return false
+            }
+
+            // #when a Space pressed before that is heard, and then one pressed after
+            _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(49, timestamp: 4_990_000_000))
+            _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(49, timestamp: 5_010_000_000))
+
+            // #then only the second can be taken, and between keys the tap's own state answers
+            XCTAssertEqual(answers, [false, true])
+            XCTAssertTrue(monitor.canConsumeKeysNow)
+        }
+    }
+
     func test_spaceTheSwitchedOffTapIsHandedLate_isNotTakenForAFix() throws {
         try runOnMainActor {
             // #given a fix ready in place of the space, heard while the tap still read as on

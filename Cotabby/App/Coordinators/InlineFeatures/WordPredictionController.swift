@@ -12,11 +12,18 @@ import Logging
 ///
 /// The arrow keys move the highlight, as they do on the spelling bar and the sentence card: Right
 /// steps to the next word, Left steps back, and Tab or Return then types the highlighted word. The
-/// strip is on screen most of the time, so it only takes an arrow when the app has no use for it:
-/// Right when only blank space follows the caret in the whole field (`nothingFollowsTheCaret`; at
-/// the end of a line with text on the next one Right steps onto that line, and taking it there
-/// left the caret stuck), and Left only after Right has moved the highlight. Everywhere else the arrows stay caret movement and
-/// hide the strip, and Up and Down always do.
+/// strip is on screen most of the time, so the first arrow is only taken when the app has little
+/// use for it: Right, with the caret at the end of its line (`caretEndsItsLine`). That press moves
+/// the highlight off the first word, and from then on the writer is choosing: Right and Down step
+/// forward, Left and Up step back. Everywhere else the arrows stay caret movement and hide the
+/// strip: any arrow with text after the caret on its line, and Left, Up or Down before a Right.
+///
+/// The end of a line used to count only at the end of the whole field, because with a line below
+/// Right steps onto that line and a strip that kept taking it left the caret stuck. In a note
+/// that meant the arrows moved through the choices at the last line and nowhere above it, which
+/// reads as "the arrows do not work". Now the strip takes Right at the end of any line and gives
+/// it back at the last word: with a line to step onto, the highlight does not wrap round, the
+/// strip steps aside and the caret moves (`forwardArrowStepsAlongTheStrip`).
 ///
 /// Why this layout: simulated on 3,000 held-out sentences (`cotabby-spell --ksr`, `UI_COST`), one key
 /// for word 1 plus a chord for the rest saves 51% of keystrokes; the earlier Tab-to-highlight then
@@ -136,6 +143,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         static let pasteV: CGKeyCode = 9
         static let left: CGKeyCode = 123
         static let right: CGKeyCode = 124
+        static let down: CGKeyCode = 125
+        static let up: CGKeyCode = 126
         static let arrows: Set<CGKeyCode> = [123, 124, 125, 126]
         /// Option+1…5, left to right.
         static let digits: [CGKeyCode] = [18, 19, 20, 21, 23]
@@ -751,7 +760,16 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             // the pick before it still does. Its check used to be given up here, and a doubled
             // first letter from that pick then stayed in the text. The check is kept, and this
             // word counts as text typed since (`checksLastEdit` reads it from the keys).
-            if pick.prefix.isEmpty, !unsettled.pick.prefix.isEmpty, pick.stem == unsettled.pick.expected { return }
+            //
+            // The same holds for the Tab after that one. Its word stands on text that begins with
+            // what the unconfirmed pick left, two words on and not one, and asking for the two to
+            // be equal gave the first pick's check up at the third Tab: the one pick in the
+            // chain that deleted letters was then never looked at. As far as the check can
+            // still retype what came after (`PickLeftover.longestTail`), it is kept.
+            if pick.prefix.isEmpty, !unsettled.pick.prefix.isEmpty, pick.stem.hasPrefix(unsettled.pick.expected),
+               pick.stem.count - unsettled.pick.expected.count + pick.typed.count <= PickLeftover.longestTail {
+                return
+            }
             finishCheck(of: unsettled, as: "unverified")
         }
         editToCheck = EditToCheck(pick: pick, what: what, typedAt: DispatchTime.now().uptimeNanoseconds)
@@ -1397,7 +1415,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         return pending.consume ? .consume : .passThrough
     }
 
-    /// The unmodified keys that pick from the strip: Tab types the highlighted word, Right and Left
+    /// The unmodified keys that pick from the strip: Tab types the highlighted word, the arrows
     /// move the highlight when the app has no use for them (see the file overview), and Return
     /// types the highlighted word once the arrows have moved it.
     private func claimPickingKey(_ event: CapturedInputEvent) -> Bool {
@@ -1412,15 +1430,39 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // `where` binds to one pattern only, so each key carries its own condition.
         case KeyCode.returnKey where hasArrowed, KeyCode.keypadEnter where hasArrowed:
             return claimHighlightedWord(event)
-        case KeyCode.right where hasArrowed || nothingFollowsTheCaret:
-            moveHighlight(by: 1)
-            return claim(event) {}
-        case KeyCode.left where hasArrowed:
-            moveHighlight(by: -1)
-            return claim(event) {}
+        case KeyCode.right where forwardArrowStepsAlongTheStrip, KeyCode.down where hasArrowed && forwardArrowStepsAlongTheStrip:
+            return claimStep(event, by: 1)
+        case KeyCode.left where hasArrowed, KeyCode.up where hasArrowed:
+            return claimStep(event, by: -1)
         default:
             return false
         }
+    }
+
+    /// An arrow that moves the highlight. The highlight moves now, so the next key (another
+    /// arrow, Tab, Return) finds it where the writer sees it. If the key turns out to have
+    /// reached the app as well (the tap that keeps keys from it was switched off), the caret has
+    /// moved there too, and the strip steps aside as it does for any arrow it did not take: a
+    /// highlight on the second word over a caret that is now somewhere else promised a pick
+    /// into the wrong place.
+    private func claimStep(_ event: CapturedInputEvent, by delta: Int) -> Bool {
+        moveHighlight(by: delta)
+        let stepAside = { self.hide(because: "an arrow the strip took reached the app as well") }
+        return claim(event, ifTheKeyReachedTheApp: stepAside, action: {})
+    }
+
+    /// Whether Right (and Down, once the writer is choosing) steps to the next word.
+    ///
+    /// At the end of the field the caret has nowhere to go, so the arrow is the strip's and the
+    /// highlight wraps round. With a line below, the arrow is the strip's until the last word:
+    /// one more press steps the caret onto that line, so a writer who meant the caret all along
+    /// is never held on the strip. With text after the caret on its own line the first arrow is
+    /// the caret's.
+    private var forwardArrowStepsAlongTheStrip: Bool {
+        if nothingFollowsTheCaret { return true }
+        guard caretEndsItsLine || arrowedSlot != nil else { return false }
+        guard let words = showing?.prediction.words else { return false }
+        return (arrowedSlot ?? (tabTakesWord ? 0 : -1)) < words.count - 1
     }
 
     private func redraw() {
@@ -1464,8 +1506,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     }
 
     /// Only blank space follows the caret in the whole field, so the Right arrow has nowhere to
-    /// take it and can move the highlight. At the end of a line with text on the next one, Right
-    /// steps onto that line, and taking the key there left the caret stuck.
+    /// take it and the highlight can go round and round. At the end of a line with text on the
+    /// next one, Right steps onto that line once the highlight has reached the last word.
     private var nothingFollowsTheCaret: Bool {
         trailingTextBeyondTheKeys.allSatisfy(\.isWhitespace)
     }
@@ -1759,15 +1801,26 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// Records that the tap should swallow this key and runs `action` one runloop turn later: posting
     /// synthetic keys from inside the tap callback for the key being handled is unreliable (see
     /// `EmojiPickerController`).
-    private func claim(_ event: CapturedInputEvent, action: @escaping () -> Void) -> Bool {
+    ///
+    /// `ifTheKeyReachedTheApp` is what to do when the key could not be kept from the app after
+    /// all. Without one the claim was a pick, and the pick is given up and recorded as a miss.
+    private func claim(
+        _ event: CapturedInputEvent,
+        ifTheKeyReachedTheApp: (() -> Void)? = nil,
+        action: @escaping () -> Void
+    ) -> Bool {
         pendingDecision = PendingDecision(keyCode: event.keyCode, consume: true)
         claimsMade &+= 1
         keysSeenAtLastClaim = keysSeen
         let mine = claimsMade
         DispatchQueue.main.async {
             guard self.claimWhoseKeyReachedTheApp != mine else {
-                self.isPickQueued = false
-                self.miss(.keyReachedTheApp, word: self.word(inSlot: self.arrowedSlot ?? 0) ?? "")
+                if let ifTheKeyReachedTheApp {
+                    ifTheKeyReachedTheApp()
+                } else {
+                    self.isPickQueued = false
+                    self.miss(.keyReachedTheApp, word: self.word(inSlot: self.arrowedSlot ?? 0) ?? "")
+                }
                 return
             }
             action()

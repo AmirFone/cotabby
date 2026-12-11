@@ -259,17 +259,22 @@ extension WordPredictionControllerTests {
 
     // MARK: - The Right arrow
 
-    func test_rightArrow_isNotTaken_whenTextFollowsOnTheNextLine() {
+    /// This used to be the app's key: with a line below, Right steps onto it. In a note that
+    /// made the arrows useless on every line but the last, so the strip takes the key until the
+    /// highlight is on its last word (see the tests for the press after that one).
+    func test_rightArrow_isTaken_atTheEndOfALine_whenTextFollowsOnTheNextLine() {
         // #given a strip with a line of text after the caret's line
         let harness = makeHarness(precedingText: "I want ", trailingText: "\nnext line")
         harness.note("I want ")
         XCTAssertFalse(harness.panel.isHidden)
+        XCTAssertGreaterThan(harness.panel.words.count, 1)
 
         // #when Right is pressed
         let taken = harness.controller.observe(Self.key(124))
 
-        // #then the app moves the caret to the next line
-        XCTAssertFalse(taken)
+        // #then the highlight steps to the next word and the caret stays
+        XCTAssertTrue(taken)
+        XCTAssertEqual(harness.controller.arrowedSlot, 1)
     }
 
     func test_rightArrow_isTaken_whenNothingFollowsTheCaret() {

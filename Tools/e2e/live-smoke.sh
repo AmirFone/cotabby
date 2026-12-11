@@ -316,6 +316,31 @@ predict_cases() {
   second=$(strip_shown 2)
   press 124; sleep 0.3; press 124; sleep 0.3; press 123; sleep 0.3; press 48; sleep 1.0
   check "strip: Right, Right, Left then Tab types the second word" "I would like $second " "$(doc)"
+  # Once Right has moved the highlight the writer is choosing, and Down and Up step like Right and Left.
+  clear_doc; mark; type_text "I would like "; sleep 1.2
+  second=$(strip_shown 2)
+  press 124; sleep 0.3; press 125; sleep 0.3; press 126; sleep 0.3; press 48; sleep 1.0
+  check "strip: Right, Down, Up then Tab types the second word" "I would like $second " "$(doc)"
+  # In a note the caret is seldom at the end of the whole text. With a line below, Right at the
+  # end of the line still steps along the strip, and past the last word it is the caret's again.
+  # (The line below is read back from the document: its first word is given a capital.)
+  local below
+  clear_doc; press 36; sleep 0.3; type_text "the line below"; sleep 1.0
+  below=$(doc | sed -n 2p)
+  send "$(printf 'key\t126\tcmd')"; sleep 1.0
+  mark; type_text "I would like "; sleep 1.2
+  second=$(strip_shown 2)
+  press 124; sleep 0.3; press 36; sleep 1.0
+  check "strip: Right then Return with a line below types the second word" "I would like $second "$'\n'"$below" "$(doc)"
+  clear_doc; press 36; sleep 0.3; type_text "the line below"; sleep 1.0
+  below=$(doc | sed -n 2p)
+  send "$(printf 'key\t126\tcmd')"; sleep 1.0
+  mark; type_text "I would like "; sleep 1.2
+  local shown=0 slot
+  for slot in 1 2 3 4 5; do if [ -n "$(strip_shown "$slot")" ]; then shown=$slot; fi; done
+  for slot in $(seq 1 "$shown"); do press 124; sleep 0.25; done
+  sleep 0.5; send "$(printf 'type\t%s' "X")"; sleep 1.0
+  check "strip: Right past the last word steps the caret onto the line below" "I would like "$'\n'"X$below" "$(doc)"
   clear_doc; type_text "See you soon "; sleep 1.2
   press 36; sleep 0.6; type_text "Bye"; sleep 1.0
   check "strip: Return is always a new line" "See you soon "$'\n'"Bye" "$(doc)"

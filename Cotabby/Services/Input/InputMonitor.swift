@@ -119,7 +119,19 @@ final class InputMonitor {
 
     /// True while that tap is installed and switched on: a key pressed now can be kept from
     /// the app. Installed alone is not enough, macOS switches a slow tap off and leaves it there.
-    var canConsumeKeysNow: Bool { !isConsumingTapOff }
+    ///
+    /// Asked while a key is being heard, the answer is for that key, not for the moment. A
+    /// Space pressed before the tap was made (the first word after a pause, typed while the
+    /// main thread was inside a slow read) is heard when the tap already stands, and a fix
+    /// was then left "to be typed in place of the Space" by a tap that Space never passes:
+    /// the word kept its slip, or the sentence its small first letter. That key is the app's,
+    /// and the fix takes the other road (`SuggestionCoordinator.routeFixFromKeys`).
+    var canConsumeKeysNow: Bool {
+        if let keyBeingHeardAt { return !isConsumingTapOff(forKeyAt: keyBeingHeardAt) }
+        return !isConsumingTapOff
+    }
+    /// The stamp of the key the listening tap is handing to the app's parts right now.
+    private var keyBeingHeardAt: CGEventTimestamp?
 
     /// When the consuming tap last came on (made, or switched back on), on the clock key events
     /// are stamped with. A key pressed before this went to the app without passing the tap,
@@ -330,7 +342,16 @@ final class InputMonitor {
     /// The tap stays installed until the keyboard has been quiet this long. Keys still queued inside
     /// an event tap when it is invalidated are lost, and suggestions appear and vanish on nearly every
     /// keystroke, so tearing the tap down mid-burst dropped real letters (`,world` → `,`).
-    private static let acceptTapIdleTeardownSeconds: TimeInterval = 1.0
+    ///
+    /// It was one second, and that left a hole at the start of a sentence. The strip keeps the
+    /// tap up for five seconds after the last key (`InlinePanelIdleTimer`), but a strip that was
+    /// taken down (the field was emptied, a message was sent) let the tap go after one. The
+    /// first key of the next sentence asks for it again, on the main thread, and when that
+    /// thread is inside a slow read of the field the first word and its Space are through
+    /// before the tap exists: the fix that is typed in place of the Space (a capital, a slip)
+    /// cannot be, and the word stays as typed. Five seconds is what the tap already stays for
+    /// under a standing strip, so no key waits on this tap that did not already.
+    private static let acceptTapIdleTeardownSeconds: TimeInterval = 5.0
     private var lastKeyDownUptime: TimeInterval = 0
 
     /// Suggestion-overlay reason for the active tap. The coordinator calls this when a suggestion
@@ -826,7 +847,9 @@ final class InputMonitor {
         )
         keyEvent.heardAfterMilliseconds = Self.millisecondsWaited(since: event.timestamp)
         keyEvent.isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        keyBeingHeardAt = event.timestamp
         let heard = routeObserverKeyDown(keyEvent)
+        keyBeingHeardAt = nil
         keyWithFixReady = fixInPlaceOfKey?.isReady() == true ? event.timestamp : nil
         setFixInterceptionActive(fixInPlaceOfKey?.mayComeAtNextKey() == true)
         // A tap that could not be made when it was first wanted (the system refused once) used
