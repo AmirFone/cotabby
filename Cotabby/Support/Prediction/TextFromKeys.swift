@@ -37,6 +37,9 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// While `text` is unknown: a Delete went past everything typed since, into text nobody
     /// knows. How much of that a read shows cannot be told from the read.
     private var hasDeletedIntoTheUnknown = false
+    /// While `text` is unknown: the read `catchUp` was last given. The next read is measured
+    /// against it.
+    private var readWhileUnknown: String?
 
     /// Texts are compared by their last characters: the focus reader keeps only the last few
     /// thousand characters before the caret, so in a long document one typed key pushes a
@@ -58,6 +61,7 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         earlier = []
         typedSinceUnknown = ""
         hasDeletedIntoTheUnknown = false
+        readWhileUnknown = nil
     }
 
     /// A key did `change` to the text: the new text, or nil when the key alone does not tell.
@@ -66,7 +70,11 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         guard let current = text else {
             let next = change(String(Self.unknownText) + typedSinceUnknown)
             let isStillBehindTheUnknown = next?.first == Self.unknownText
+            let typedBefore = typedSinceUnknown
             typedSinceUnknown = isStillBehindTheUnknown ? String((next ?? "").dropFirst().suffix(Self.mostTypedSinceUnknown)) : ""
+            // A read is only measured against keys typed after it. A Delete, or a key that
+            // tells nothing, makes the read kept for that a read of some other text.
+            if !typedSinceUnknown.hasPrefix(typedBefore) { readWhileUnknown = nil }
             // A key that tells nothing (an arrow) starts over. A Delete that took the marker
             // took a character of the unknown text with it.
             if !isStillBehindTheUnknown { hasDeletedIntoTheUnknown = next != nil }
@@ -87,31 +95,39 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         text = next
         typedSinceUnknown = ""
         hasDeletedIntoTheUnknown = false
+        readWhileUnknown = nil
     }
 
-    /// Works the text out from a read that shows the first of the keys typed since it became
-    /// unknown, and the rest not yet. True when it did.
+    /// Works the text out from two reads that grew by the keys typed since it became unknown,
+    /// while some of those keys are not shown yet. True when it did.
     ///
     /// Waiting for a read that ends with every key typed since (`isShortOfTheKeys`) is right
     /// for a host that catches up between two keys. One that publishes later than the writer's
     /// next key never shows such a read inside a burst: the first words typed after a click
-    /// had no strip and no spelling check until the writer paused. But a read that ends with
-    /// the first two or more of those keys has said as much as the full one. It is the field
-    /// after the click, and the text is that read and the keys it does not show yet. The
-    /// states between are remembered, so the reads that follow are a host that is behind, like
-    /// in any burst.
+    /// had no strip and no spelling check until the writer paused.
     ///
-    /// Not on one shown character: a field whose last letter happens to be the first one typed
-    /// shows none of the keys (`al` and a typed `l`). And not when more than one count fits
-    /// (`haha` shown of `hahah`): the wrong one would leave the text two letters off.
+    /// One read cannot say how many of the keys it shows. A field that ended in `to` before
+    /// the click, with `tomorrow` typed after it, reads as "the first two keys shown" while it
+    /// shows none, and the text built on that was two letters short: the doubled letter this
+    /// type exists to prevent. Nor can a read that ends with all of `haha` be told from one
+    /// that shows only its first two letters.
+    ///
+    /// Two reads can. When this read is the one before it with typed characters added, in
+    /// the order they were typed, the host is publishing these keys, and how far it has got
+    /// is known: the text is this read and the keys after that point. The states between are
+    /// remembered, so the reads that follow are a host that is behind, like in any burst. It
+    /// costs one more read than a guess would, which in such an app is one more key.
+    ///
+    /// Not when more than one point fits (`aa` added to a text that ends in `a`), and not
+    /// when the read already shows every key: that one is believed the ordinary way.
     mutating func catchUp(with read: String) -> Bool {
         guard text == nil else { return false }
+        let before = readWhileUnknown
+        readWhileUnknown = read
         let typed = Array(typedSinceUnknown)
-        guard typed.count >= 3 else { return false }
-        let shownCounts = (2..<typed.count).filter { count in
-            Self.plain(read.suffix(count + 4)).hasSuffix(Self.plain(Substring(String(typed[..<count]))))
-        }
-        guard shownCounts.count == 1, let shown = shownCounts.first else { return false }
+        guard let before, typed.count >= 2 else { return false }
+        let shownCounts = Self.countsShown(of: typed, in: read, after: before)
+        guard shownCounts.count == 1, let shown = shownCounts.first, shown < typed.count else { return false }
         earlier = []
         var state = read
         for character in typed[shown...] {
@@ -121,7 +137,29 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         text = state
         typedSinceUnknown = ""
         hasDeletedIntoTheUnknown = false
+        readWhileUnknown = nil
         return true
+    }
+
+    /// Every count of `typed` that `read` can be showing, when `before` was read earlier in
+    /// the same burst: `before` showed the first few of them (or none), and `read` is
+    /// `before` with the next ones added.
+    private static func countsShown(of typed: [Character], in read: String, after before: String) -> Set<Int> {
+        let readEnd = plain(read.suffix(comparedTailLength))
+        let beforeEnd = plain(before.suffix(comparedTailLength))
+        guard readEnd != beforeEnd else { return [] }
+        let typedPlain = Array(plain(Substring(String(typed))))
+        // A host that changes the count of characters as it lowercases is not measured.
+        guard typedPlain.count == typed.count else { return [] }
+        var counts: Set<Int> = []
+        for shownBefore in 0..<typed.count where beforeEnd.hasSuffix(String(typedPlain[..<shownBefore])) {
+            var grown = beforeEnd
+            for shown in (shownBefore + 1)...typed.count {
+                grown.append(typedPlain[shown - 1])
+                if String(grown.suffix(comparedTailLength)) == readEnd { counts.insert(shown) }
+            }
+        }
+        return counts
     }
 
     /// True when the text is not known, keys have typed since, and `read` does not end with

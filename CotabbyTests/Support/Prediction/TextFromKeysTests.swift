@@ -66,9 +66,10 @@ final class TextFromKeysTests: XCTestCase {
         XCTAssertFalse(keys.isShortOfTheKeys("I wad"))
     }
 
-    func test_textUnknown_aReadThatShowsTheStartOfTheBurst_tellsTheText() {
-        // #given a click, and `too ` typed before any read
+    func test_textUnknown_twoReadsThatGrowByTheKeys_tellTheText() {
+        // #given a click, and `too ` typed before the host has shown any of it
         var keys = typedWithTheTextUnknown("too ")
+        XCTAssertFalse(keys.catchUp(with: "I want "))
 
         // #when the host has published two of the four keys
         XCTAssertTrue(keys.catchUp(with: "I want to"))
@@ -81,27 +82,80 @@ final class TextFromKeysTests: XCTestCase {
         XCTAssertTrue(keys.holds("I want too "))
     }
 
-    func test_textUnknown_oneShownCharacter_tellsNothing() {
-        // #given a field that ends in `l`, and `lot` typed after a click
-        var keys = typedWithTheTextUnknown("lot")
+    func test_textUnknown_oneReadAlone_tellsNothing() {
+        // #given a field that ended in `to` before the click, and `tomorrow` typed after it
+        var keys = typedWithTheTextUnknown("tomorrow")
 
-        // #then a read ending in `l` may show none of the keys, and is not built on
-        XCTAssertFalse(keys.catchUp(with: "al"))
+        // #then a read ending in `to` shows none of the keys, however much it looks like two
+        XCTAssertFalse(keys.catchUp(with: "I want to"))
         XCTAssertNil(keys.text)
     }
 
-    func test_textUnknown_aReadThatFitsTwoCounts_tellsNothing() {
-        var keys = typedWithTheTextUnknown("hahah")
+    func test_textUnknown_theFieldEndedWithTheFirstTypedLetters_theSecondReadPlacesThemRight() {
+        // #given the same field, read once with none of `tomorrow` shown
+        var keys = typedWithTheTextUnknown("tomorrow")
+        XCTAssertFalse(keys.catchUp(with: "I want to"))
 
-        XCTAssertFalse(keys.catchUp(with: "haha"))
+        // #when the host shows the first three keys
+        XCTAssertTrue(keys.catchUp(with: "I want totom"))
+
+        // #then the letters that were there before the click are not taken for typed ones
+        XCTAssertEqual(keys.text, "I want totomorrow")
+    }
+
+    func test_textUnknown_aReadThatShowsEveryKey_isLeftToTheOrdinaryRule() {
+        // #given `haha` typed after a click, whose start is also its end
+        var keys = typedWithTheTextUnknown("haha")
+        XCTAssertFalse(keys.catchUp(with: "x "))
+
+        // #then the read with all four keys is not taken for one that shows two
+        XCTAssertFalse(keys.catchUp(with: "x haha"))
+        XCTAssertNil(keys.text)
+        XCTAssertFalse(keys.isShortOfTheKeys("x haha"))
+    }
+
+    func test_textUnknown_aSecondReadThatFitsTwoPlaces_tellsNothing() {
+        // #given a field that ends in `a`, and `aaa` typed after a click
+        var keys = typedWithTheTextUnknown("aaa")
+        XCTAssertFalse(keys.catchUp(with: "banana"))
+
+        // #then one more `a` is the first key or the second, and is not built on
+        XCTAssertFalse(keys.catchUp(with: "bananaa"))
         XCTAssertNil(keys.text)
     }
 
-    func test_textUnknown_aReadThatShowsNoneOfTheBurst_tellsNothing() {
+    func test_textUnknown_aSecondReadOfOtherText_tellsNothing() {
+        // #given a read from before the caret moved, and `too` typed
         var keys = typedWithTheTextUnknown("too")
+        XCTAssertFalse(keys.catchUp(with: "somewhere else"))
 
-        XCTAssertFalse(keys.catchUp(with: "I want "))
+        // #then a read that is not that one grown by the keys is not built on
+        XCTAssertFalse(keys.catchUp(with: "I want to"))
         XCTAssertNil(keys.text)
+    }
+
+    func test_textUnknown_aDeleteBetweenTheReads_startsTheMeasureOver() {
+        // #given a read, then a typed letter taken back and another typed
+        var keys = typedWithTheTextUnknown("to")
+        XCTAssertFalse(keys.catchUp(with: "I want "))
+        keys.apply { String($0.dropLast()) }
+        keys.apply { $0 + "a" }
+
+        // #then the next read is not measured against the one from before the Delete
+        XCTAssertFalse(keys.catchUp(with: "I want t"))
+        XCTAssertNil(keys.text)
+    }
+
+    func test_textUnknown_aHostThatCapitalizesTheFirstTypedLetter_isStillMeasured() {
+        // #given `hi there` typed into an empty field the host capitalizes
+        var keys = typedWithTheTextUnknown("hi there")
+        XCTAssertFalse(keys.catchUp(with: ""))
+
+        // #when the host shows `Hi`
+        XCTAssertTrue(keys.catchUp(with: "Hi"))
+
+        // #then the text is the host's own letters and the keys after them
+        XCTAssertEqual(keys.text, "Hi there")
     }
 
     func test_textKnown_catchUpChangesNothing() {

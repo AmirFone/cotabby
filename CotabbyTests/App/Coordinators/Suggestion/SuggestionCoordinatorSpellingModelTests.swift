@@ -1841,6 +1841,7 @@ private final class StripRecorder: WordPredictionPresenting {
     }
     private(set) var timesToldTheFieldIsEmpty = 0
     func noteFieldHasNoText() { timesToldTheFieldIsEmpty += 1 }
+    var lineSentByReturn: String?
     /// True stands for a strip that has the spelling bar's first fix on screen.
     var listsWhateverIsAsked = false
     private(set) var askedAbout: [String] = []

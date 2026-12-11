@@ -177,9 +177,11 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         let reason: String
         let uptime: UInt64
         let word: String
-        /// The sentence up to the word the strip was for. Without it the note of the Tab
-        /// could not be put in its sentence when the record is read, and came out loose.
-        let before: String
+        /// The text up to the word the strip was for. Without it the note of the Tab could
+        /// not be put in its sentence when the record is read, and came out loose. Kept as it
+        /// was shown: the sentence is cut out of it only if a Tab does come, which is rare,
+        /// and a strip is hidden many times a minute.
+        let textBefore: Substring
     }
     private var lastGone: GoneStrip?
     /// A Tab this long after a strip went is still about that strip.
@@ -521,8 +523,13 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
         guard !isBehindTheKeys("") else { return }
         keys.settle(on: "")
+        // The field has said the line is gone. Kept, the line went on turning away the caret
+        // of every read that was a start of it, and the next message often starts the same.
+        textBeforeUnconfirmedReturn = nil
         forgetTheTextThatWasHere()
     }
+
+    var lineSentByReturn: String? { textBeforeUnconfirmedReturn }
 
     private func forgetTheTextThatWasHere() {
         keysSincePaste = nil
@@ -533,6 +540,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private func forgetTextFromKeys() {
         // The next key is no longer "the key after the pick" either.
         pickedText = nil
+        textBeforeUnconfirmedReturn = nil
         keys.settle(on: nil)
     }
 
@@ -778,6 +786,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         lastCaretRect = nil
         caretRectInTheEmptyField = nil
         textHeldTooLong = nil
+        textBeforeUnconfirmedReturn = nil
         hide(because: "focus moved")
         if field != nil { settleOnTheFieldOnceQuiet() }
     }
@@ -948,8 +957,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // The word Tab would have typed: the one the ring was drawn on. None in a one-line
         // field or a code editor, where no ring is drawn and Tab is the app's.
         let ringedWord = ringedSlotOnScreen.flatMap { word(inSlot: $0) } ?? ""
-        let before = StripUseTracker.sentenceSoFar(String(shownText.dropLast(showing?.prediction.prefix.count ?? 0)))
-        lastGone = GoneStrip(reason: reason, uptime: DispatchTime.now().uptimeNanoseconds, word: ringedWord, before: before)
+        let textBefore = shownText.dropLast(showing?.prediction.prefix.count ?? 0)
+        lastGone = GoneStrip(reason: reason, uptime: DispatchTime.now().uptimeNanoseconds, word: ringedWord, textBefore: textBefore)
         showing = nil
         ringedSlotOnScreen = nil
         panel.hide()
@@ -1010,14 +1019,26 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// A plain Tab with no strip up, soon after one was: the record hears which strip and why
     /// it had gone. `after` is the time since, in milliseconds.
     private func noteTabWithNoStrip(_ event: CapturedInputEvent, modifiers: ShortcutModifierMask) {
-        guard event.keyCode == KeyCode.tab, modifiers.isEmpty, !event.isRepeat, let gone = lastGone else { return }
+        guard event.keyCode == KeyCode.tab, modifiers.isEmpty, !event.isRepeat else { return }
+        // A strip that was ready and waiting for the language model's order: that is the one
+        // this Tab met. It used to be filed under whatever strip had gone before it, or not
+        // at all, and the wait left nothing behind for the record.
+        if let held = awaited {
+            var note = TrainingNote(kind: "tabPassed", how: "heldForModel")
+            note.word = held.showing.prediction.words.first ?? ""
+            note.before = StripUseTracker.sentenceSoFar(String(held.text.dropLast(held.showing.prediction.prefix.count)))
+            onNote?(note)
+            lastGone = nil
+            return
+        }
+        guard let gone = lastGone else { return }
         let since = DispatchTime.now().uptimeNanoseconds &- gone.uptime
         lastGone = nil
         guard since < Self.tabStillMeansTheStripNanoseconds else { return }
         CotabbyLogger.suggestion.debug("Tab with no strip: it went \(since / 1_000_000) ms ago (\(gone.reason))")
         var note = TrainingNote(kind: "tabPassed", how: gone.reason)
         note.word = gone.word
-        note.before = gone.before
+        note.before = StripUseTracker.sentenceSoFar(String(gone.textBefore))
         note.after = Int(since / 1_000_000)
         onNote?(note)
     }
@@ -1181,9 +1202,31 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // that went on with a strip up is otherwise indistinguishable from one that was lost.
         if event.keyCode == KeyCode.tab {
             CotabbyLogger.suggestion.debug("Tab left to the app with a strip up: no ring drawn (Tab takes a word here: \(tabTakesWord))")
+            noteTabLeftToTheAppWithAStripUp()
         }
         showing?.isStale = true
         predictAhead(of: event)
+    }
+
+    /// The record's line for a Tab that went to the app while a strip was on screen: to the
+    /// writer, "the word was shown and Tab did not type it". Nothing counted these, so
+    /// nothing could say how often it happens or in which kind of field.
+    ///
+    /// `what` is one of three fixed words, never the field's role or the app: Tab is the
+    /// field's own here (`singleLine`, `codeEditor`), or the field takes a word now and did
+    /// not when the strip was drawn (`readChanged`), which is the case to go looking for.
+    private func noteTabLeftToTheAppWithAStripUp() {
+        var note = TrainingNote(kind: "tabPassed", how: "noRing")
+        note.word = word(inSlot: 0) ?? ""
+        note.before = StripUseTracker.sentenceSoFar(String(shownText.dropLast(showing?.prediction.prefix.count ?? 0)))
+        if tabTakesWord {
+            note.what = "readChanged"
+        } else if let context = focusModel.snapshot.context, Self.isSingleLine(role: context.role, subrole: context.subrole) {
+            note.what = "singleLine"
+        } else {
+            note.what = "codeEditor"
+        }
+        onNote?(note)
     }
 
     /// Whether a strip is on screen for this key to act on. When none is, the key is followed
@@ -2125,7 +2168,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         guard sentence != lastLearnedSentence else { return }
         lastLearnedSentence = sentence
         guard closingMarks > 0 else {
-            learnOnceTheKeysRest(sentence, textBefore: text, triesLeft: 8)
+            learnOnceTheKeysRest(sentence, textBefore: text, triesLeft: Self.mostWaitsForTheKeysToRest)
             return
         }
         let asWritten = line[start...].trimmingCharacters(in: .whitespaces)
@@ -2162,6 +2205,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     }
 
     private static let sentLineLearnDelay: TimeInterval = 0.25
+    /// Ten seconds of typing without a gap. Eight tries ran out about once in ten lines at
+    /// five keys a second, and the line was then learned in the middle of the next one.
+    private static let mostWaitsForTheKeysToRest = 40
     private static let keysAtRestNanoseconds: UInt64 = 150_000_000
 
     /// Where the last sentence of `body` begins: after the last closing mark that ends one, or at
@@ -2224,10 +2270,10 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
     }
 
-    /// With the text unknown (a click, an arrow, another field) and a burst typed since, a read
-    /// that shows the start of that burst tells what the text is (`TextFromKeys.catchUp`).
-    /// The next key then has its strip, and a word finished in the burst its spelling check,
-    /// in an app that never catches up between two keys.
+    /// With the text unknown (a click, an arrow, another field) and a burst typed since, two
+    /// reads that grow by the keys of that burst tell what the text is
+    /// (`TextFromKeys.catchUp`). The next key then has its strip, and a word finished in the
+    /// burst its spelling check, in an app that never catches up between two keys.
     ///
     /// The caret of that read is the nearest one known: the caret from before the click is
     /// somewhere else.

@@ -161,7 +161,7 @@ final class TrainingLog {
     /// in between, and compared with one record the second look was written as a new decision:
     /// in six days of the writer's record three fixes in ten were there twice.
     func noteDecision(_ record: SpellingDecisionRecord) {
-        guard !recentDecisions.contains(record), Self.isProse(record.before, record.typed) else { return }
+        guard isRecording, !recentDecisions.contains(record), Self.isProse(record.before, record.typed) else { return }
         recentDecisions.append(record)
         if recentDecisions.count > Self.decisionsRemembered { recentDecisions.removeFirst() }
         append(.decision(record))
@@ -169,14 +169,14 @@ final class TrainingLog {
 
     /// What the word strip showed for a word the writer has finished or picked.
     func noteStrip(_ use: StripUse) {
-        guard Self.isProse(use.before, use.word) else { return }
+        guard isRecording, Self.isProse(use.before, use.word) else { return }
         append(.strip(use))
     }
 
     /// How Cotabby's own machinery behaved around a word (`TrainingNote`). Saved under the same
     /// rule as the word's other events: nothing from the middle of an address or code.
     func note(_ note: TrainingNote) {
-        guard Self.isProse(note.before, note.word) else { return }
+        guard isRecording, Self.isProse(note.before, note.word) else { return }
         append(.note(note))
     }
 
@@ -184,10 +184,15 @@ final class TrainingLog {
     /// word. A pass that would change nothing is not written: the sentence's own line says the
     /// same. Saved under the same rules as the sentence itself.
     func noteSentencePass(_ sentence: String, words: [SentencePassWord]) {
-        guard !words.isEmpty, sentence.count <= Self.maximumSentenceCharacters,
+        guard isRecording, !words.isEmpty, sentence.count <= Self.maximumSentenceCharacters,
               !FinishedSentenceExtractor.looksMachineReadable(sentence) else { return }
         append(.sentencePass(sentence: sentence, words: words))
     }
+
+    /// Asked first by everything above. The record is off unless the writer switched it on,
+    /// and each of those calls used to scan up to a sentence of text (is this prose or an
+    /// address?) for every word typed before finding that out.
+    private var isRecording: Bool { isEnabled() && fileURL != nil }
 
     /// False for a word in the middle of a web address, an email address or code: the sentence it
     /// belongs to would not be saved, so neither is the word.
@@ -312,7 +317,7 @@ final class TrainingLog {
     }()
 
     private func append(_ event: TrainingLogEvent) {
-        guard isEnabled(), fileURL != nil else { return }
+        guard isRecording else { return }
         // The first line of a launch is preceded by the line that says which build wrote it.
         if order == 0, let session = session?() {
             write(TrainingLogLine(session, stamp: nextStamp()))

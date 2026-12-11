@@ -871,6 +871,46 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(notes.first?.before, "I want to")
     }
 
+    func test_tabWithAStripUpInAOneLineField_isRecordedAsNoRing() {
+        // #given a strip drawn in a one-line field, where Tab is the field's own and no ring is drawn
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.focus.role = "AXTextField"
+        harness.focus.setPrecedingText("I want to g")
+        harness.note("I want to g")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+
+        // #when Tab is pressed
+        let taken = harness.controller.observe(Self.key(48))
+
+        // #then it goes to the app, and the record says a word was on screen and why Tab was not its key
+        XCTAssertFalse(taken)
+        XCTAssertEqual(notes.map(\.how), ["noRing"])
+        XCTAssertEqual(notes.first?.what, "singleLine")
+        XCTAssertEqual(notes.first?.word, "go")
+    }
+
+    func test_tabWhileTheStripWaitsForTheLanguageModel_isRecordedAsHeld_notAsTheStripBefore() {
+        // #given a strip another part of the app took down, and then one held for a model that never answers
+        var isHeld = false
+        let harness = makeHarness(precedingText: "I want to g", isLanguageModelPending: { _ in isHeld })
+        harness.note("I want to g")
+        harness.controller.hidePredictions(because: "a test asked")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        isHeld = true
+        harness.focus.setPrecedingText("I want to ge")
+        harness.note("I want to ge")
+        XCTAssertTrue(harness.panel.isHidden)
+
+        // #when Tab is pressed during the wait
+        _ = harness.controller.observe(Self.key(48))
+
+        // #then the record names the held strip, with the word it would have shown
+        XCTAssertEqual(notes.map(\.how), ["heldForModel"])
+        XCTAssertEqual(notes.first?.before, "I want to")
+    }
+
     func test_tapSwitchedOffByTheSystem_makesTheNextTabReadTheFieldFirst() {
         // #given a strip for `g`, and keys the app got while the tap was off: the field moved on
         let harness = makeHarness(precedingText: "I want to g")
@@ -2502,14 +2542,16 @@ final class WordPredictionControllerTests: XCTestCase {
     }
 
     func test_typedRightAfterAClick_inAnAppThatNeverCatchesUp_theNextKeyStillHasAStrip() {
-        // #given a click with no strip up, and `to g` typed before any read
+        // #given a click with no strip up, and `to ` typed before any read
         let harness = makeHarness(precedingText: "I want ")
         harness.note("I want ")
         _ = harness.controller.observe(Self.key(53))
         harness.controller.notePointerDown()
         for letter in ["t", "o", " "] { _ = harness.controller.observe(Self.typed(letter)) }
 
-        // #when the app reports the first two of those keys, and the next letter is typed
+        // #when the app reports those keys one read behind the writer, twice
+        harness.focus.publish(precedingText: "I want t", focusChangeSequence: 1, sameElement: true)
+        XCTAssertNil(harness.controller.textAfterKeys(typing: ""))
         harness.focus.publish(precedingText: "I want to", focusChangeSequence: 1, sameElement: true)
         XCTAssertTrue(harness.controller.isBehindTheKeys("I want to"))
         _ = harness.controller.observe(Self.typed("g"))
@@ -2519,6 +2561,51 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.controller.textAfterKeys(typing: ""), "I want to g")
         XCTAssertFalse(harness.panel.isHidden)
         XCTAssertEqual(harness.panel.words.first, "go")
+    }
+
+    func test_typedRightAfterAClick_whereTheFieldEndedWithTheSameLetters_oneReadIsNotBuiltOn() {
+        // #given a click at the end of `I want to`, and `tom` typed before any read
+        let harness = makeHarness(precedingText: "I want to")
+        harness.note("I want to")
+        _ = harness.controller.observe(Self.key(53))
+        harness.controller.notePointerDown()
+        for letter in ["t", "o", "m"] { _ = harness.controller.observe(Self.typed(letter)) }
+
+        // #when the app reports the field as it was, which ends with the first two typed letters
+        harness.focus.publish(precedingText: "I want to", focusChangeSequence: 1, sameElement: true)
+
+        // #then that read is not taken for one that shows two of the keys
+        XCTAssertNil(harness.controller.textAfterKeys(typing: ""))
+    }
+
+    func test_lineSentByReturn_isKnownUntilTheFieldSaysItIsGone() {
+        // #given a line sent with Return
+        let harness = makeHarness(precedingText: "go there now")
+        harness.note("go there now")
+        _ = harness.controller.observe(Self.key(36))
+        XCTAssertEqual(harness.controller.lineSentByReturn, "go there now")
+
+        // #when the field reads as empty
+        harness.focus.setPrecedingText("")
+        harness.controller.noteFieldHasNoText()
+
+        // #then the line is let go: the next message may start the same way, and its reads
+        // are not reads of the old line
+        XCTAssertNil(harness.controller.lineSentByReturn)
+    }
+
+    func test_lineSentByReturn_isForgottenByAClick() {
+        // #given a line sent with Return, and no read since
+        let harness = makeHarness(precedingText: "go there now")
+        harness.note("go there now")
+        _ = harness.controller.observe(Self.key(53))
+        _ = harness.controller.observe(Self.key(36))
+
+        // #when the writer clicks somewhere
+        harness.controller.notePointerDown()
+
+        // #then what Return did is no longer what the next empty read is about
+        XCTAssertNil(harness.controller.lineSentByReturn)
     }
 
     func test_clickThenDeleteThenRetype_aReadWithOnlySomeOfTheDeletes_isNotTakenForTheText() {

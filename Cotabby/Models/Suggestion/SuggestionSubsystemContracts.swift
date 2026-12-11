@@ -384,6 +384,10 @@ protocol WordPredictionPresenting: AnyObject {
     /// so it is the one that can tell; the coordinator asks before it takes a read of the field
     /// for the text those keys left.
     func isBehindTheKeys(_ precedingText: String) -> Bool
+    /// The line Return was pressed on, while the field has not yet said what Return did. A
+    /// field that then reads as empty was emptied by sending that line, and not by Select
+    /// All and Delete or a redraw. Nil when the keys did not know the text at the Return.
+    var lineSentByReturn: String? { get }
     /// Whether `precedingText` already ends with a key whose callback is only now running: the
     /// host was told about the key before Cotabby was. Asked before the presenter is given that
     /// key. Nil when the presenter does not know what the keys before it left (after an arrow, a
@@ -425,6 +429,7 @@ extension WordPredictionPresenting {
     func isOffering(_ word: String) -> Bool { false }
     var isSilencedForThisWord: Bool { false }
     func noteFieldHasNoText() {}
+    var lineSentByReturn: String? { nil }
 }
 
 /// The suggestion coordinator's handle on the per-sentence proofreading card.

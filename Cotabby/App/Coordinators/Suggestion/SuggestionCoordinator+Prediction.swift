@@ -568,21 +568,30 @@ extension SuggestionCoordinator {
         // Not while the writer has typed since and this read is only behind them: after
         // Return the first letter's strip is drawn from the key, and an app that still
         // read as empty took it down again until it had published the letter.
-        if wordPredictionPresenter?.isBehindTheKeys(rawContext.precedingText) != true {
+        let isBehindTheKeys = wordPredictionPresenter?.isBehindTheKeys(rawContext.precedingText) == true
+        if !isBehindTheKeys {
             wordPredictionPresenter?.hidePredictions(because: "the field reads as empty")
         }
+        // Asked before the presenter is told of the empty field, which is when it lets the
+        // line go.
+        let sentLine = wordPredictionPresenter?.lineSentByReturn
         wordPredictionPresenter?.noteFieldHasNoText()
         // The word the spelling bar was offered for is gone with the rest of the text. Left
         // up, the bar went on taking Tab and the arrows for five seconds with nothing to fix.
         candidateOfferPresenter?.dismissChoices()
-        // Fixes waiting for their verdict were made in text that is gone. One that was
-        // standing when the line was sent is confirmed by that (`observe`). The result
-        // used to be thrown away here.
-        settleAutoFixOutcomes(precedingText: rawContext.precedingText)
-        // So is the word watched for a correction by hand. A one-word message (`thx `) has
-        // nothing before it, so the first word of the next message read as that word retyped,
-        // and three such starts made `thx` a slip that is fixed without a question.
-        selfCorrections.reset()
+        // The two below let go of what they remember about the text, so not on a read that
+        // is only behind the keys. A fix typed from the keys into an empty field was
+        // forgotten by the app's late empty read, and with it the knowledge that the slip
+        // the app shows next already has its fix on the way.
+        if !isBehindTheKeys {
+            // Fixes waiting for their verdict were made in text that is gone. One that was
+            // standing in a line the writer sent is confirmed by that (`observe`).
+            settleAutoFixOutcomes(precedingText: rawContext.precedingText, sentLine: sentLine)
+            // So is the word watched for a correction by hand. A one-word message (`thx `) has
+            // nothing before it, so the first word of the next message read as that word retyped,
+            // and three such starts made `thx` a slip that is fixed without a question.
+            selfCorrections.reset()
+        }
         clearSuggestion()
         hideOverlay(reason: "Overlay hidden because the field has no typed text yet.")
         state = .idle
@@ -1074,11 +1083,11 @@ extension SuggestionCoordinator {
     /// Teaches the personal history from how the writer reacted to earlier auto-fixes: a fix they
     /// typed past is recorded as accepted, one they undid marks the typed word as intended so it is
     /// never auto-fixed again.
-    private func settleAutoFixOutcomes(precedingText: String) {
+    private func settleAutoFixOutcomes(precedingText: String, sentLine: String? = nil) {
         let context = focusModel.snapshot.context
         let outcomes = autoFixOutcomes.observe(
             precedingText, field: context?.focusChangeSequence ?? 0, trailingText: context?.trailingText ?? "",
-            element: context?.elementIdentifier
+            element: context?.elementIdentifier, sentLine: sentLine
         )
         for outcome in outcomes {
             switch outcome.kind {

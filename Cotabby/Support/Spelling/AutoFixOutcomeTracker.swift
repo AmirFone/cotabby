@@ -112,15 +112,19 @@ nonisolated struct AutoFixOutcomeTracker {
     /// writer replaced from one they only typed in front of, and a line that was sent from a
     /// caret moved to the start of a line that is still there.
     ///
+    /// `sentLine` is the line Return was pressed on, when the field now reads as empty and
+    /// the keys say that is why (`settleFixesInTextThatIsGone`).
+    ///
     /// One fix in five used to be dropped here without a verdict, and those were wrong four
     /// times as often as the rest: the wrong ones were the ones that taught nothing. Each way
     /// of losing one has its own rule now (`step`, `settleFixesInTextThatIsGone`).
     mutating func observe(
-        _ precedingText: String, field: UInt64 = 0, trailingText: String = "", element: String? = nil
+        _ precedingText: String, field: UInt64 = 0, trailingText: String = "", element: String? = nil, sentLine: String? = nil
     ) -> [AutoFixOutcome] {
         guard !precedingText.allSatisfy(\.isWhitespace) else {
             // The caret at the start of a line that still has text is not that line sent.
-            return trailingText.allSatisfy(\.isWhitespace) ? settleFixesInTextThatIsGone(field: field, element: element) : []
+            guard trailingText.allSatisfy(\.isWhitespace) else { return [] }
+            return settleFixesInTextThatIsGone(sentLine: sentLine, field: field, element: element)
         }
         var outcomes: [AutoFixOutcome] = []
         pending = pending.compactMap { item in
@@ -148,20 +152,34 @@ nonisolated struct AutoFixOutcomeTracker {
     /// very start of a message has no text before it, so every later text "begins with" it,
     /// and the same slip in the next message was read as the first fix undone.
     ///
-    /// A fix that was standing when the text went is confirmed by that. It used to need
-    /// another finished word after it, so a fix to the last word of a message could never be
-    /// confirmed, and the words that end messages (`here`, `right`, `it`) never became habits
-    /// however often they were fixed.
-    private mutating func settleFixesInTextThatIsGone(field: UInt64, element: String?) -> [AutoFixOutcome] {
+    /// A fix that was standing in a line the writer sent is confirmed by that. It used to
+    /// need another finished word after it, so a fix to the last word of a message could
+    /// never be confirmed, and the words that end messages (`here`, `right`, `it`) never
+    /// became habits however often they were fixed.
+    ///
+    /// Only a sent line says so. A field also reads as empty after Select All and Delete,
+    /// which is what a writer does to a message a wrong fix has spoiled, and for a moment
+    /// while some apps redraw. Confirmed by those, a wrong fix to a name counted towards a
+    /// habit and the name was unlearned. So the line Return was pressed on is asked for, and
+    /// the fix has to stand in it as well as in the last read: Backspace held into the fix
+    /// and Return pressed before a read showed it is not a fix that was kept.
+    private mutating func settleFixesInTextThatIsGone(sentLine: String?, field: UInt64, element: String?) -> [AutoFixOutcome] {
         var outcomes: [AutoFixOutcome] = []
         pending = pending.filter { item in
             guard item.isIn(field: field, element: element) else { return true }
-            if item.wasSeen, item.stoodAtTheLastRead {
+            if item.wasSeen, item.stoodAtTheLastRead, let sentLine, Self.stands(item, in: sentLine) {
                 outcomes.append(AutoFixOutcome(kind: .confirmed, typo: item.typo, fix: item.fix))
             }
             return false
         }
         return outcomes
+    }
+
+    /// Without case: an app may have capitalized the first word since the fix was made.
+    private static func stands(_ item: Pending, in line: String) -> Bool {
+        let line = line.lowercased()
+        let before = item.textBefore.lowercased()
+        return line.hasPrefix(before) && rest(line.dropFirst(before.count), afterFix: item.fix) != nil
     }
 
     private enum Step {
@@ -173,15 +191,41 @@ nonisolated struct AutoFixOutcomeTracker {
     /// Finds the fix's place in a read that does not begin with the text before it. Nil when
     /// the place is found and the read reaches it; otherwise what to do with the fix.
     private static func stepWithoutThePlace(of item: inout Pending, precedingText: String, trailingText: String) -> Step? {
-        // A read that is only short of the text before the fix: an app that is behind, or
-        // Backspace held past the fix. The fix is not judged by it, and not forgotten: the
-        // slip typed again after that is still the fix undone.
-        if item.textBefore.hasPrefix(precedingText) { return .wait }
-        guard let moved = textBefore(item.textBefore, withOneWordEditedIn: precedingText + trailingText, typo: item.typo, fix: item.fix)
-        else { return .drop }
+        if item.textBefore.hasPrefix(precedingText) {
+            return stepForAShortRead(of: &item, missing: item.textBefore.dropFirst(precedingText.count))
+        }
+        let text = precedingText + trailingText
+        guard let moved = textBefore(item.textBefore, withOneWordEditedIn: text, typo: item.typo, fix: item.fix),
+              isStillThere(item, after: text.dropFirst(moved.count)) else { return .drop }
         item.textBefore = moved
         // The caret is still back at the word that was edited.
         return precedingText.hasPrefix(moved) ? nil : .wait
+    }
+
+    /// A read that is only short of the text before the fix: an app that is behind, or
+    /// Backspace held past the fix. The fix is not judged by it, and not forgotten: the slip
+    /// typed again right after is still the fix undone.
+    ///
+    /// Only as far back as the word before the fix. A writer who deletes further is
+    /// rewording, and the same slip in the new wording (their slips recur) is a new slip, not
+    /// the old fix undone: counted as that, it took a habit down and marked the word as one
+    /// to leave alone. A fix no read has shown yet waits however short the read: that is an
+    /// app that is behind.
+    private static func stepForAShortRead(of item: inout Pending, missing: Substring) -> Step {
+        item.stoodAtTheLastRead = false
+        guard item.wasSeen else { return .wait }
+        return missing.dropLast().contains(where: \.isWhitespace) ? .drop : .wait
+    }
+
+    /// Whether the fix can be followed to the place one edited word has moved it to: it
+    /// stands there, or no read has shown it yet and the slip (or nothing) is there still.
+    ///
+    /// Without this the move was taken on trust, and "one earlier word edited" is also what a
+    /// reworded neighbour looks like: `most of` made into `more for` read as `most` edited and
+    /// the fix `of` replaced by `for`, which took the habit down and taught the opposite fix.
+    private static func isStillThere(_ item: Pending, after there: Substring) -> Bool {
+        if rest(there, afterFix: item.fix) != nil { return true }
+        return !item.wasSeen && (there.allSatisfy(\.isWhitespace) || there.lowercased().hasPrefix(item.typo))
     }
 
     private static func step(for item: inout Pending, precedingText: String, trailingText: String) -> Step {

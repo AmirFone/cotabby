@@ -34,7 +34,7 @@ final class AutoFixOutcomeTrackerTests: XCTestCase {
         XCTAssertEqual(tracker.observe("the "), [])
 
         // #when the message is sent (the field is empty) and the next one starts with the slip
-        XCTAssertEqual(tracker.observe(""), [.init(kind: .confirmed, typo: "teh", fix: "the")])
+        XCTAssertEqual(tracker.observe("", sentLine: "the "), [.init(kind: .confirmed, typo: "teh", fix: "the")])
         let outcomes = tracker.observe("teh ")
 
         // #then nothing was undone: the first fix went with its message
@@ -203,11 +203,101 @@ final class AutoFixOutcomeTrackerTests: XCTestCase {
         XCTAssertEqual(tracker.observe("see you tomorrow "), [])
 
         // #when the message is sent
-        let outcomes = tracker.observe("")
+        let outcomes = tracker.observe("", sentLine: "see you tomorrow ")
 
         // #then the fix stood to the end, and is confirmed
         XCTAssertEqual(outcomes, [.init(kind: .confirmed, typo: "tomorow", fix: "tomorrow")])
         XCTAssertEqual(tracker.pendingCount, 0)
+    }
+
+    func test_fieldEmptiedWithoutALineSent_isNoVerdict() {
+        // #given a fix to the last word, seen in the field
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "tomorow", fix: "tomorrow", precedingText: "see you tomorow ")
+        XCTAssertEqual(tracker.observe("see you tomorrow "), [])
+
+        // #when the field reads as empty and no Return was pressed (Select All and Delete)
+        let outcomes = tracker.observe("")
+
+        // #then the fix is forgotten, and not counted as kept
+        XCTAssertEqual(outcomes, [])
+        XCTAssertEqual(tracker.pendingCount, 0)
+    }
+
+    func test_lineSentAfterTheFixWasHalfDeleted_isNoVerdict() {
+        // #given a fix seen standing, and then a read from Backspace held into the text before it
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "tomorow", fix: "tomorrow", precedingText: "see you tomorow ")
+        XCTAssertEqual(tracker.observe("see you tomorrow "), [])
+        XCTAssertEqual(tracker.observe("see yo"), [])
+
+        // #then a line sent from there does not confirm a fix that is no longer in it
+        XCTAssertEqual(tracker.observe("", sentLine: "see yo"), [])
+    }
+
+    func test_lineSentWithoutTheFixInIt_isNoVerdict() {
+        // #given a fix seen standing, deleted before any read showed it
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "tomorow", fix: "tomorrow", precedingText: "see you tomorow ")
+        XCTAssertEqual(tracker.observe("see you tomorrow "), [])
+
+        // #then the line the keys say was sent decides, and the fix is not in it
+        XCTAssertEqual(tracker.observe("", sentLine: "see you tom"), [])
+    }
+
+    func test_neighbourOfTheFixReworded_isNotTheFixReplaced() {
+        // #given a fix seen standing after `most`
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "fo", fix: "of", precedingText: "most fo ")
+        XCTAssertEqual(tracker.observe("most of "), [])
+
+        // #when the writer deletes both words and writes something else
+        var outcomes = tracker.observe("more ")
+        outcomes += tracker.observe("more for ")
+
+        // #then `for` is not what they meant by `fo`
+        XCTAssertEqual(outcomes, [])
+        XCTAssertEqual(tracker.pendingCount, 0)
+    }
+
+    func test_wordInsertedBeforeTheFix_isNotTheFixReplaced() {
+        // #given a fix seen standing after `is in`
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "is in teh ")
+        XCTAssertEqual(tracker.observe("is in the "), [])
+
+        // #when a word is typed in earlier, which moves everything after it
+        let outcomes = tracker.observe("is it in the box ")
+
+        // #then the word now in the fix's old place is not a replacement for it
+        XCTAssertEqual(outcomes, [])
+        XCTAssertEqual(tracker.pendingCount, 0)
+    }
+
+    func test_deletedBackPastTheWordBeforeTheFix_thenTheSlipAgain_isANewSlip() {
+        // #given a fix seen standing
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "tihnk", fix: "think", precedingText: "well I tihnk ")
+        XCTAssertEqual(tracker.observe("well I think "), [])
+
+        // #when the writer deletes back two words to reword, and makes the slip again
+        var outcomes = tracker.observe("well")
+        outcomes += tracker.observe("well I tihnk ")
+
+        // #then that is not the first fix undone
+        XCTAssertEqual(outcomes, [])
+    }
+
+    func test_appCapitalizesTheFirstWord_beforeTheFixIsShown_theFixIsStillAwaited() {
+        // #given a fix typed from the keys that no read has shown yet
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "teh", fix: "the", precedingText: "i saw teh ")
+
+        // #when the app's late read has its own capital and still the slip
+        XCTAssertEqual(tracker.observe("I saw teh "), [])
+
+        // #then that slip is known to have its fix on the way
+        XCTAssertTrue(tracker.isAwaitingFix(in: "I saw teh "))
     }
 
     func test_lineClearedWhileTheFixWasBeingRetyped_isNoVerdict() {

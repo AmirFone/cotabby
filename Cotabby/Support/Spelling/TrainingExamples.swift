@@ -231,9 +231,13 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
 ///   turned down (`declined`).
 /// - `tap`: macOS switched a keyboard tap off (`timeout`: Cotabby answered a key too slowly;
 ///   `userInput`), and keys went past Cotabby until it was back on.
-/// - `tabPassed`: Tab was pressed within two seconds of the strip going, and went to the app.
-///   `how` is why the strip had gone, in the fixed words of whoever took it down; `word` the
-///   word the ring was on; `after` the milliseconds since it went.
+/// - `tabPassed`: Tab went to the app when the writer may have meant a word of the strip.
+///   Pressed within two seconds of the strip going: `how` is why it had gone, in the fixed
+///   words of whoever took it down, `word` the word the ring was on, `after` the milliseconds
+///   since. With a strip on screen that had no ring (`noRing`): `what` says whether Tab is
+///   the field's own (`singleLine`, `codeEditor`) or the field had changed since the strip
+///   was drawn (`readChanged`). With a strip waiting for the language model
+///   (`heldForModel`): `word` is the word it would have shown first.
 nonisolated struct TrainingNote: Equatable, Sendable {
     let kind: String
     var how: String
