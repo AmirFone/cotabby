@@ -571,6 +571,8 @@ extension SuggestionCoordinator {
         let isBehindTheKeys = wordPredictionPresenter?.isBehindTheKeys(rawContext.precedingText) == true
         if !isBehindTheKeys {
             wordPredictionPresenter?.hidePredictions(because: "the field reads as empty")
+        } else {
+            CotabbyLogger.suggestion.debug("Empty read taken as behind the keys")
         }
         // Asked before the presenter is told of the empty field, which is when it lets the
         // line go.
@@ -661,7 +663,10 @@ extension SuggestionCoordinator {
         // than the app reports. Fixing it a second time is the loop they were getting out of.
         // The read route has always stood down here (`carryOut`); the keys routes did not.
         let element = focusModel.snapshot.context?.elementIdentifier
-        guard !autoFixOutcomes.isAwaitingFix(in: text, field: field, element: element) else { return false }
+        guard !autoFixOutcomes.isAwaitingFix(in: text, field: field, element: element) else {
+            CotabbyLogger.suggestion.debug("Fix from the keys not typed: this word's fix is still awaited")
+            return false
+        }
         let decision = prepared.inputs.decide(settings: typoGateSettings())
         guard case let .applyCorrection(word, correctedWord) = decision else { return false }
         // This text has been looked at; the read that shows it later must not start over.

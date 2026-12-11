@@ -508,7 +508,7 @@ stall_cases() {
     esac
   done
   echo "TIME  stalling app: Tab picked the word $picked of $rounds, reached the app $leaked, did nothing $dropped"
-  echo "TIME  stalling app: reads left unanswered that kept the field: $(since_mark | grep -c "Field kept: the app left a read unanswered"), strips taken down for a lost field: $(since_mark | grep -c "Word strip hidden: focus moved")"
+  echo "TIME  stalling app: reads left unanswered that kept the field: $(since_mark | grep -c "Field kept: "), strips taken down for a lost field: $(since_mark | grep -c "Word strip hidden: focus moved")"
   check "stalling app: no Tab reached the app" "0" "$leaked"
   check "stalling app: Tab picked the word every time" "$rounds" "$picked"
   check "stalling app: Tab never left anything but the word" "0" "$garbled"

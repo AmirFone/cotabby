@@ -68,6 +68,26 @@ nonisolated struct UnansweredReadGrace: Equatable, Sendable {
         return now - seen >= Self.longestNanoseconds
     }
 
+    /// Whether the text of a capture is believed, when it shows the same field as before.
+    ///
+    /// A capture asks the app several questions, and the text is put together from the answers:
+    /// where the caret is, how long the text is, the characters on each side. When one of them
+    /// goes unanswered the capture still comes back with a field, and with a hole where that
+    /// answer belonged: the text before the caret empty, or the text after it. Nothing marks the
+    /// hole. To everything that reads the snapshot it is a field the writer just emptied, and
+    /// a strip that was on screen for a word typed a second ago found, at Tab, that "the field
+    /// had changed" and typed nothing.
+    ///
+    /// So a side of the caret that had text and now has none (`lostText`) is not believed in a
+    /// capture the app did not fully answer, for as long as an unanswered read is believed to be
+    /// a busy app. A field the writer really emptied in that moment is seen by the next capture,
+    /// a few milliseconds later. In an app that leaves a read unanswered in every capture it
+    /// is seen after `longestNanoseconds`, like a field that is really gone.
+    func believesText(leftUnanswered: Bool, lostText: Bool, at now: UInt64) -> Bool {
+        guard leftUnanswered, lostText, let seen = fieldLastSeenAt, now >= seen else { return true }
+        return now - seen >= Self.longestNanoseconds
+    }
+
     /// Whether the field last seen is kept although the capture at `now` found none.
     /// `leftUnanswered`: the app failed to answer at least one read during that capture.
     func keepsField(leftUnanswered: Bool, sameApplication: Bool, at now: UInt64) -> Bool {

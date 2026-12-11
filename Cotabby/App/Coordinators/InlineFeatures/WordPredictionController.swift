@@ -1545,6 +1545,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             type(word, attempt: attempt, lettersAtTheKey: lettersAtTheKey)
         case .behind where appMayStillPublishTheLastKeys:
             guard bringStripUpToTheKeys() else {
+                let keysKnown = keys.text != nil
+                CotabbyLogger.suggestion.debug("Pick: the field is behind the keys, which leave no word (keys known: \(keysKnown))")
                 miss(.fieldChanged, word: word)
                 return
             }
@@ -1779,7 +1781,18 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// after a key whose effect is not known. The strip comes back with the next settled read.
     @discardableResult
     private func refreshIfStale() -> FieldCheck {
-        guard showing?.isStale == true else { return .current }
+        guard let shown = showing else { return .current }
+        if !shown.isStale {
+            // A read confirmed this strip. If the latest read still shows its text, the pick
+            // needs no other. If it does not, that read is not taken as the last word: it came
+            // after the confirming one with no key between, and the usual reason is a read the
+            // app answered in part (a busy chat app, the text before the caret back as empty).
+            // The pick used to end there, "the field changed", with the word on screen and the
+            // field exactly as the strip was drawn for. Reading again costs a few milliseconds
+            // and only in that case.
+            guard textToReplace(under: shown, fromKeys: false) == nil else { return .current }
+            CotabbyLogger.suggestion.debug("Pick: the last read does not show the strip's text; reading the field again")
+        }
         focusModel.refreshNow()
         // `showing` is read again after the refresh: the read can hide the strip (another field)
         // or give its field a new number (`enterField`).
@@ -1843,6 +1856,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         guard let current = showing else { return .wordGone }
         let prefix = current.prediction.prefix
         guard let precedingText = textToReplace(under: current, fromKeys: fromKeys), precedingText.hasSuffix(prefix) else {
+            logPickRefused(under: current, fromKeys: fromKeys)
             return .fieldChanged
         }
         guard !caretIsInsideAWord else { return .caretInsideWord }
@@ -1917,6 +1931,23 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         let isBehindOwnPick = current.followsPick && current.prediction.prefix.isEmpty
             && shownText.hasPrefix(context.precedingText)
         return isBehindOwnPick ? shownText : nil
+    }
+
+    /// Why a pick found the field not to be the one its strip was drawn for, in counts and
+    /// yes-or-no answers only (never the text): a week of "Tab did nothing" could not be told
+    /// apart from the log, a read behind the keys from a field that had really changed.
+    private func logPickRefused(under current: Showing, fromKeys: Bool) {
+        let context = focusModel.snapshot.context
+        let read = context?.precedingText ?? ""
+        let facts = [
+            "fromKeys \(fromKeys)", "stale \(current.isStale)", "followsPick \(current.followsPick)",
+            "field \(context != nil)", "sameField \(context?.focusChangeSequence == current.focusChangeSequence)",
+            "read \(read.count)", "shown \(shownText.count)", "keys \(keys.text?.count ?? -1)",
+            "readStartsShown \(shownText.hasPrefix(read))", "shownStartsRead \(read.hasPrefix(shownText))",
+            "keysAreShown \(keys.text == shownText)", "prefix \(current.prediction.prefix.count)",
+            "sameButForCase \(read.lowercased() == shownText.lowercased())"
+        ]
+        CotabbyLogger.suggestion.debug("Pick refused: \(facts.joined(separator: ", "))")
     }
 
     /// A letter or digit right after the caret: the writer is editing inside a word, or directly

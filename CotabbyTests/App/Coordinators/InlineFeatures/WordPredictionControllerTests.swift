@@ -42,6 +42,58 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.inserter.replacements.first?.text, "go ")
     }
 
+    func test_tabAfterAReadThatCameBackWithoutTheText_readsTheFieldAgain_andPicks() {
+        // #given a strip a read has confirmed, and then a read the app answered in part: the
+        // same field, with nothing before the caret
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        harness.focus.setPrecedingText("")
+        harness.focus.textAtTheNextRefresh = "I want to g"
+
+        // #when Tab is pressed
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+
+        // #then the field is read once more, and the word is typed over the letter
+        XCTAssertEqual(harness.focus.refreshes, 1)
+        XCTAssertEqual(harness.inserter.replacements.first?.deleteCount, 1)
+        XCTAssertEqual(harness.inserter.replacements.first?.text, "go ")
+    }
+
+    func test_tabOnAStripTheLastReadStillShows_doesNotReadTheFieldAgain() {
+        // #given a strip a read has confirmed, and no read since
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+
+        // #when Tab is pressed
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the pick types from that read
+        XCTAssertEqual(harness.focus.refreshes, 0)
+        XCTAssertEqual(harness.inserter.replacements.first?.text, "go ")
+    }
+
+    func test_tabWhenTheFieldReallyHoldsOtherText_typesNothing() {
+        // #given a strip a read has confirmed, and a field that now holds other text and goes
+        // on holding it when read again
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        harness.focus.setPrecedingText("Something else")
+
+        // #when Tab is pressed, and the second look a moment later has been taken
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        XCTAssertTrue(waitFor(timeout: 2) { notes.contains { $0.kind == "pickMiss" } })
+
+        // #then nothing is typed over text the strip was not drawn for
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
+        XCTAssertEqual(notes.filter { $0.kind == "pickMiss" }.map(\.how), ["fieldChanged"])
+    }
+
     func test_tabCompletesAWordBegunRightAfterADot_andLeavesTheWordBeforeItAlone() {
         // #given a word begun against a dot, as in a table name (`want.t`)
         let harness = makeHarness(precedingText: "I want.t")
@@ -3109,7 +3161,18 @@ final class StripFocus: SuggestionFocusProviding {
         )
     }
 
-    func refreshNow() {}
+    /// What the field turns out to hold when it is read again on demand, for a test whose
+    /// last snapshot is not what the field holds (a read the app answered in part).
+    var textAtTheNextRefresh: String?
+    private(set) var refreshes = 0
+
+    func refreshNow() {
+        refreshes += 1
+        guard let text = textAtTheNextRefresh else { return }
+        textAtTheNextRefresh = nil
+        setPrecedingText(text)
+    }
+
     func invalidateTransientCaretCaches() {}
 
     func setPrecedingText(_ text: String) {

@@ -257,17 +257,14 @@ final class FocusTracker {
 
         let leftUnanswered = AXHelper.unansweredReadCount != unansweredBefore
         if let read = capture.snapshot.context {
-            if let published = snapshot.context, !unansweredGrace.believesField(
-                leftUnanswered: leftUnanswered,
-                isSameFocus: focusedIdentityInLastCapture != nil && focusedIdentityInLastCapture == focusedIdentityLastBelieved,
-                isSameElement: !capture.didChangeFocusedInput || read.elementIdentifier == published.elementIdentifier,
-                at: ended
+            if let published = snapshot.context, let doubt = doubtAbout(
+                read, after: published, leftUnanswered: leftUnanswered, changedInput: capture.didChangeFocusedInput, at: ended
             ) {
                 // The capture gave the stand-in a new number before anyone could judge it.
                 lastFocusedInputSignature = fieldBefore.signature
                 focusChangeSequence = fieldBefore.sequence
                 fieldKeptThroughUnansweredReadCount &+= 1
-                CotabbyLogger.focus.debug("Field kept: another element answered for it while the app left a read unanswered")
+                CotabbyLogger.focus.debug("Field kept: \(doubt) while the app left a read unanswered")
                 return false
             }
             focusedIdentityLastBelieved = focusedIdentityInLastCapture
@@ -303,6 +300,28 @@ final class FocusTracker {
         )
 
         return snapshotChanged || capture.didChangeFocusedInput
+    }
+
+    /// Why a capture that found a field is not believed, or nil when it is: the app left one of
+    /// its reads unanswered, and what came back is another element standing in for the field or
+    /// the field with a side of its text missing (`UnansweredReadGrace`). The words go into the
+    /// log line, so a week of "Tab did nothing" can be told from the log by its cause.
+    private func doubtAbout(
+        _ read: FocusedInputSnapshot, after published: FocusedInputSnapshot, leftUnanswered: Bool, changedInput: Bool, at now: UInt64
+    ) -> String? {
+        let isSameElement = !changedInput || read.elementIdentifier == published.elementIdentifier
+        let isSameFocus = focusedIdentityInLastCapture != nil && focusedIdentityInLastCapture == focusedIdentityLastBelieved
+        if !unansweredGrace.believesField(leftUnanswered: leftUnanswered, isSameFocus: isSameFocus, isSameElement: isSameElement, at: now) {
+            return "another element answered for it"
+        }
+        let lostText = isSameElement && (
+            (read.precedingText.isEmpty && !published.precedingText.isEmpty)
+                || (read.trailingText.isEmpty && !published.trailingText.isEmpty)
+        )
+        if !unansweredGrace.believesText(leftUnanswered: leftUnanswered, lostText: lostText, at: now) {
+            return "its text came back with a side missing"
+        }
+        return nil
     }
 
     /// Whether the app that owned the published snapshot's field is still the one in front. Asked

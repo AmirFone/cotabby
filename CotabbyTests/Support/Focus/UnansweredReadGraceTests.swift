@@ -117,4 +117,38 @@ final class UnansweredReadGraceTests: XCTestCase {
         // #then an unanswered read at 2.5 s is within the wait counted from the second
         XCTAssertTrue(grace.keepsField(leftUnanswered: true, sameApplication: true, at: 2_500 * millisecond))
     }
+
+    func test_textGoneFromASideOfTheCaret_inACaptureLeftUnanswered_isNotBelieved() {
+        // #given a field read at 1 s, with text
+        var grace = UnansweredReadGrace()
+        grace.noteFieldSeen(at: 1_000 * millisecond)
+
+        // #when the next capture leaves a read unanswered and shows the field without that text
+        let believes = grace.believesText(leftUnanswered: true, lostText: true, at: 1_080 * millisecond)
+
+        // #then the text is not taken to be gone
+        XCTAssertFalse(believes)
+    }
+
+    func test_textGone_inACaptureAnsweredInFull_isBelieved() {
+        // #given a field read at 1 s, with text
+        var grace = UnansweredReadGrace()
+        grace.noteFieldSeen(at: 1_000 * millisecond)
+
+        // #then a capture with every answer is believed, and so is one with a hole that still has its text
+        XCTAssertTrue(grace.believesText(leftUnanswered: false, lostText: true, at: 1_080 * millisecond))
+        XCTAssertTrue(grace.believesText(leftUnanswered: true, lostText: false, at: 1_080 * millisecond))
+    }
+
+    func test_textThatStaysGone_isBelievedAfterTheLongestWait() {
+        // #given a field read at 1 s, and no believed read since
+        var grace = UnansweredReadGrace()
+        grace.noteFieldSeen(at: 1_000 * millisecond)
+
+        // #when the field still reads as emptied 1.3 s later, in an app that never answers in full
+        let believes = grace.believesText(leftUnanswered: true, lostText: true, at: 2_300 * millisecond)
+
+        // #then the writer did empty it
+        XCTAssertTrue(believes)
+    }
 }
