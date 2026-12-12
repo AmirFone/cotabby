@@ -968,11 +968,23 @@ struct FocusSnapshotResolver {
 
         let trailingText: String
         if afterLength > 0 {
-            trailingText = AXHelper.parameterizedStringValue(
+            // A read of the text after the caret that failed used to count as "nothing follows",
+            // while the two reads above fall back to the whole value. Everything that asks
+            // whether the caret ends its line then answered yes in the middle of one: Right
+            // stepped along the strip instead of moving the caret, and a pick added a space in
+            // front of the next word. The whole value is asked for first; only when that fails
+            // too is the text after the caret left out, as before.
+            if let read = AXHelper.parameterizedStringValue(
                 for: kAXStringForRangeParameterizedAttribute as CFString,
                 range: NSRange(location: afterStart, length: afterLength),
                 on: element
-            ) ?? ""
+            ) {
+                trailingText = read
+            } else if let whole = fullTextSelection() {
+                return whole
+            } else {
+                trailingText = ""
+            }
         } else {
             trailingText = ""
         }

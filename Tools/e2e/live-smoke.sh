@@ -53,7 +53,9 @@ KEYS="$HOST_FILES/keys.txt"
 mkdir -p "$HOST_FILES"
 LOCK="$HOST_FILES/run.lock"
 other_run=$(cat "$LOCK" 2>/dev/null)
-if [ -n "$other_run" ] && [ "$other_run" != "$$" ] && kill -0 "$other_run" 2>/dev/null; then
+# A process with that number that is not the suite is a number handed out again after a run was
+# killed: taken for a run, it kept every later run from starting, the clean-up below with it.
+if [ -n "$other_run" ] && [ "$other_run" != "$$" ] && ps -p "$other_run" -o command= 2>/dev/null | grep -q 'live-smoke.sh'; then
   echo "SKIP  another run of the suite is in progress (process $other_run)"; exit 2
 fi
 echo $$ > "$LOCK"
@@ -83,17 +85,76 @@ restore_keys() { # the keys to put back from the snapshot
       && defaults write "$DOMAIN" "$key" "$(sed -n '/<plist/,/<\/plist>/p' "$SNAPSHOT.$key")"
   done
 }
+# A file the snapshot has is copied back. One it has not is moved away only where the snapshot
+# says the writer had none (`.absent`): a copy that failed (this disk runs full) used to read as
+# "there was no such file", and the writer's own words went to the Trash at the end of the run.
 restore_file() { # live, snapshot
-  if [ -f "$2" ]; then cp "$2" "$1"; elif [ -f "$1" ]; then mv "$1" ~/.Trash/; fi
+  if [ -f "$2" ]; then cp "$2" "$1"
+  elif [ -f "$2.absent" ] && [ -f "$1" ]; then mv "$1" "$HOME/.Trash/$(basename "$1")-e2e-$(date +%s)"; fi
 }
-set_snapshot_aside() { [ -d "$SNAPSHOT_DIR" ] && mv "$SNAPSHOT_DIR" "$HOME/.Trash/cotabby-e2e-snapshot-$(date +%s)-$$"; }
+snapshot_file() { # live, snapshot
+  if [ ! -f "$1" ]; then : > "$2.absent"; return; fi
+  if ! cp "$1" "$2" || ! cmp -s "$1" "$2"; then
+    echo "SKIP  the writer's files could not be copied aside (is the disk full?): nothing was changed"
+    set_snapshot_aside; exit 2
+  fi
+}
+# The whole of the app's preferences as the snapshot has them, not a list of keys: the list was
+# always one key behind what the app writes (the last outcomes of a slip, the corrections of My
+# Words), and what a run taught under such a key stayed. An import adds and replaces and takes
+# nothing away, so what the run wrote under keys the snapshot does not have is deleted key by
+# key afterwards. The domain is never emptied first: a run stopped between an emptying and the
+# import would have left the writer with no settings at all.
+restore_prefs() {
+  plutil -lint "$SNAPSHOT" >/dev/null 2>&1 || return 1
+  defaults import "$DOMAIN" "$SNAPSHOT" || return 1
+  python3 -I - "$DOMAIN" "$SNAPSHOT" <<'PY'
+import plistlib, subprocess, sys
+domain, snapshot = sys.argv[1], sys.argv[2]
+kept = plistlib.load(open(snapshot, "rb"))
+exported = subprocess.run(["defaults", "export", domain, "-"], capture_output=True).stdout
+for key in (plistlib.loads(exported) if exported else {}):
+    if key not in kept:
+        subprocess.run(["defaults", "delete", domain, key])
+PY
+}
+restore_all() { # the preferences and the four files; 0 when the preferences were put back
+  restore_prefs; local prefs=$?
+  restore_file "$PHRASES" "$SNAPSHOT.phrases"
+  restore_file "$WORDS" "$SNAPSHOT.words"
+  restore_file "$JOURNAL" "$SNAPSHOT.journal"
+  restore_file "$TRAINING" "$SNAPSHOT.training"
+  return $prefs
+}
+# Out of the next run's way once what it holds has been put back. Not into the Trash alone: if
+# that move fails, a run that ended well would look killed to the next one.
+set_snapshot_aside() {
+  [ -d "$SNAPSHOT_DIR" ] || return 0
+  mv "$SNAPSHOT_DIR" "$HOME/.Trash/cotabby-e2e-snapshot-$(date +%s)-$$" 2>/dev/null \
+    || mv "$SNAPSHOT_DIR" "$HOST_FILES/snapshot-done-$(date +%s)-$$"
+}
+KILLED=0
 if [ -f "$SNAPSHOT" ]; then
-  echo "INFO  a past run was killed before it put the writer's switches back: they are put back first"
+  KILLED=1
+  other_was_running=0; [ -f "$SNAPSHOT_DIR/other-cotabby-was-running" ] && other_was_running=1
   pkill -f "Cotabby Dev.app/Contents/MacOS"; sleep 1.5
-  # shellcheck disable=SC2086
-  restore_keys $SWITCHES
-  if [ -f "$SNAPSHOT_DIR/other-cotabby-was-running" ] && ! pgrep -x Cotabby >/dev/null; then open -g -j /Applications/Cotabby.app; fi
-  set_snapshot_aside
+  if [ -n "$(find "$SNAPSHOT" -mmin -180 2>/dev/null)" ]; then
+    # The suite holds the keyboard while it runs, so in the little time since, the writer has
+    # taught the app next to nothing: everything goes back as the killed run found it.
+    echo "INFO  a run was killed a short while ago: the writer's words and settings are put back as it found them"
+    restore_all && set_snapshot_aside
+  else
+    echo "INFO  a past run was killed before it put the writer's switches back: they are put back first"
+    # shellcheck disable=SC2086
+    restore_keys $SWITCHES
+    # With the record switched off before that run, everything in the live file is the run's
+    # own typing and whatever was recorded since without the writer having asked for it.
+    if [ "$(/usr/libexec/PlistBuddy -c 'Print :cotabbyTrainingLogEnabled' "$SNAPSHOT" 2>/dev/null)" != true ]; then
+      restore_file "$TRAINING" "$SNAPSHOT.training"
+    fi
+    set_snapshot_aside
+  fi
+  if [ "$other_was_running" = 1 ] && ! pgrep -x Cotabby >/dev/null; then open -g -j /Applications/Cotabby.app; fi
   open "/Applications/Cotabby Dev.app"; sleep 2
 fi
 
@@ -155,8 +216,12 @@ if undone or any(word.lower() in slips for word in standing):
 sys.exit(3 if found and mode == "check" else 0)
 PY
 }
-leftovers_of_a_killed_run check
-if [ $? -eq 3 ]; then
+# Only after a killed run (or when asked: E2E_CLEAN_LEFTOVERS=1). A run that ended well put
+# the files back itself, and the record cannot tell a slip the suite typed from the same slip
+# typed by the writer: looked for on every start, their own corrections of `teh` went too.
+leftovers=0
+if [ "$KILLED" = 1 ] || [ "${E2E_CLEAN_LEFTOVERS:-0}" = 1 ]; then leftovers_of_a_killed_run check; leftovers=$?; fi
+if [ "$leftovers" -eq 3 ]; then
   echo "INFO  a past run was cut short: what it taught is taken out of the writer's words"
   trap ': > "$LOCK"; open "/Applications/Cotabby Dev.app"' EXIT
   pkill -f "Cotabby Dev.app/Contents/MacOS"; sleep 1.5
@@ -168,28 +233,22 @@ fi
 # The test picks and keeps words like a writer would; snapshot the writer's history and restore it
 # afterwards so a test run never teaches Cotabby anything.
 mkdir -p "$SNAPSHOT_DIR"
-defaults export "$DOMAIN" "$SNAPSHOT"
-[ -f "$WORDS" ] && cp "$WORDS" "$SNAPSHOT.words"
-[ -f "$PHRASES" ] && cp "$PHRASES" "$SNAPSHOT.phrases"
-[ -f "$JOURNAL" ] && cp "$JOURNAL" "$SNAPSHOT.journal"
-[ -f "$TRAINING" ] && cp "$TRAINING" "$SNAPSHOT.training"
+if ! defaults export "$DOMAIN" "$SNAPSHOT" || ! plutil -lint "$SNAPSHOT" >/dev/null 2>&1; then
+  echo "SKIP  the app's preferences could not be copied aside (is the disk full?): nothing was changed"
+  set_snapshot_aside; exit 2
+fi
+snapshot_file "$WORDS" "$SNAPSHOT.words"
+snapshot_file "$PHRASES" "$SNAPSHOT.phrases"
+snapshot_file "$JOURNAL" "$SNAPSHOT.journal"
+snapshot_file "$TRAINING" "$SNAPSHOT.training"
 # The app learns while it runs, so the writer's files are restored with the app stopped, then it is
 # relaunched; relaunching first would reload (and later re-save) what the test taught it.
 restore_history() {
   pkill -f "Cotabby Dev.app/Contents/MacOS"; sleep 1.5
-  # The whole of the app's preferences as they were, not a list of keys: the list was always
-  # one key behind what the app writes (the last outcomes of a slip, the corrections of My
-  # Words), and what a run taught under such a key stayed. Only with a snapshot that reads as
-  # a property list; without one nothing is deleted.
-  if plutil -lint "$SNAPSHOT" >/dev/null 2>&1; then
-    defaults delete "$DOMAIN" 2>/dev/null
-    defaults import "$DOMAIN" "$SNAPSHOT"
-  fi
-  restore_file "$PHRASES" "$SNAPSHOT.phrases"
-  restore_file "$WORDS" "$SNAPSHOT.words"
-  restore_file "$JOURNAL" "$SNAPSHOT.journal"
-  restore_file "$TRAINING" "$SNAPSHOT.training"
-  set_snapshot_aside
+  # The snapshot is only set aside once it has been put back: kept, the next run finds it and
+  # finishes the job.
+  if restore_all; then set_snapshot_aside
+  else echo "INFO  the app's preferences could not be put back; the snapshot is kept in $SNAPSHOT_DIR for the next run"; fi
   open "/Applications/Cotabby Dev.app"
   if [ "$OTHER_COTABBY" = 1 ] && ! pgrep -x Cotabby >/dev/null; then open -g -j /Applications/Cotabby.app; fi
 }
@@ -197,7 +256,9 @@ restore_history() {
 # leave the app in test mode, the training switch on and the released Cotabby quit, because the
 # clean-up was only set up after the launch.
 STREAM=""
-trap '[ -n "$STREAM" ] && kill "$STREAM" 2>/dev/null; pkill -x "$HOST" 2>/dev/null; restore_history; : > "$LOCK"' EXIT
+# A second signal used to end the clean-up halfway (stop pressed twice): once it has begun it
+# is not interrupted.
+trap 'trap "" TERM INT HUP; [ -n "$STREAM" ] && kill "$STREAM" 2>/dev/null; pkill -x "$HOST" 2>/dev/null; restore_history; : > "$LOCK"' EXIT
 if pgrep -x Cotabby >/dev/null; then
   if [ "${E2E_PAUSE_OTHER:-0}" = 1 ]; then
     OTHER_COTABBY=1; touch "$SNAPSHOT_DIR/other-cotabby-was-running"; pkill -x Cotabby; sleep 1
@@ -419,6 +480,28 @@ predict_cases() {
   second=$(strip_shown 2)
   press_option 19; sleep 1.0
   check "strip: Option-2 picks the second word" "I would like $second " "$(doc)"
+  # A pick types only the rest of its word when the field already holds the word's first
+  # letters, and deletes and retypes when the letters are in another case. One letter typed is
+  # the commonest pick there is; a letter pressed right behind Tab must land after the word.
+  clear_doc; mark; type_text "I would like t"; sleep 1.2
+  first=$(strip_shown 1)
+  if [ -n "$first" ]; then
+    press 48; sleep 1.0
+    check "strip: Tab after one typed letter completes the word" "I would like $first " "$(doc)"
+  else
+    echo "INFO  strip: no words were shown after one typed letter; the case is left out"
+  fi
+  clear_doc; type_text "Can you send me the rep"; sleep 1.2
+  press 48; send "$(printf 'type\t%s' "x")"; sleep 1.0
+  check "strip: a letter pressed right behind Tab lands after the word" "Can you send me the report x" "$(doc)"
+  clear_doc; mark; type_text "Can you send me the REP"; sleep 1.2
+  first=$(strip_shown 1)
+  if [ -n "$first" ]; then
+    press 48; sleep 1.0
+    check "strip: Tab over letters in another case retypes the word as shown" "Can you send me the $first " "$(doc)"
+  else
+    echo "INFO  strip: no words were shown for letters in capitals; the case is left out"
+  fi
   # Arrow keys: Right steps along the strip (the caret is at the end of the line, so it has nowhere
   # to go), Left steps back, and Return or Tab types the highlighted word.
   clear_doc; mark; type_text "I would like "; sleep 1.2

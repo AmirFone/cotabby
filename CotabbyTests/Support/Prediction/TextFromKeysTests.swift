@@ -4,6 +4,31 @@ import XCTest
 /// Locks down how a read of the field is placed against the keys typed since the last read: the
 /// text now, an earlier state of it (a host that is behind), or other text.
 final class TextFromKeysTests: XCTestCase {
+    func test_aDeleteThatTellsNothing_keepsTheTextBeforeItAsAStateToWaitOut() {
+        // #given a line typed a key at a time, and Command+Delete, whose effect the keys cannot tell
+        var keys = TextFromKeys()
+        keys.settle(on: "I can'")
+        keys.apply { $0 + "t" }
+        keys.apply(keepingStatesWhenUnknown: true) { _ in nil }
+
+        // #then the line as it was, and the state before it, may still be shown by a late app,
+        // and a line the keys never passed through is not one of them
+        XCTAssertNil(keys.text)
+        XCTAssertTrue(keys.isEarlierState("I can't"))
+        XCTAssertTrue(keys.isEarlierState("I can'"))
+        XCTAssertFalse(keys.isEarlierState(""))
+    }
+
+    func test_aKeyThatTellsNothing_otherThanADelete_forgetsTheStatesAsBefore() {
+        // #given a line and an arrow key, which leaves the text as it is
+        var keys = TextFromKeys()
+        keys.settle(on: "I can't")
+        keys.apply { _ in nil }
+
+        // #then a read of that same line is not a state to wait out: it is the text
+        XCTAssertFalse(keys.isEarlierState("I can't"))
+    }
+
     private func typed(_ added: String, after read: String) -> TextFromKeys {
         var keys = TextFromKeys()
         keys.settle(on: read)

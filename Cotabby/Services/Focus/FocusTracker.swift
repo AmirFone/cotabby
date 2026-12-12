@@ -60,6 +60,8 @@ final class FocusTracker {
     /// Keeps the field through a read the app in front did not answer in time, which is not the
     /// same as an answer that the field is gone (`UnansweredReadGrace`).
     private var unansweredGrace = UnansweredReadGrace()
+    /// Observers of app and Space changes, held from `start` to `stop`.
+    private var workspaceObservers: [NSObjectProtocol] = []
     /// The element the system named as focused: in the capture just made, and at the last read
     /// that was believed. Identities only (a hash and a process number, nothing is asked of the
     /// app). See `UnansweredReadGrace.believesField`.
@@ -133,6 +135,32 @@ final class FocusTracker {
         // resulting effective interval.
         refreshNow()
         scheduleTimer()
+        observeAppAndSpaceChanges()
+    }
+
+    /// Reads the field as soon as another app comes to the front or the Space changes.
+    ///
+    /// Polling alone learns of a switch at its next turn, and that turn is up to half a second
+    /// away once the writer has paused (`FocusPollBackoff`). A switch made with no key and no
+    /// click (a trackpad swipe, Mission Control, a notification) left the word strip up over the
+    /// old app for that long, and a Tab in that moment typed its word into the new one. The
+    /// notification is still only a reason to read: what is in front is decided by the read.
+    private func observeAppAndSpaceChanges() {
+        guard workspaceObservers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        let names = [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification]
+        workspaceObservers = names.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                // Delivered on the main queue (`queue:` above), so this asserts the main actor
+                // and does not hop to it.
+                MainActor.assumeIsolated { self?.readAfterAppOrSpaceChange() }
+            }
+        }
+    }
+
+    func readAfterAppOrSpaceChange() {
+        guard timer != nil else { return }
+        refreshNow()
     }
 
     /// Stops polling while leaving the most recent snapshot available to callers.
@@ -141,6 +169,8 @@ final class FocusTracker {
         timer?.invalidate()
         timer = nil
         scheduledInterval = nil
+        workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        workspaceObservers = []
     }
 
     /// The interval the poll timer should currently run at: the base interval stretched by idle

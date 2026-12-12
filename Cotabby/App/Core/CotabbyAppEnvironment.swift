@@ -287,8 +287,8 @@ final class CotabbyAppEnvironment {
         // to start sampling, so constructing it eagerly here costs nothing.
         let systemMetricsStore = SystemMetricsStore()
         let suggestionInserter = SuggestionInserter(suppressionController: suppressionController)
-        // While a fix deletes and retypes text, the writer's own keys wait and are replayed after it.
-        suggestionInserter.onWillPostDeletingEdit = { [weak inputMonitor] ownKeyDowns in
+        // While a fix or a picked word is typed, the writer's own keys wait and are replayed after it.
+        suggestionInserter.onWillPostEdit = { [weak inputMonitor] ownKeyDowns in
             inputMonitor?.holdTypingWhileEditsDrain(ownKeyDowns: ownKeyDowns)
         }
         // Commit accepted text through an IME-safe path (Accessibility / paste) while a composing IME

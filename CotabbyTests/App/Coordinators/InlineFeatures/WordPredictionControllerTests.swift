@@ -1109,10 +1109,33 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #when Tab is pressed before the field has been quiet long enough to be trusted
         _ = harness.controller.observe(Self.key(48))
-        wait(0.3)
+        wait(0.2)
+
+        // #then nothing is typed yet: a key that went unheard may not be in the field's text
+        XCTAssertTrue(harness.typedNothing)
+
+        // #when the field has been quiet for long enough
+        wait(0.4)
 
         // #then the pick's second look finds the same text and the word is typed
         XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
+    }
+
+    func test_tapSwitchedOffByTheSystem_andALetterThatWentUnheard_tabDoesNotTypeTheOldWord() {
+        // #given a strip for `g`, a tap the system switched off, and an `e` the app got meanwhile
+        // that it has not published yet
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        harness.controller.noteKeysMayHaveGoneUnheard()
+        _ = harness.controller.observe(Self.key(48))
+
+        // #when the app publishes the letter before the field has been quiet long enough
+        wait(0.2)
+        harness.focus.setPrecedingText("I want to ge")
+        wait(0.4)
+
+        // #then `go` is not completed after `ge`: whatever is typed fits the letters in the field
+        XCTAssertFalse(harness.inserter.insertedChunks.contains("o "))
     }
 
     func test_keysKeepTheStripUpPastTheIdleTime() {

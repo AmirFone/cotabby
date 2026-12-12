@@ -48,6 +48,24 @@ extension WordPredictionControllerTests {
 
     // MARK: - After a pick
 
+    func test_pickThatTypesOnlyTheRest_keepsTheCheckOfTheDeletingPickBeforeIt() throws {
+        // #given `GE` picked as `Get` in an app that lost a Backspace, then `t` typed and the
+        // next word picked, which only adds letters, before the field was read once
+        let log = EditNoteLog()
+        let harness = harnessAfterPick(log: log)
+        _ = harness.controller.observe(Self.typed("t"))
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+        let rest = try XCTUnwrap(harness.inserter.insertedChunks.last, "the second Tab typed no word")
+
+        // #when the field is read, with the letter still in front of the first word
+        read("I want to GGet t" + rest, in: harness)
+
+        // #then the first pick is still checked and repaired with the second word behind it
+        XCTAssertEqual(harness.inserter.replacements.last?.text, "Get t" + rest)
+        XCTAssertEqual(log.edits.map(\.how), ["repaired"])
+    }
+
     func test_pickThatLanded_endsTheCheckAsLanded_andTypesNothingMore() {
         // #given `GE` picked as `Get`
         let log = EditNoteLog()

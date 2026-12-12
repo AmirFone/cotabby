@@ -23,12 +23,23 @@ final class SuggestionInserter {
     /// the accept silently fails. Defaults to "no IME" so tests and previews need no wiring.
     var isComposingIMEActiveProvider: @MainActor () -> Bool = { false }
 
-    /// Called just before an edit that deletes text is posted, with the number of key-downs the
-    /// edit is made of. Wired to `InputMonitor.holdTypingWhileEditsDrain` in
-    /// `CotabbyAppEnvironment`, so a key the writer presses while the backspaces are going out
-    /// cannot land between them. The count lets the monitor hold typing until it has seen every
+    /// Called just before an edit is posted as keys, with the number of key-downs the edit is
+    /// made of. Wired to `InputMonitor.holdTypingWhileEditsDrain` in `CotabbyAppEnvironment`, so
+    /// a key the writer presses while the edit is going out cannot land in front of it or
+    /// between its backspaces. The count lets the monitor hold typing until it has seen every
     /// one of those keys go past, instead of for as long as posting them was expected to take.
-    var onWillPostDeletingEdit: (@MainActor (_ ownKeyDowns: Int) -> Void)?
+    ///
+    /// Also for an edit that only adds text. A picked word is typed a moment after its Tab
+    /// (the field is read first, and that read can take a third of a second in a busy app),
+    /// and a letter pressed in that moment is already waiting at the tap: without the hold it
+    /// went to the app first and the rest of the word landed behind it (`th`, Tab, `w` gave
+    /// `thwat`). Only edits that deleted asked for the hold, which covered nearly every pick
+    /// until picks stopped deleting.
+    var onWillPostEdit: (@MainActor (_ ownKeyDowns: Int) -> Void)?
+
+    /// Posts the edit's events. A seam for tests, which must not type into whatever app is in
+    /// front of the machine that runs them.
+    var postEvents: ([CGEvent]) -> Void = { SyntheticEventPoster.post($0) }
 
     /// In-flight state for the opt-in paste path. The user's real clipboard is snapshotted once and
     /// restored after the paste lands. While a restore is pending, a second paste must NOT re-snapshot
@@ -135,7 +146,8 @@ final class SuggestionInserter {
         suppressionController.markSynthetic(keyUpEvent)
         keyDownEvent.keyboardSetUnicodeString(stringLength: utf16CodeUnits.count, unicodeString: utf16CodeUnits)
         keyUpEvent.keyboardSetUnicodeString(stringLength: utf16CodeUnits.count, unicodeString: utf16CodeUnits)
-        SyntheticEventPoster.post([keyDownEvent, keyUpEvent])
+        onWillPostEdit?(1)
+        postEvents([keyDownEvent, keyUpEvent])
         lastErrorMessage = nil
         CotabbyLogger.suggestion.debug("Inserted \(normalized.count) characters via synthetic keystroke")
         return true
@@ -225,9 +237,9 @@ final class SuggestionInserter {
         }
         suppressionController.registerSyntheticInsertion(expectedKeyDownCount: plan.totalKeyDownCount)
         if plan.backspaceCount > 0 {
-            onWillPostDeletingEdit?(plan.totalKeyDownCount)
+            onWillPostEdit?(plan.totalKeyDownCount)
         }
-        SyntheticEventPoster.post(events)
+        postEvents(events)
 
         lastErrorMessage = nil
         CotabbyLogger.suggestion.debug(

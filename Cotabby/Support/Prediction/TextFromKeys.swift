@@ -66,7 +66,13 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
 
     /// A key did `change` to the text: the new text, or nil when the key alone does not tell.
     /// After a key of the second kind nothing is known until the next read.
-    mutating func apply(_ change: (String) -> String?) {
+    ///
+    /// `keepingStatesWhenUnknown`: for a key that tells nothing but surely did not add to the
+    /// text (Command+Delete, or Option+Delete over a word with an apostrophe). The text before
+    /// it, and the states before that, stay states an app may still show. They used to be
+    /// forgotten with the text, and an app one key behind then published the old line after
+    /// the shortcut: it was believed, and a strip was drawn for a word that was gone.
+    mutating func apply(keepingStatesWhenUnknown: Bool = false, _ change: (String) -> String?) {
         guard let current = text else {
             let next = change(String(Self.unknownText) + typedSinceUnknown)
             let isStillBehindTheUnknown = next?.first == Self.unknownText
@@ -81,7 +87,12 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
             return
         }
         guard let next = change(current) else {
+            let passed = earlier
             settle(on: nil)
+            if keepingStatesWhenUnknown {
+                earlier = passed
+                remember(current)
+            }
             return
         }
         move(from: current, to: next)
@@ -206,9 +217,12 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
 
     /// True when `read` is a state the text passed through since the last read, and not the text
     /// now: what a host shows while it has not published the last keys.
+    ///
+    /// Also while the text is unknown after a deleting shortcut (see `apply`): the states kept
+    /// then are all from before it.
     func isEarlierState(_ read: String) -> Bool {
         let end = Self.end(of: read)
-        guard let text, Self.end(of: text) != end else { return false }
+        if let text, Self.end(of: text) == end { return false }
         return earlier.contains(end)
     }
 

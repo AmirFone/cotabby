@@ -239,6 +239,20 @@ extension WordPredictionControllerTests {
         XCTAssertFalse(taken)
     }
 
+    func test_clickOutsideTheStrip_givesTheKeysTheFieldAgain_onceItHasBeenQuiet() {
+        // #given a strip for `g` and a click elsewhere in the same field
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        harness.panel.onClickOutside?()
+        XCTAssertNil(harness.controller.textAfterKeys(typing: "o"), "the click may have moved the caret")
+
+        // #when the writer does not type for longer than an app takes to show a click
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+
+        // #then the keys follow the text again, with no key needed to ask for the read
+        XCTAssertEqual(harness.controller.textAfterKeys(typing: "o"), "I want to go")
+    }
+
     func test_mark_afterAPickAndAClickOutsideTheStrip_isNotTaken() {
         // #given a pick of `go`, and then a click elsewhere
         let harness = followUpHarnessAfterPick()
