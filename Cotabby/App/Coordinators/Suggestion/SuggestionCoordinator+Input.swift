@@ -391,6 +391,12 @@ extension SuggestionCoordinator {
     func schedulePredictionAfterHostPublishDelay(expectingSuffix: String? = nil, isTyping: Bool = true) {
         hostPublishPollGeneration &+= 1
         let pollGeneration = hostPublishPollGeneration
+        // This key ends the wait for the one before it. If the field had not shown that one at
+        // its last read, the app is at least that late.
+        if let unshown = keyStillUnshown {
+            hostLateness.note(stillUnshownAfter: unshown.milliseconds, inApp: unshown.bundleIdentifier)
+            keyStillUnshown = nil
+        }
         // Keys are on their way to the field, so the text the spelling stages last looked at is
         // about to change, and until the host shows the new text there is nothing typed to check.
         // The wait below hands the stages their next look (see `TypedTextCheck`).
@@ -596,6 +602,14 @@ extension SuggestionCoordinator {
             return
         }
 
+        // Not for the short watch after a key the field was taken to show already: that it
+        // shows nothing new says nothing about the app.
+        if baseline.isTyping, baseline.expectedSuffix != nil, baseline.generatesAtCeiling, let currentContext {
+            keyStillUnshown = KeyStillUnshown(
+                bundleIdentifier: currentContext.bundleIdentifier,
+                milliseconds: Self.elapsedMilliseconds(since: baseline.keystrokeUptimeNanoseconds)
+            )
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(interval)) { [weak self] in
             self?.pollForHostPublish(
                 baseline: baseline,
@@ -609,6 +623,7 @@ extension SuggestionCoordinator {
     /// (`counts` is false for a key the field already showed, which says nothing), and at the end
     /// of a wait that a typed character never ended.
     private func noteHostDelay(since keystrokeUptimeNanoseconds: UInt64, in context: FocusedInputSnapshot?, counts: Bool) {
+        keyStillUnshown = nil
         guard counts, let context else { return }
         hostLateness.note(
             publishedAfter: Self.elapsedMilliseconds(since: keystrokeUptimeNanoseconds), inApp: context.bundleIdentifier

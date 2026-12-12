@@ -87,7 +87,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// A blind edit waiting to be checked against the field.
     private struct EditToCheck {
         let pick: PickLeftover.Pick
-        /// `pick`, `pickFromKeys`, `fix` or `repair`, for the training record.
+        /// `pick`, `pickFromKeys`, `fix` or `repair`, for the training record. A pick that sent
+        /// no Backspace (it typed a whole word after a space, or the rest of one) is
+        /// `pickAdded` or `pickFromKeysAdded`.
         let what: String
         let typedAt: UInt64
         /// Reads so far that showed the edit without the writer's last keys.
@@ -990,12 +992,29 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             self.keyHeldUntilUptimeNanoseconds = 0
             // An app does not delete or type one character for each repeat it is sent, so the
             // text the repeats add up to is a guess. The read asked for now is what counts, and
-            // it must not be turned away as the field from before the last repeats.
-            self.keys.settle(on: nil)
+            // it must not be turned away as the field from before the last repeats. Except the
+            // one read that is surely from the middle of them: the guess with more text after
+            // it, which is an app that has not caught up (`settleAfterAHeldKey`).
+            self.keys.settleAfterAHeldKey()
             self.onHeldKeyReleased?()
+            self.readAgainOnceQuietAfterAHeldKey()
         }
         keyReleasedCheck = check
         DispatchQueue.main.asyncAfter(deadline: .now() + heldKeyQuiet, execute: check)
+    }
+
+    /// An app that acted on fewer repeats than it was sent never shows the guess, and its
+    /// field would be turned away for good. Once the field has been quiet for as long as the
+    /// slowest app takes, whatever it holds is the text: it is read once more with the guess
+    /// dropped. Not when the writer typed meanwhile (their key asks for its own read) or the
+    /// first read was believed.
+    private func readAgainOnceQuietAfterAHeldKey() {
+        let key = keysSeen
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.quietBeforeTheFieldIsTrusted) { [weak self] in
+            guard let self, self.keysSeen == key, self.keys.text == nil, self.showing == nil, !self.isKeyHeldDown else { return }
+            self.keys.settle(on: nil)
+            self.onHeldKeyReleased?()
+        }
     }
 
     func hidePredictions(because reason: String) {
@@ -2054,6 +2073,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // it flash out and back in for nothing, at twice the keys.
         let isAlreadyTyped = !prefix.isEmpty && addsSpace && String(precedingText.suffix(prefix.count)) == word
         let inserted: Bool
+        // For the training record: a pick that sent no Backspace cannot leave a letter behind,
+        // and counted together with the picks that can, it hid how often those do.
+        var onlyAdded = true
         if prefix.isEmpty || isAlreadyTyped {
             inserted = inserter.insert(isAlreadyTyped ? " " : typed)
         } else if let rest = Self.rest(of: typed, after: precedingText.suffix(prefix.count)) {
@@ -2070,6 +2092,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             // full with such an accent could not even be given its space.
             guard let backspaces = BackspaceKeyCount.deleting(precedingText.suffix(prefix.count)) else { return .uncountable }
             inserted = inserter.replace(deletingUTF16Count: backspaces, with: typed)
+            onlyAdded = false
         }
         guard inserted else {
             return SyntheticEventPoster.secondsUntilSettled > 0 ? .editInFlight : .notTyped
@@ -2082,7 +2105,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         let expected = stem + typed
         let pick = PickLeftover.Pick(stem: stem, prefix: String(precedingText.suffix(prefix.count)), typed: typed)
         keys.jump(to: expected, through: pick.statesOnTheWay)
-        watch(pick, what: fromKeys ? "pickFromKeys" : "pick")
+        watch(pick, what: (fromKeys ? "pickFromKeys" : "pick") + (onlyAdded ? "Added" : ""))
         // Only a pick that typed a space leaves one for the next key to fight with, and only then
         // does a next word start at the caret.
         pickedText = addsSpace ? expected : nil

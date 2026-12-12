@@ -80,7 +80,11 @@ final class InputMonitor {
     /// over a key; `userInput`). Until the tap is back on, which is at once, keys pass Cotabby
     /// by: a Tab meant for the word strip goes to the app. Reported so the training record can
     /// say how often that happens on a given Mac.
-    var onTapDisabled: ((String) -> Void)?
+    /// `how`: `timeout`, `userInput` or `holdOverdue`. `tap`: which one went off, `observer`
+    /// (keys go unheard) or `accept` (Tab and the arrows go to the app), or `hold` for a
+    /// typing hold that ran its full length. The two taps fail in different ways for the
+    /// writer, and the record could not tell them apart.
+    var onTapDisabled: ((_ how: String, _ tap: String) -> Void)?
     /// A panel took a key at a moment the consuming tap could not keep it from the app, so the
     /// app has the key as well. The word strip drops the pick it had queued for that key.
     var onClaimedKeyReachedTheApp: (() -> Void)?
@@ -481,7 +485,7 @@ final class InputMonitor {
         // wait for that key never ends by itself. Recorded so a week of typing shows how often.
         if isOverdue, !didNoteOverdueHold, !keyDownsLeftForHolding.isEmpty || SyntheticEventPoster.secondsUntilDrained > 0 {
             didNoteOverdueHold = true
-            onTapDisabled?("holdOverdue")
+            onTapDisabled?("holdOverdue", "hold")
         }
         guard !heldKeyDowns.isEmpty else {
             isHoldingTyping = false
@@ -762,7 +766,7 @@ final class InputMonitor {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             CotabbyLogger.app.warning("Observer tap was disabled by system, re-enabling")
-            onTapDisabled?(type == .tapDisabledByTimeout ? "timeout" : "userInput")
+            onTapDisabled?(type == .tapDisabledByTimeout ? "timeout" : "userInput", "observer")
             if let observerTap {
                 CGEvent.tapEnable(tap: observerTap, enable: true)
             }
@@ -1024,7 +1028,7 @@ final class InputMonitor {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             CotabbyLogger.app.warning("Accept tap was disabled by system, re-enabling")
-            onTapDisabled?(type == .tapDisabledByTimeout ? "timeout" : "userInput")
+            onTapDisabled?(type == .tapDisabledByTimeout ? "timeout" : "userInput", "accept")
             // While it was off, keys went past unseen, Cotabby's own among them: a hold must not
             // go on waiting for keys that will never be counted here.
             ownKeyDownsStillToPass = 0

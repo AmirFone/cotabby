@@ -36,6 +36,22 @@ nonisolated struct HostLateness: Equatable, Sendable {
         }
     }
 
+    /// A key typed in `bundleIdentifier` was still not in its field `milliseconds` after it was
+    /// pressed, when the next key ended the wait for it.
+    ///
+    /// Such a key used to be counted nowhere. A writer who types faster than an app shows keys
+    /// ends every wait this way, and the only keys measured were the few the app happened to
+    /// show before the next one: the quick ones. A late app then read as a prompt one, and the
+    /// fix for a finished word waited for a read that came after the next word had begun.
+    ///
+    /// It is a lower bound, so it only counts where it says the app is slower than it is taken
+    /// to be. Below that it says nothing: the key may have shown a moment later.
+    mutating func note(stillUnshownAfter milliseconds: Int, inApp bundleIdentifier: String) {
+        let known = self.bundleIdentifier == bundleIdentifier ? smoothedMilliseconds : 0
+        guard Double(milliseconds) > known else { return }
+        note(publishedAfter: milliseconds, inApp: bundleIdentifier)
+    }
+
     /// True when `bundleIdentifier` has been showing keys late, or its last read was a slow one
     /// (`FieldReadPacing`): an app that answers slowly is not going to show a key promptly either.
     func isLate(inApp bundleIdentifier: String, lastReadMilliseconds: Int) -> Bool {

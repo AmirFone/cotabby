@@ -19,6 +19,34 @@ final class TextFromKeysTests: XCTestCase {
         XCTAssertFalse(keys.isEarlierState(""))
     }
 
+    func test_afterAHeldDelete_aReadThatStillHoldsSomeOfTheDeletedText_isShortOfTheKeys() {
+        // #given a line with five Delete repeats applied, and the key let go
+        var keys = TextFromKeys()
+        keys.settle(on: "hello world")
+        for _ in 0..<5 { keys.apply { String($0.dropLast()) } }
+        keys.settleAfterAHeldKey()
+
+        // #then an app that has shown only some of the Deletes is behind, and one that caught
+        // up, or deleted more than was counted, is believed
+        XCTAssertTrue(keys.isShortOfTheKeys("hello wor"))
+        XCTAssertFalse(keys.isShortOfTheKeys("hello "))
+        XCTAssertFalse(keys.isShortOfTheKeys("hel"))
+    }
+
+    func test_afterAHeldDelete_aReadIsBelievedAgain_onceTheFieldHasBeenSettledOn() {
+        // #given a held Delete let go, and a field that never showed the text the repeats added up to
+        var keys = TextFromKeys()
+        keys.settle(on: "hello world")
+        for _ in 0..<5 { keys.apply { String($0.dropLast()) } }
+        keys.settleAfterAHeldKey()
+
+        // #when the guess is dropped (the field has been quiet long enough)
+        keys.settle(on: nil)
+
+        // #then the same read is no longer turned away
+        XCTAssertFalse(keys.isShortOfTheKeys("hello wor"))
+    }
+
     func test_aKeyThatTellsNothing_otherThanADelete_forgetsTheStatesAsBefore() {
         // #given a line and an arrow key, which leaves the text as it is
         var keys = TextFromKeys()

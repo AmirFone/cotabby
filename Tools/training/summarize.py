@@ -126,10 +126,11 @@ def main():
     edits = [step for step in steps if step["kind"] == "edit"]
     if edits:
         print("\nEdits Cotabby typed, checked against the field afterwards")
-        for what in ("pick", "pickFromKeys", "fix", "repair"):
+        # Since 0.4.28 a pick that sent no Backspace is `pickAdded` / `pickFromKeysAdded`.
+        for what in ("pick", "pickAdded", "pickFromKeys", "pickFromKeysAdded", "fix", "repair"):
             results = collections.Counter(step.get("how") for step in edits if step.get("what") == what)
             if results:
-                print(f"  {what:13}", dict(results))
+                print(f"  {what:17}", dict(results))
         left = [step for step in edits if step.get("how") in ("repaired", "leftover")]
         if left:
             print("  letters left in front of the word, by app:",
@@ -158,8 +159,11 @@ def main():
         bar = collections.Counter(step.get("how") for step in steps if step["kind"] == kind and of_bar(step))
         if bar:
             print(f"Spelling-bar picks that typed nothing, by reason: {dict(bar)}")
+    taps = collections.Counter(step.get("what") for step in steps if step["kind"] == "tap" and step.get("what"))
+    if taps:
+        print("  which tap went off (observer: keys unheard, accept: Tab and arrows go to the app):", dict(taps))
     if edits:
-        picks = sum(step.get("what") in ("pick", "pickFromKeys") for step in edits)
+        picks = sum(str(step.get("what", "")).startswith("pick") for step in edits)
         # The spelling bar writes its misses as pickMiss too (`what`: `bar`) and no note for a
         # pick that typed, so counting them here made the strip look worse than it is.
         misses = sum(step["kind"] == "pickMiss" and step.get("what") != "bar" for step in steps)

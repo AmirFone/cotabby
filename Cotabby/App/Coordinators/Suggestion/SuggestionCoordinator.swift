@@ -130,6 +130,15 @@ final class SuggestionCoordinator: ObservableObject {
     /// How long the app in front has been taking to show a typed key, smoothed over its last
     /// few keys, and which app that was (`HostLateness`).
     var hostLateness = HostLateness()
+    /// The last key the field was read for and did not show yet: the app, and how long after
+    /// the key that read was. Counted as a lower bound when the next key ends the wait
+    /// (`HostLateness.note(stillUnshownAfter:inApp:)`), and dropped when the key shows.
+    var keyStillUnshown: KeyStillUnshown?
+
+    struct KeyStillUnshown {
+        var bundleIdentifier: String
+        var milliseconds: Int
+    }
     /// The word the writer closed the spelling bar on with Escape; left alone until the caret moves on.
     var dismissedTypo: DismissedTypo?
     /// When the last typing key was seen, for the "fixed N ms after the key" debug log.

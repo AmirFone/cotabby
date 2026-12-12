@@ -3082,7 +3082,7 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.panel.words.first, "go")
     }
 
-    func test_heldBackspaceLetGo_readOfWhatIsLeftDrawsAStrip() {
+    func test_heldBackspaceLetGo_readOfWhatIsLeft_drawsAStripOnceTheFieldHasBeenQuiet() {
         // #given Backspace held for three repeats in an app that deleted two characters
         let harness = makeHarness(precedingText: "I want to go")
         harness.note("I want to go")
@@ -3092,10 +3092,36 @@ final class WordPredictionControllerTests: XCTestCase {
         harness.focus.setPrecedingText("I want to ")
         wait(0.1)
 
-        // #when the field is read after the key was let go
+        // #when the field is read right after the key was let go
+        harness.note("I want to ")
+
+        // #then it is not believed yet: text left beyond what the repeats add up to is also
+        // what an app shows while it is still working through the Deletes
+        XCTAssertTrue(harness.panel.isHidden)
+
+        // #when the field has been quiet for as long as the slowest app takes, and is read again
+        wait(0.5)
         harness.note("I want to ")
 
         // #then that read counts: the repeats were never a count of what the app deleted
+        XCTAssertFalse(harness.panel.isHidden)
+        XCTAssertEqual(harness.panel.words.first, "go")
+    }
+
+    func test_heldBackspaceLetGo_readThatShowsEveryDelete_drawsAStripAtOnce() {
+        // #given Backspace held for two repeats in an app that deleted a character for each
+        let harness = makeHarness(precedingText: "I want to go")
+        harness.note("I want to go")
+        var repeated = Self.backspace
+        repeated.isRepeat = true
+        (0..<2).forEach { _ in _ = harness.controller.observe(repeated) }
+        harness.focus.setPrecedingText("I want to ")
+        wait(0.1)
+
+        // #when the field is read after the key was let go
+        harness.note("I want to ")
+
+        // #then the strip is drawn with no wait
         XCTAssertFalse(harness.panel.isHidden)
         XCTAssertEqual(harness.panel.words.first, "go")
     }

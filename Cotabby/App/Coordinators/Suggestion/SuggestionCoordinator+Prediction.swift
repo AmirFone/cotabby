@@ -1445,9 +1445,11 @@ extension SuggestionCoordinator {
     /// for the training record only while Cotabby is at work in the field in front: paused,
     /// switched off for the app or in a password field, the record holds nothing, not even that
     /// a tap went off there.
-    func noteTapSwitchedOff(_ how: String) {
+    func noteTapSwitchedOff(_ how: String, tap: String) {
         guard currentDisabledReason(focusSnapshot: focusModel.snapshot) == nil else { return }
-        onTrainingNote?(TrainingNote(kind: "tap", how: how))
+        var note = TrainingNote(kind: "tap", how: how)
+        note.what = tap
+        onTrainingNote?(note)
     }
 
     /// A fix was decided and not typed; the training record hears why (`TrainingNote`). Without

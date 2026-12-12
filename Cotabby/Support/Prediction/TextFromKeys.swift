@@ -40,6 +40,9 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// While `text` is unknown: the read `catchUp` was last given. The next read is measured
     /// against it.
     private var readWhileUnknown: String?
+    /// While `text` is unknown after a held Delete was let go: the text its repeats added up
+    /// to (`settleAfterAHeldKey`).
+    private var textTheRepeatsLeft: String?
 
     /// Texts are compared by their last characters: the focus reader keeps only the last few
     /// thousand characters before the caret, so in a long document one typed key pushes a
@@ -62,6 +65,19 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         typedSinceUnknown = ""
         hasDeletedIntoTheUnknown = false
         readWhileUnknown = nil
+        textTheRepeatsLeft = nil
+    }
+
+    /// A held key was let go. What its repeats added up to is a guess (an app need not act on
+    /// every repeat it is sent), so the text is unknown until the field is read. The guess is
+    /// kept all the same, for one thing: a read that holds the guess with more characters after
+    /// it is what an app shows while it is still working through the Deletes. That read used
+    /// to be believed, the keys went on from a text several letters too long, and the first
+    /// letters typed after a held Delete were counted against letters about to go.
+    mutating func settleAfterAHeldKey() {
+        let guess = text
+        settle(on: nil)
+        textTheRepeatsLeft = guess
     }
 
     /// A key did `change` to the text: the new text, or nil when the key alone does not tell.
@@ -195,7 +211,10 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// too long, and the doubled letter was back. Such a read waits for the pause too.
     func isShortOfTheKeys(_ read: String) -> Bool {
         guard text == nil else { return false }
-        guard !typedSinceUnknown.isEmpty else { return hasDeletedIntoTheUnknown }
+        guard !typedSinceUnknown.isEmpty else {
+            if let guess = textTheRepeatsLeft, read.count > guess.count, read.hasPrefix(guess) { return true }
+            return hasDeletedIntoTheUnknown
+        }
         return !Self.plain(read.suffix(typedSinceUnknown.count + 4)).hasSuffix(Self.plain(Substring(typedSinceUnknown)))
     }
 

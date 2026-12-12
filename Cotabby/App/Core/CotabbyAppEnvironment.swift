@@ -659,8 +659,8 @@ final class CotabbyAppEnvironment {
         trainingLog.currentApp = { [weak focusModel] in focusModel?.snapshot.bundleIdentifier }
         suggestionCoordinator.onSpellingDecision = { trainingLog.noteDecision($0) }
         suggestionCoordinator.onTrainingNote = { trainingLog.note($0) }
-        inputMonitor.onTapDisabled = { [weak suggestionCoordinator, weak wordPredictionController] in
-            suggestionCoordinator?.noteTapSwitchedOff($0)
+        inputMonitor.onTapDisabled = { [weak suggestionCoordinator, weak wordPredictionController] how, tap in
+            suggestionCoordinator?.noteTapSwitchedOff(how, tap: tap)
             wordPredictionController?.noteKeysMayHaveGoneUnheard()
         }
         inputMonitor.onClaimedKeyReachedTheApp = { [weak wordPredictionController, weak candidateListController] in

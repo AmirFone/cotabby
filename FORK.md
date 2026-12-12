@@ -83,6 +83,11 @@ On a Mac with less than 16 GB of memory, install tabby-2-mini (or tabby-2-nano u
   tracker reads at once when another app comes to the front or the Space changes. The on-screen
   suite never empties the preference domain, checks its copies, puts everything back after a
   run killed within three hours, and cleans a killed run's slips only after a killed run.
+  Then three more: a key still missing from the field when the next key arrives counts as a
+  lower bound on how late the app is (before, only the quick keys were measured and a late app
+  read as prompt); a read from the middle of a held Delete is turned away until the field
+  shows what the repeats add up to or has been quiet for 0.4 s; and the training record says
+  whether a pick sent Backspaces (`pickAdded`) and which tap went off (`observer`, `accept`).
 - **Panels go away when you stop.** Five seconds after your last key the strip and the spelling bar are taken down, and the next key brings them back.
 - **Inside a word the bar waits for a pause.** A slip in the middle of a word no longer swaps the strip for a bar on every key: the strip stays (and offers the word a slip away from what you typed), and the bar comes up if you stop for a third of a second or when the word is finished.
 - **Capitals like the iPhone:** the first word of a sentence and `i` / `i'm` / `i've`.
