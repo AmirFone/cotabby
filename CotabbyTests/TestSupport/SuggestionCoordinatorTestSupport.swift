@@ -125,6 +125,9 @@ final class RigInserter: SuggestionInserting {
     var lastErrorMessage: String?
     var insertedChunks: [String] = []
     var replacements: [(deleteCount: Int, text: String)] = []
+    /// How many edits were typed, whichever way: a pick types only the rest of its word where the
+    /// field holds the word's first letters, and replaces the letters where it does not.
+    var edits: Int { insertedChunks.count + replacements.count }
     /// When each replacement was requested (uptime nanoseconds), for latency checks.
     private(set) var replacementUptimes: [UInt64] = []
     var shouldInsert = true

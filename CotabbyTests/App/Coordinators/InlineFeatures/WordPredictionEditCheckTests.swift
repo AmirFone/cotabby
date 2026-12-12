@@ -12,17 +12,20 @@ final class EditNoteLog {
 /// After a blind edit (a pick, an automatic fix, a repair) the next reads of the field are asked whether it landed,
 /// and a leftover from a lost Backspace is typed again exactly once.
 extension WordPredictionControllerTests {
-    private static let picked = "I want to go "
-    private static let leftover = "I want to ggo "
+    private static let picked = "I want to Get "
+    private static let leftover = "I want to GGet "
 
-    /// `g` picked as `go` with Tab; the field itself still reads `I want to g` until a test sets it.
+    /// `GE` picked as `Get` with Tab; the field itself still reads `I want to GE` until a test sets it.
+    /// Letters in another case than the word has them are the pick that still deletes: where the
+    /// field holds the word's own first letters only the rest is typed, no Backspace is sent, and
+    /// none can be lost.
     private func harnessAfterPick(log: EditNoteLog) -> Harness {
-        let harness = makeHarness(precedingText: "I want to g")
+        let harness = makeHarness(precedingText: "I want to GE")
         harness.controller.onNote = { log.all.append($0) }
-        harness.note("I want to g")
+        harness.note("I want to GE")
         XCTAssertTrue(harness.controller.observe(Self.key(48)))
         flushMainQueue()
-        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [1])
+        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [2])
         return harness
     }
 
@@ -46,7 +49,7 @@ extension WordPredictionControllerTests {
     // MARK: - After a pick
 
     func test_pickThatLanded_endsTheCheckAsLanded_andTypesNothingMore() {
-        // #given `g` picked as `go`
+        // #given `GE` picked as `Get`
         let log = EditNoteLog()
         let harness = harnessAfterPick(log: log)
 
@@ -60,7 +63,7 @@ extension WordPredictionControllerTests {
     }
 
     func test_pickThatLeftALetter_isRepairedOnce_withTheLeftoverCountedInTheNote() {
-        // #given `g` picked as `go` in an app that lost the pick's Backspace
+        // #given `GE` picked as `Get` in an app that lost the pick's Backspace
         let log = EditNoteLog()
         let harness = harnessAfterPick(log: log)
 
@@ -68,8 +71,8 @@ extension WordPredictionControllerTests {
         read(Self.leftover, in: harness)
 
         // #then the letter and the word are deleted and the word typed again, and the note says so
-        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 4)
-        XCTAssertEqual(harness.inserter.replacements.last?.text, "go ")
+        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 5)
+        XCTAssertEqual(harness.inserter.replacements.last?.text, "Get ")
         XCTAssertEqual(log.edits.map(\.how), ["repaired"])
         XCTAssertEqual(log.edits.first?.left, 1)
         XCTAssertEqual(log.edits.first?.what, "pick")
@@ -97,7 +100,7 @@ extension WordPredictionControllerTests {
         read(Self.leftover, in: harness)
 
         // #when the field then shows two letters in front of the word, not a state the repair passes through
-        let result = harness.controller.checksLastEdit(in: "I want to gggo ")
+        let result = harness.controller.checksLastEdit(in: "I want to GGGet ")
 
         // #then it is recorded as a leftover and no third edit is typed
         XCTAssertFalse(result)
@@ -125,8 +128,8 @@ extension WordPredictionControllerTests {
 
         // #then the leftover, the word and the `t` are deleted and the word and the `t` typed
         XCTAssertTrue(late)
-        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 5)
-        XCTAssertEqual(harness.inserter.replacements.last?.text, "go t")
+        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 6)
+        XCTAssertEqual(harness.inserter.replacements.last?.text, "Get t")
         XCTAssertEqual(log.edits.map(\.how), ["repaired"])
         XCTAssertEqual(log.edits.first?.keys, 1)
     }
@@ -148,8 +151,8 @@ extension WordPredictionControllerTests {
         _ = harness.controller.checksLastEdit(in: Self.leftover + "the")
 
         // #then the repair deletes the leftover, the word and the three letters and types the word and them
-        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 7)
-        XCTAssertEqual(harness.inserter.replacements.last?.text, "go the")
+        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 8)
+        XCTAssertEqual(harness.inserter.replacements.last?.text, "Get the")
         XCTAssertEqual(log.edits.first?.keys, 3)
     }
 

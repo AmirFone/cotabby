@@ -25,8 +25,7 @@ extension WordPredictionControllerTests {
         harness.note("I want to g")
         XCTAssertTrue(harness.controller.observe(Self.key(48)))
         flushMainQueue()
-        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [1])
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
         return harness
     }
 
@@ -58,7 +57,6 @@ extension WordPredictionControllerTests {
         XCTAssertTrue(taken)
         XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 1)
         XCTAssertEqual(harness.inserter.replacements.last?.text, ". ")
-        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
     }
 
     func test_period_afterAPick_movesTheSpace_whenTheHostHasNotPublishedThePick() {
@@ -72,7 +70,6 @@ extension WordPredictionControllerTests {
         // #then the space is still moved, and the period is not typed on its own
         XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 1)
         XCTAssertEqual(harness.inserter.replacements.last?.text, ". ")
-        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
     }
 
     func test_period_afterAPick_movesTheSpace_whenTheFieldReadsTheStemOnly() {
@@ -85,7 +82,6 @@ extension WordPredictionControllerTests {
 
         // #then the space is moved
         XCTAssertEqual(harness.inserter.replacements.last?.text, ". ")
-        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
     }
 
     func test_period_afterAPick_movesTheSpace_whenTheFieldReadsTheWordWithoutItsSpace() {
@@ -99,7 +95,6 @@ extension WordPredictionControllerTests {
         // #then the space is moved
         XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 1)
         XCTAssertEqual(harness.inserter.replacements.last?.text, ". ")
-        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
     }
 
     func test_period_afterAPick_isTypedAsIs_andTheCheckEndsUnverified_whenTheFieldHoldsUnrelatedText() {
@@ -112,8 +107,8 @@ extension WordPredictionControllerTests {
         followUpTypeMark(".", in: harness)
 
         // #then only the period is typed, and the pick's check ends as unverified
-        XCTAssertEqual(harness.inserter.insertedChunks, ["."])
-        XCTAssertEqual(harness.inserter.replacements.count, 1)
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o ", "."])
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
         XCTAssertEqual(log.edits.map(\.how), ["unverified"])
     }
 
@@ -171,28 +166,32 @@ extension WordPredictionControllerTests {
 
         // #then the period is the app's, and no space is moved
         XCTAssertFalse(taken)
-        XCTAssertEqual(harness.inserter.replacements.count, 1)
-        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
+        XCTAssertEqual(harness.inserter.edits, 1)
     }
 
     // MARK: - The check carries on with the mark
 
     func test_checkAfterAMovedSpace_repairsALeftLetterOnce() {
-        // #given a pick of `go` whose space was moved behind a period
+        // #given `GE` picked as `Get` (letters in another case, so the pick deleted them), and
+        // its space moved behind a period
         let log = FollowUpNoteLog()
-        let harness = followUpHarnessAfterPick(log: log)
-        harness.focus.setPrecedingText(Self.followUpPicked)
+        let harness = makeHarness(precedingText: "I want to GE")
+        harness.controller.onNote = { log.all.append($0) }
+        harness.note("I want to GE")
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+        harness.focus.setPrecedingText("I want to Get ")
         followUpTypeMark(".", in: harness)
         XCTAssertEqual(harness.inserter.replacements.count, 2)
 
         // #when the field is read with a letter of the replaced prefix still in front
-        let result = harness.controller.checksLastEdit(in: "I want to ggo. ")
+        let result = harness.controller.checksLastEdit(in: "I want to GGet. ")
 
-        // #then the letter and `go. ` are deleted and `go. ` typed again
+        // #then the letter and `Get. ` are deleted and `Get. ` typed again
         XCTAssertTrue(result)
         XCTAssertEqual(harness.inserter.replacements.count, 3)
-        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 5)
-        XCTAssertEqual(harness.inserter.replacements.last?.text, "go. ")
+        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 6)
+        XCTAssertEqual(harness.inserter.replacements.last?.text, "Get. ")
         XCTAssertEqual(log.edits.map(\.how), ["repaired"])
     }
 
@@ -208,7 +207,7 @@ extension WordPredictionControllerTests {
 
         // #then the check ends as landed and nothing more is typed
         XCTAssertFalse(result)
-        XCTAssertEqual(harness.inserter.replacements.count, 2)
+        XCTAssertEqual(harness.inserter.edits, 2)
         XCTAssertEqual(log.edits.map(\.how), ["landed"])
     }
 
@@ -224,8 +223,7 @@ extension WordPredictionControllerTests {
 
         // #then the key is taken and nothing more is typed
         XCTAssertTrue(taken)
-        XCTAssertEqual(harness.inserter.replacements.count, 1)
-        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
+        XCTAssertEqual(harness.inserter.edits, 1)
     }
 
     func test_space_afterAPickAndAClickOutsideTheStrip_isNotSwallowed() {
@@ -239,7 +237,6 @@ extension WordPredictionControllerTests {
 
         // #then the app gets the Space
         XCTAssertFalse(taken)
-        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
     }
 
     func test_mark_afterAPickAndAClickOutsideTheStrip_isNotTaken() {
@@ -253,8 +250,7 @@ extension WordPredictionControllerTests {
 
         // #then the period is the app's and no space is moved
         XCTAssertFalse(taken)
-        XCTAssertEqual(harness.inserter.replacements.count, 1)
-        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
+        XCTAssertEqual(harness.inserter.edits, 1)
     }
 
     // MARK: - The Right arrow

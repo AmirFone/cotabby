@@ -45,9 +45,7 @@ extension WordPredictionControllerTests {
 
         // #then the key is taken, and the letter is replaced by the word and its space, once
         XCTAssertTrue(taken)
-        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [1])
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
-        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
     }
 
     func test_click_typesTheWordInThatSlot() {
@@ -61,8 +59,7 @@ extension WordPredictionControllerTests {
         flushMainQueue()
 
         // #then that word replaces the typed letter
-        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [1])
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["get "])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["et "])
     }
 
     func test_tabAndItsKeyDecision_pickOnlyOnce() {
@@ -78,7 +75,7 @@ extension WordPredictionControllerTests {
         letPicksSettle()
 
         // #then the word was typed once, and the key was consumed once
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
         XCTAssertEqual([firstDecision, secondDecision], [.consume, .notHandled])
     }
 
@@ -95,8 +92,7 @@ extension WordPredictionControllerTests {
 
         // #then both letters are deleted, and the word for `ge` is typed
         XCTAssertTrue(taken)
-        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [2])
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["get "])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["t "])
     }
 
     func test_tab_typesFromTheKeys_whenTwoLettersAreNotPublishedYet() {
@@ -110,9 +106,7 @@ extension WordPredictionControllerTests {
         _ = pressTab(harness)
 
         // #then both unpublished letters are replaced, once
-        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [2])
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["get "])
-        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
+        XCTAssertEqual(harness.inserter.insertedChunks, ["t "])
     }
 
     func test_tab_typesTheNextWord_whenTheFieldStillLacksTheSpace() {
@@ -170,8 +164,7 @@ extension WordPredictionControllerTests {
 
         // #then the word in the first slot replaces both letters
         XCTAssertTrue(taken)
-        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [2])
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["get "])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["t "])
     }
 
     // MARK: - Two picks in a row
@@ -192,6 +185,35 @@ extension WordPredictionControllerTests {
         XCTAssertEqual(harness.commits, 2)
     }
 
+    func test_secondTab_afterAPickThatChangedItsLetters_typesTheNextWord_beforeTheAppShowsTheFirst() {
+        // #given `GE` picked as `Get`: the letters are replaced, and the field still reads `GE`
+        let harness = makeHarness(precedingText: "I want to GE")
+        harness.note("I want to GE")
+        XCTAssertTrue(pressTab(harness))
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["Get "])
+
+        // #when Tab is pressed again on the strip that followed
+        XCTAssertTrue(pressTab(harness))
+        letPicksSettle()
+
+        // #then the next word is typed after it
+        XCTAssertEqual(harness.inserter.insertedChunks.count, 1)
+    }
+
+    func test_tab_typesOnlyTheRestOfTheWord_whenTheFieldHoldsItsFirstLetters() {
+        // #given a strip for `g`
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+
+        // #when Tab is pressed
+        XCTAssertTrue(pressTab(harness))
+        letPicksSettle()
+
+        // #then the rest of `go` and its space are typed, and no letter is deleted
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+    }
+
     // MARK: - A pick that types nothing
 
     func test_tab_typesNothingAndHidesTheStrip_whenTheFieldHoldsUnrelatedText() {
@@ -201,8 +223,9 @@ extension WordPredictionControllerTests {
         let log = recordNotes(of: harness)
         harness.focus.setPrecedingText("Meeting notes for Monday")
 
-        // #when Tab is pressed
+        // #when Tab is pressed, and its second look at the field (a rest after the first) is over
         _ = pressTab(harness)
+        letPicksSettle(for: 0.3)
 
         // #then nothing is typed, the strip is gone, and the record says why
         XCTAssertTrue(harness.typedNothing)

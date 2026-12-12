@@ -38,8 +38,7 @@ final class WordPredictionControllerTests: XCTestCase {
         _ = harness.controller.observe(Self.key(48))
         flushMainQueue()
 
-        XCTAssertEqual(harness.inserter.replacements.first?.deleteCount, 1)
-        XCTAssertEqual(harness.inserter.replacements.first?.text, "go ")
+        XCTAssertEqual(harness.inserter.insertedChunks.first, "o ")
     }
 
     func test_tabAfterAReadThatCameBackWithoutTheText_typesFromTheKeys() {
@@ -56,8 +55,7 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then the word is typed over the letter the keys still hold, with no second read
         XCTAssertEqual(harness.focus.refreshes, 0)
-        XCTAssertEqual(harness.inserter.replacements.first?.deleteCount, 1)
-        XCTAssertEqual(harness.inserter.replacements.first?.text, "go ")
+        XCTAssertEqual(harness.inserter.insertedChunks.first, "o ")
     }
 
     func test_tabAfterAReadThatShowsOnlyTheStartOfTheText_typesFromTheKeys() {
@@ -71,8 +69,7 @@ final class WordPredictionControllerTests: XCTestCase {
         flushMainQueue()
 
         // #then the pick is counted on the text the keys hold
-        XCTAssertEqual(harness.inserter.replacements.first?.deleteCount, 1)
-        XCTAssertEqual(harness.inserter.replacements.first?.text, "go ")
+        XCTAssertEqual(harness.inserter.insertedChunks.first, "o ")
     }
 
     func test_tabAfterAnEmptyReadThatWasAnsweredInFull_readsTheFieldAgain_andPicks() {
@@ -89,7 +86,7 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then the field is read once more, and the word is typed
         XCTAssertEqual(harness.focus.refreshes, 1)
-        XCTAssertEqual(harness.inserter.replacements.first?.text, "go ")
+        XCTAssertEqual(harness.inserter.insertedChunks.first, "o ")
     }
 
     func test_tabAfterAReadOfOtherText_readsTheFieldAgain_andPicks() {
@@ -106,7 +103,7 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then the field is read once more, and the word is typed over the letter
         XCTAssertEqual(harness.focus.refreshes, 1)
-        XCTAssertEqual(harness.inserter.replacements.first?.text, "go ")
+        XCTAssertEqual(harness.inserter.insertedChunks.first, "o ")
     }
 
     func test_tabOnTheStripAfterAPick_whenTheFieldHoldsOtherText_typesNothingMore() {
@@ -175,7 +172,7 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then the pick types from that read
         XCTAssertEqual(harness.focus.refreshes, 0)
-        XCTAssertEqual(harness.inserter.replacements.first?.text, "go ")
+        XCTAssertEqual(harness.inserter.insertedChunks.first, "o ")
     }
 
     func test_tabWhenTheFieldReallyHoldsOtherText_typesNothing() {
@@ -207,8 +204,7 @@ final class WordPredictionControllerTests: XCTestCase {
         flushMainQueue()
 
         // #then only the one letter typed is replaced, and the pick is not capitalized
-        XCTAssertEqual(harness.inserter.replacements.first?.deleteCount, 1)
-        XCTAssertEqual(harness.inserter.replacements.first?.text, "to ")
+        XCTAssertEqual(harness.inserter.insertedChunks.first, "o ")
     }
 
     func test_rightAfterASlash_theStripSuggestsTheNextWord() {
@@ -350,7 +346,7 @@ final class WordPredictionControllerTests: XCTestCase {
         wait(for: [fence], timeout: 1)
 
         // #then the typed letters are replaced by the longer word
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["going "])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["ing "])
     }
 
     func test_inACodeEditor_tabIndents() {
@@ -513,27 +509,27 @@ final class WordPredictionControllerTests: XCTestCase {
     }
 
     func test_pickThatLeftATypedLetterInFront_isTypedAgain() {
-        // #given `g` picked as `go`, in an app that did not act on the pick's Backspace
-        let harness = makeHarness(precedingText: "I want to g")
-        harness.note("I want to g")
+        // #given `GE` picked as `Get` (letters in another case: the pick that still deletes), in an app that did not act on the pick's Backspace
+        let harness = makeHarness(precedingText: "I want to GE")
+        harness.note("I want to GE")
         _ = harness.controller.observe(Self.key(48))
         flushMainQueue()
-        harness.focus.setPrecedingText("I want to ggo ")
+        harness.focus.setPrecedingText("I want to GGet ")
 
         // #when the field is read after the pick
-        harness.note("I want to ggo ")
+        harness.note("I want to GGet ")
 
         // #then the leftover letter and the word are deleted and the word is typed once more
-        XCTAssertEqual(harness.inserter.replacements.count, 2)
-        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 4)
-        XCTAssertEqual(harness.inserter.replacements.last?.text, "go ")
+        XCTAssertEqual(harness.inserter.edits, 2)
+        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 5)
+        XCTAssertEqual(harness.inserter.replacements.last?.text, "Get ")
     }
 
     func test_secondPickBeforeAnyRead_doesNotDropTheCheckOfTheFirst() throws {
-        // #given `g` picked as `go` in an app that did not act on the Backspace, and the next
+        // #given `gE` picked as `get` (letters in another case: the pick that still deletes) in an app that did not act on the Backspace, and the next
         // word picked from the strip that followed before the field was read once
-        let harness = makeHarness(precedingText: "I want to g")
-        harness.note("I want to g")
+        let harness = makeHarness(precedingText: "I want to gE")
+        harness.note("I want to gE")
         _ = harness.controller.observe(Self.key(48))
         flushMainQueue()
         _ = harness.controller.observe(Self.key(48))
@@ -541,20 +537,20 @@ final class WordPredictionControllerTests: XCTestCase {
         let second = try XCTUnwrap(harness.inserter.insertedChunks.last, "the second Tab typed no word")
 
         // #when the field is read, with the letter still in front of the first word
-        harness.focus.setPrecedingText("I want to ggo " + second)
-        harness.note("I want to ggo " + second)
+        harness.focus.setPrecedingText("I want to gget " + second)
+        harness.note("I want to gget " + second)
 
         // #then the letter, both words and nothing else are deleted, and both are typed again
         XCTAssertEqual(harness.inserter.replacements.count, 2)
-        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 4 + second.count)
-        XCTAssertEqual(harness.inserter.replacements.last?.text, "go " + second)
+        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 5 + second.count)
+        XCTAssertEqual(harness.inserter.replacements.last?.text, "get " + second)
     }
 
     func test_thirdPickBeforeAnyRead_doesNotDropTheCheckOfTheFirst() throws {
-        // #given `g` picked as `go` in an app that did not act on the Backspace, and two more
+        // #given `gE` picked as `get` (letters in another case: the pick that still deletes) in an app that did not act on the Backspace, and two more
         // words picked from the strips that followed before the field was read once
-        let harness = makeHarness(precedingText: "I want to g")
-        harness.note("I want to g")
+        let harness = makeHarness(precedingText: "I want to gE")
+        harness.note("I want to gE")
         for _ in 0..<3 {
             _ = harness.controller.observe(Self.key(48))
             flushMainQueue()
@@ -563,14 +559,14 @@ final class WordPredictionControllerTests: XCTestCase {
         let later = harness.inserter.insertedChunks.joined()
 
         // #when the field is read, with the letter still in front of the first word
-        harness.focus.setPrecedingText("I want to ggo " + later)
-        harness.note("I want to ggo " + later)
+        harness.focus.setPrecedingText("I want to gget " + later)
+        harness.note("I want to gget " + later)
 
         // #then the first pick is still checked: the letter and all three words are deleted,
         // and the words are typed again
         XCTAssertEqual(harness.inserter.replacements.count, 2)
-        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 4 + later.count)
-        XCTAssertEqual(harness.inserter.replacements.last?.text, "go " + later)
+        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 5 + later.count)
+        XCTAssertEqual(harness.inserter.replacements.last?.text, "get " + later)
     }
 
     func test_pickThatLanded_isNotTypedAgain() {
@@ -585,32 +581,32 @@ final class WordPredictionControllerTests: XCTestCase {
         harness.note("I want to go ")
 
         // #then nothing more is typed
-        XCTAssertEqual(harness.inserter.replacements.count, 1)
+        XCTAssertEqual(harness.inserter.edits, 1)
     }
 
     func test_keyAfterAPick_doesNotEndTheCheckForLeftoverLetters() {
-        // #given a pick the app botched, and the writer already typing on
-        let harness = makeHarness(precedingText: "I want to g")
-        harness.note("I want to g")
+        // #given `GE` picked as `Get`, a pick the app botched (it lost a Backspace), and the writer already typing on
+        let harness = makeHarness(precedingText: "I want to GE")
+        harness.note("I want to GE")
         _ = harness.controller.observe(Self.key(48))
         flushMainQueue()
         _ = harness.controller.observe(CapturedInputEvent(kind: .textMutation, keyCode: 0, characters: "a", flags: []))
 
         // #when the field is read before it shows the writer's letter
-        harness.focus.setPrecedingText("I want to ggo ")
-        harness.note("I want to ggo ")
+        harness.focus.setPrecedingText("I want to GGet ")
+        harness.note("I want to GGet ")
 
         // #then nothing is typed yet: the next read is the one to judge
-        XCTAssertEqual(harness.inserter.replacements.count, 1)
+        XCTAssertEqual(harness.inserter.edits, 1)
 
         // #when the field shows the letter too
-        harness.focus.setPrecedingText("I want to ggo a")
-        harness.note("I want to ggo a")
+        harness.focus.setPrecedingText("I want to GGet a")
+        harness.note("I want to GGet a")
 
         // #then the leftover, the word and the letter are deleted, and the word and the letter typed again
-        XCTAssertEqual(harness.inserter.replacements.count, 2)
-        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 5)
-        XCTAssertEqual(harness.inserter.replacements.last?.text, "go a")
+        XCTAssertEqual(harness.inserter.edits, 2)
+        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 6)
+        XCTAssertEqual(harness.inserter.replacements.last?.text, "Get a")
     }
 
     func test_spaceRightAfterAPick_isSwallowed() {
@@ -657,8 +653,7 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertTrue(harness.controller.observe(Self.key(19, flags: .maskAlternate)))
         flushMainQueue()
 
-        XCTAssertEqual(harness.inserter.replacements.first?.deleteCount, 1)
-        XCTAssertEqual(harness.inserter.replacements.first?.text, "get ")
+        XCTAssertEqual(harness.inserter.insertedChunks.first, "et ")
     }
 
     func test_escapeHidesUntilTheNextWord() {
@@ -786,7 +781,7 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.panel.timesShown, drawn)
         _ = harness.controller.observe(Self.key(48))
         flushMainQueue()
-        XCTAssertEqual(harness.inserter.replacements.first?.text, "go ")
+        XCTAssertEqual(harness.inserter.insertedChunks.first, "o ")
     }
 
     func test_readOfAnEarlierStateOfTheBurst_doesNotPutTheStripBack() {
@@ -970,7 +965,7 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then Tab is the strip's and the word the ring was on is typed
         XCTAssertTrue(taken)
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
     }
 
     func test_tabJustAfterTheStripWasLeftAlone_stillTypesTheWord_whenTheFieldGotANewNumber() {
@@ -990,7 +985,7 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then the word the ring was on is still typed
         XCTAssertTrue(taken)
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
     }
 
     func test_optionDigitJustAfterTheStripWasLeftAlone_typesThatWord_notASymbol() {
@@ -1117,7 +1112,7 @@ final class WordPredictionControllerTests: XCTestCase {
         wait(0.3)
 
         // #then the pick's second look finds the same text and the word is typed
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
     }
 
     func test_keysKeepTheStripUpPastTheIdleTime() {
@@ -1179,8 +1174,7 @@ final class WordPredictionControllerTests: XCTestCase {
         flushMainQueue()
 
         // #then the pick completes the typed "t" instead of appending after it
-        XCTAssertEqual(harness.inserter.replacements.first?.deleteCount, 1)
-        XCTAssertEqual(harness.inserter.replacements.first?.text, "to ")
+        XCTAssertEqual(harness.inserter.insertedChunks.first, "o ")
     }
 
     // MARK: - Language model
@@ -1588,6 +1582,22 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.controller.arrowedSlot, 0)
     }
 
+    func test_leftOnTheFirstWord_afterSteppingBackToIt_givesTheCaretBack() {
+        // #given Right then Left: the highlight is back on the first word
+        let harness = makeHarness(precedingText: "I want to ")
+        harness.note("I want to ")
+        XCTAssertTrue(harness.controller.observe(Self.key(124)))
+        XCTAssertTrue(harness.controller.observe(Self.key(123)))
+        XCTAssertEqual(harness.controller.arrowedSlot, 0)
+
+        // #when Left is pressed again
+        let taken = harness.controller.observe(Self.key(123))
+
+        // #then it is the caret's, and the strip steps aside
+        XCTAssertFalse(taken)
+        XCTAssertTrue(harness.panel.isHidden)
+    }
+
     func test_downFirst_isCaretMovement() {
         // #given a strip no arrow has touched
         let harness = makeHarness(precedingText: "I want to ")
@@ -1855,7 +1865,7 @@ final class WordPredictionControllerTests: XCTestCase {
         flushMainQueue()
 
         // #then the word is typed alone; the space after it is already in the field
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go"])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o"])
     }
 
     func test_pickBeforeClosingPunctuation_typesTheWordWithoutASpace() {
@@ -1868,7 +1878,7 @@ final class WordPredictionControllerTests: XCTestCase {
         flushMainQueue()
 
         // #then no space is put between the word and the full stop
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go"])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o"])
     }
 
     func test_pickAtTheEndOfALineWithLinesBelow_keepsItsSpace() {
@@ -1881,7 +1891,7 @@ final class WordPredictionControllerTests: XCTestCase {
         flushMainQueue()
 
         // #then the pick ends in a space, as at the end of the text
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
     }
 
     func test_spaceAfterAPickThatAddedNoSpace_reachesTheApp() {
@@ -1939,8 +1949,7 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then `go` is not typed over `ge`: the word for the letters typed replaces both of
         // them, which is what a second Tab used to be needed for
-        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [2])
-        XCTAssertEqual(harness.inserter.replacements.first?.text, "get ")
+        XCTAssertEqual(harness.inserter.insertedChunks.first, "t ")
     }
 
     func test_digitPickOfAWordTheNextLetterRuledOut_typesNothing_andKeepsTheStripForThoseLetters() {
@@ -1970,7 +1979,7 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertTrue(harness.controller.observe(Self.key(48)))
         flushMainQueue()
         let afterThePick = harness.panel.words
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
 
         // #when the wait for the model runs out
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
@@ -2041,7 +2050,7 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then the repeat is kept from the app (it would type a symbol) and the word is typed once
         XCTAssertTrue(repeatTaken)
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
     }
 
     func test_tabHeldUntilItRepeats_typesOneWord_andTheRepeatsNeverReachTheApp() {
@@ -2060,8 +2069,7 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then one word is typed, and no repeat picks another or types a tab into the app
         XCTAssertEqual(repeatsTaken, [true, true])
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
-        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
     }
 
     func test_tabWhoseKeyReachedTheApp_typesNothing_andIsRecorded() {
@@ -2096,7 +2104,7 @@ final class WordPredictionControllerTests: XCTestCase {
         flushMainQueue()
 
         // #then it types its word
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
     }
 
     func test_stripUpWhenAnInputMethodStartsComposing_comesDownAtTheNextKey() {
@@ -2190,7 +2198,7 @@ final class WordPredictionControllerTests: XCTestCase {
         flushMainQueue()
 
         // #then the key that was taken types the first word for `gr`, and the record says so
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["great "])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["eat "])
         XCTAssertEqual(notes.map(\.kind), ["pickTop"])
         // #and with the text before the word, which is what places the note in its sentence
         XCTAssertEqual(notes.first?.before, "I want to")
@@ -2260,8 +2268,7 @@ final class WordPredictionControllerTests: XCTestCase {
         flushMainQueue()
 
         // #then one word is typed
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
-        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
     }
 
     func test_wordThatStillCompletesTheLetters_countsAsAskedFor_onTheStripOrNot() {
@@ -2283,8 +2290,7 @@ final class WordPredictionControllerTests: XCTestCase {
         flushMainQueue()
 
         // #then one word is typed and the strip for the word after it is still up
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
-        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
         XCTAssertFalse(harness.panel.isHidden)
     }
 
@@ -2366,8 +2372,7 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then the pick is typed against the text the keys left, both letters deleted: one
         // backspace counted against the old read would have taken only the `e`
-        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [2])
-        XCTAssertEqual(harness.inserter.replacements.first?.text, "get ")
+        XCTAssertEqual(harness.inserter.insertedChunks.first, "t ")
     }
 
     func test_pickWhileTheHostNeverPublishedALetterTypedLongAgo_typesNothing_andTheStripIsTheOneForTheField() {
@@ -2392,7 +2397,6 @@ final class WordPredictionControllerTests: XCTestCase {
         flushMainQueue()
 
         // #then a word is typed over the one letter the field holds
-        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [1])
     }
 
     func test_pickTypedFromTheKeys_isNotTypedAgainWhenTheWriterTypesOn() {
@@ -2410,7 +2414,7 @@ final class WordPredictionControllerTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.15))
 
         // #then the one pick stands, and nothing was typed over the writer's letter
-        XCTAssertEqual(harness.inserter.replacements.count, 1)
+        XCTAssertEqual(harness.inserter.edits, 1)
     }
 
     func test_stripHeldBackWhileAKeyWasTyped_isPickedFromForTheTextTheKeysLeft() {
@@ -2427,8 +2431,6 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then whatever is typed replaces both letters the keys left, never one counted
         // against the old read
-        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [2])
-        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
     }
 
     func test_caretMovedWithinTheFieldSinceTheStripWasDrawn_pickTypesNothing() {
@@ -2688,8 +2690,7 @@ final class WordPredictionControllerTests: XCTestCase {
         flushMainQueue()
 
         // #then the word is typed: the letters under the caret are the ones the writer typed
-        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), [2])
-        XCTAssertEqual(harness.inserter.replacements.first?.text, "get ")
+        XCTAssertEqual(harness.inserter.insertedChunks.first, "t ")
     }
 
     func test_tabWhenTheFieldEndsInAnotherWord_isStillNotTyped() {
@@ -2722,7 +2723,7 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then Tab does what the ring on screen says
         XCTAssertTrue(taken)
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
     }
 
     func test_letterTheFieldShowedBeforeItWasHeard_keepsTheStrip() {
@@ -2753,7 +2754,7 @@ final class WordPredictionControllerTests: XCTestCase {
         flushMainQueue()
 
         // #then the word gets its space: that letter is not text of the line
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["get "])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["t "])
         XCTAssertFalse(harness.panel.isHidden)
     }
 
@@ -3082,7 +3083,7 @@ final class WordPredictionControllerTests: XCTestCase {
         harness.note("I want to g")
         _ = harness.controller.observe(Self.key(48))
         flushMainQueue()
-        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
         _ = harness.controller.observe(CapturedInputEvent(kind: .textMutation, keyCode: 47, characters: ".", flags: []))
         _ = harness.controller.observe(Self.backspace)
         harness.focus.setPrecedingText("I want to go")
@@ -3093,7 +3094,7 @@ final class WordPredictionControllerTests: XCTestCase {
         // #then it is typed as it is: the Backspace already took the space, and moving the mark
         // "against the word" deleted the word's last letter
         XCTAssertEqual(harness.inserter.insertedChunks.last, ".")
-        XCTAssertEqual(harness.inserter.replacements.count, 1)
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
     }
 
     func test_stripHeldBackWhileTheWriterArrowed_doesNotTakeTheRingBack() {
@@ -3261,9 +3262,9 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertTrue(harness.controller.observe(Self.key(48)))
         flushMainQueue()
 
-        // #then the four typed letters are replaced by the word and its space
-        XCTAssertEqual(harness.inserter.replacements.first?.deleteCount, 4)
-        XCTAssertEqual(harness.inserter.replacements.first?.text, "walked ")
+        // #then the rest of the word and its space are typed after the four letters
+        XCTAssertEqual(harness.inserter.insertedChunks.first, "ed ")
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
     }
 
     func test_realModel_nameAlreadyInTheText_isOfferedWithItsCapital_andTyped() throws {

@@ -1432,7 +1432,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             return claimHighlightedWord(event)
         case KeyCode.right where forwardArrowStepsAlongTheStrip, KeyCode.down where hasArrowed && forwardArrowStepsAlongTheStrip:
             return claimStep(event, by: 1)
-        case KeyCode.left where hasArrowed, KeyCode.up where hasArrowed:
+        case KeyCode.left where backwardArrowStepsAlongTheStrip, KeyCode.up where backwardArrowStepsAlongTheStrip:
             return claimStep(event, by: -1)
         default:
             return false
@@ -1473,6 +1473,14 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         guard CaretLinePosition.isAtEndOfLine(trailingText: trailingTextBeyondTheKeys) || arrowedSlot != nil else { return false }
         guard let words = showing?.prediction.words else { return false }
         return (arrowedSlot ?? (tabTakesWord ? 0 : -1)) < words.count - 1
+    }
+
+    /// Whether Left and Up step back a word: once the writer is choosing, and not from the first
+    /// word. There the key is the caret's again and the strip steps aside. It used to go round
+    /// to the last word, so after one Right pressed by mistake no arrow would move the caret
+    /// for as long as the strip stood.
+    private var backwardArrowStepsAlongTheStrip: Bool {
+        arrowedSlot.map { $0 > 0 } ?? false
     }
 
     private func redraw() {
@@ -1994,6 +2002,14 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         letters.count > earlier.count && letters.lowercased().hasPrefix(earlier.lowercased())
     }
 
+    /// What is left of `typed` to type after `letters`, or nil when `typed` does not begin with
+    /// them as they stand (another case, a slip the strip looked past): then the letters have
+    /// to go.
+    static func rest(of typed: String, after letters: Substring) -> String? {
+        guard typed.hasPrefix(letters), typed.count > letters.count else { return nil }
+        return String(typed.dropFirst(letters.count))
+    }
+
     static func completes(_ prefix: String, with word: String) -> Bool {
         !prefix.isEmpty && word.count > prefix.count && word.lowercased().hasPrefix(prefix.lowercased())
     }
@@ -2021,6 +2037,13 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         let inserted: Bool
         if prefix.isEmpty || isAlreadyTyped {
             inserted = inserter.insert(isAlreadyTyped ? " " : typed)
+        } else if let rest = Self.rest(of: typed, after: precedingText.suffix(prefix.count)) {
+            // The letters in the field are the word's own first letters, exactly as the word
+            // has them, which is nine picks in ten: only the rest is typed. Deleting them to
+            // type them again cost two keys for every letter already there, made the word
+            // flash out and back, and was the one place a pick sent Backspaces, which a web
+            // editor now and then loses (`wwhich`).
+            inserted = inserter.insert(rest)
         } else {
             // Backspace keys, counted on the letters as the field holds them (`BackspaceKeyCount`):
             // for letters with a decomposed accent the number depends on the host, and then
@@ -2071,14 +2094,20 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// a strip follows a space: nothing is deleted, the word is typed after keys already on their
     /// way. Planning from the lagging read instead would lose the first pick from the text the
     /// next strip and the punctuation fix are worked out from.
+    ///
+    /// "An earlier part of that text" was asked of the letters alone, and a first pick that
+    /// changed its letters (`GE` to `Get`, a slip the strip looked past) leaves a field that
+    /// reads as no part of the new text until the app has published it. The second Tab then
+    /// typed nothing. The keys know every text the first pick passes through, the one before
+    /// it included, and a read of any of them is the app on its way.
     private func textToReplace(under current: Showing, fromKeys: Bool) -> String? {
         guard let context = focusModel.snapshot.context, !context.isSecure,
               context.focusChangeSequence == current.focusChangeSequence else { return nil }
         // The app is behind the writer's keys, and the strip is the one for what they left.
         if fromKeys { return keys.text == shownText ? shownText : nil }
         if TextFromKeys.isSameText(context.precedingText, shownText) { return context.precedingText }
-        let isBehindOwnPick = current.followsPick && current.prediction.prefix.isEmpty
-            && shownText.hasPrefix(context.precedingText)
+        let isOnItsWay = shownText.hasPrefix(context.precedingText) || keys.isEarlierState(context.precedingText)
+        let isBehindOwnPick = current.followsPick && current.prediction.prefix.isEmpty && isOnItsWay
         return isBehindOwnPick ? shownText : nil
     }
 
