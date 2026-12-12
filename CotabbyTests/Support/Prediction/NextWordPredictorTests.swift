@@ -35,6 +35,96 @@ final class NextWordPredictorTests: XCTestCase {
         )
     }
 
+    // MARK: - Recent words
+
+    private func withRecent(_ recent: String?, common: Set<String> = ["the", "that"]) -> NextWordPredictor.Sources {
+        var sources = sources()
+        sources.recentWord = { _ in recent }
+        sources.isCommonWord = { common.contains($0) }
+        return sources
+    }
+
+    func test_recentWord_takesTheTabSlot() {
+        // #given a strip led by another word and a recent word for the same letters
+
+        // #when the recent word is put first
+        let words = NextWordPredictor.withRecentWordFirst(
+            ["invite", "involved", "inventory"], prefix: "inv", written: nil, sources: withRecent("inventory")
+        )
+
+        // #then it leads, once, and the rest keep their order
+        XCTAssertEqual(words, ["inventory", "invite", "involved"])
+    }
+
+    func test_recentWord_leavesACommonWordInTheTabSlot() {
+        // #given a strip led by one of the most common words
+
+        // #when a recent word fits the letters too
+        let words = NextWordPredictor.withRecentWordFirst(
+            ["that", "thanks"], prefix: "tha", written: nil, sources: withRecent("thanksgiving")
+        )
+
+        // #then the common word keeps the slot
+        XCTAssertEqual(words, ["that", "thanks"])
+    }
+
+    func test_recentWord_leavesAnotherFormOfItInTheTabSlot() {
+        // #given a strip led by a form of the recent word, either way round
+        for (lead, recent) in [("records", "record"), ("correct", "correction")] {
+            // #when the recent word is offered
+            let words = NextWordPredictor.withRecentWordFirst(
+                [lead, "recall"], prefix: String(lead.prefix(3)), written: nil, sources: withRecent(recent)
+            )
+
+            // #then the model's form stays first: it read the sentence
+            XCTAssertEqual(words.first, lead)
+        }
+    }
+
+    func test_recentWord_fillsAnEmptyStrip() {
+        // #given no word from the model or the table
+
+        // #when a recent word fits
+        let words = NextWordPredictor.withRecentWordFirst([], prefix: "inv", written: nil, sources: withRecent("inventory"))
+
+        // #then the strip offers it
+        XCTAssertEqual(words, ["inventory"])
+    }
+
+    func test_recentWord_isNotTheWordJustWritten() {
+        // #given the recent word is the one just written
+
+        // #when the strip is ordered
+        let words = NextWordPredictor.withRecentWordFirst(["going"], prefix: "inv", written: "inventory", sources: withRecent("inventory"))
+
+        // #then it is not offered again
+        XCTAssertEqual(words, ["going"])
+    }
+
+    func test_neverSuggestedWord_leavesTheStrip_fromAnyList() {
+        // #given a strip holding a word the writer said never to suggest, which is also recent
+        var sources = withRecent("inventory")
+        sources.isNeverSuggested = { $0 == "inventory" }
+
+        // #when the strip is ordered
+        let words = NextWordPredictor.withRecentWordFirst(["invite", "inventory"], prefix: "inv", written: nil, sources: sources)
+
+        // #then it is gone
+        XCTAssertEqual(words, ["invite"])
+    }
+
+    func test_predict_withARecentWord_leadsTheStrip() {
+        // #given the table prefers another word for these letters
+        var recentSources = withRecent("greenhouse")
+        recentSources.recentWord = { $0 == "gre" ? "greenhouse" : nil }
+
+        // #when the letters are typed
+        let prediction = NextWordPredictor.predict(textBefore: "I want to gre", sources: recentSources)
+
+        // #then the recent word is the Tab word
+        XCTAssertEqual(prediction?.words.first, "greenhouse")
+    }
+
     // MARK: - Reading the end of a long text
 
     func test_lastWords_areTheSameAsSplittingTheWholeText() {

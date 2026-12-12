@@ -70,11 +70,20 @@ final class MyWordsOfferPanelController {
     func noteCorrection(to word: String, before: String? = nil, caretRect: CGRect?) {
         guard !isVisible, let offered = myWords.noteCorrection(to: word) else { return }
         note("offered", word: offered, before: before)
-        offer(offered, caretRect: caretRect)
+        offer(offered, because: .corrected, caretRect: caretRect)
     }
 
-    func offer(_ word: String, caretRect: CGRect?) {
+    /// The writer typed `word`, a name, an address or a term the caller judged worth keeping
+    /// (`MyWords.noteUse`). Asks once it has been typed often enough over enough days.
+    func noteUse(of word: String, onDay day: String, caretRect: CGRect?) {
+        guard !isVisible, let offered = myWords.noteUse(of: word, onDay: day) else { return }
+        note("offeredForUses", word: offered)
+        offer(offered, because: .typedOften(uses: MyWords.usesBeforeOffer, days: MyWords.daysBeforeOffer), caretRect: caretRect)
+    }
+
+    func offer(_ word: String, because reason: MyWordsOfferViewModel.Reason = .corrected, caretRect: CGRect?) {
         model.word = word
+        model.reason = reason
         if panel.contentView !== hostingView { panel.contentView = hostingView }
         hostingView.layoutSubtreeIfNeeded()
         let size = hostingView.fittingSize
@@ -107,7 +116,8 @@ final class MyWordsOfferPanelController {
 
     private func note(_ how: String, word: String, before: String? = nil) {
         var note = TrainingNote(kind: "myWords", how: how)
-        note.word = word
+        // A username or an address is the writer's personal data: the record keeps its outline.
+        note.word = MyWords.isPlainWord(word) ? word : RecentWords.shape(of: word)
         if let before { note.before = before }
         onNote?(note)
     }

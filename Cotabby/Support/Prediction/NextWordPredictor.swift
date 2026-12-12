@@ -62,6 +62,14 @@ nonisolated enum NextWordPredictor {
         /// Whether the writer put a word on their own list (`MyWords`), in any case: such a word,
         /// typed in full, is offered back like a dictionary word.
         var isListedWord: (String) -> Bool = { _ in false }
+        /// The newest of the writer's recent words that starts with the typed letters
+        /// (`RecentWords.newest(startingWith:)`), nil when none does or too few letters are typed.
+        var recentWord: (_ prefix: String) -> String? = { _ in nil }
+        /// Whether a word is one of the most common English words (`RecentWords.commonWordCount`):
+        /// such a word keeps the Tab slot against a recent word.
+        var isCommonWord: (String) -> Bool = { _ in false }
+        /// Words the writer told the strip never to offer (`MyWords.neverSuggest`), lowercased.
+        var isNeverSuggested: (String) -> Bool = { _ in false }
         /// How the language model's answer and the table are combined. The app uses the defaults;
         /// the harness varies them to measure (`Tools/prediction/README.md`).
         var mix = LanguageModelMix()
@@ -169,7 +177,10 @@ nonisolated enum NextWordPredictor {
             let written = wordJustWritten(parsed: parsed, textBefore: textBefore)
             let ranked = wordsRanked(withWritersHabits(candidates, prefix: prefix, context: inputs.context, sources: sources))
                 .filter { $0.lowercased() != written }
-            let words = inPreferredSpelling(ranked, withheld: withheld, written: written, sources: sources)
+            let words = withRecentWordFirst(
+                inPreferredSpelling(ranked, withheld: withheld, written: written, sources: sources),
+                prefix: prefix, written: written, sources: sources
+            )
             return prediction(words, parsed: parsed, textBefore: textBefore, usualCapitals: sources.usualCapitals) {
                 languageModel.display(of: $0) ?? sources.usualCapitals($0)
             }
@@ -209,10 +220,36 @@ nonisolated enum NextWordPredictor {
         // `favourite`) become one in `inPreferredSpelling`, and the strip then showed four
         // although the table had a fifth word.
         words += ranked.dropFirst(maximumWords).prefix(3).map(\.key).filter { !words.contains($0) }
+        let preferred = inPreferredSpelling(words, withheld: withheld, written: written, sources: sources)
         return prediction(
-            inPreferredSpelling(words, withheld: withheld, written: written, sources: sources), parsed: parsed, textBefore: textBefore,
+            withRecentWordFirst(preferred, prefix: prefix, written: written, sources: sources), parsed: parsed, textBefore: textBefore,
             usualCapitals: sources.usualCapitals, display: sources.usualCapitals
         )
+    }
+
+    /// The strip with the writer's newest recent word for these letters moved to the Tab slot.
+    ///
+    /// After both orderings, not inside them: the model and the long-term counts say what is
+    /// likely in English and for this writer over months; the recent words say what this text is
+    /// about. On the writer's own record this saved about 2% of keys (`RecentWords`).
+    ///
+    /// Two words keep the slot. One of the most common English words: `the` after `th` is the
+    /// model at its surest, and pushing it out cost more than every other case gained. And
+    /// another form of the recent word (`record` against `records`, `correct` against
+    /// `correction`): the model has read the sentence and knows which form it needs, which a list
+    /// of words does not. That guard halved the wrong words put in the slot and saved slightly
+    /// more keys than going without it.
+    ///
+    /// Also where the words the writer said never to suggest leave the strip, whichever list
+    /// offered them.
+    static func withRecentWordFirst(_ ranked: [String], prefix: String, written: String?, sources: Sources) -> [String] {
+        let words = ranked.filter { !sources.isNeverSuggested($0.lowercased()) }
+        guard let recent = sources.recentWord(prefix), recent != written, !UnofferedWords.contains(recent),
+              !sources.isNeverSuggested(recent) else { return words }
+        if let lead = words.first?.lowercased() {
+            guard lead != recent, !sources.isCommonWord(lead), !lead.hasPrefix(recent), !recent.hasPrefix(lead) else { return words }
+        }
+        return [recent] + words.filter { $0.lowercased() != recent }
     }
 
     /// What both orderings start from: the letters typed, the words before them, and the table's

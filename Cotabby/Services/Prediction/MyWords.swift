@@ -29,6 +29,17 @@ final class MyWords: ObservableObject {
     static let wordsKey = "cotabbyMyWords"
     static let correctionsKey = "cotabbyMyWordsCorrections"
     static let declinedKey = "cotabbyMyWordsDeclined"
+    static let usesKey = "cotabbyMyWordsUses"
+    static let neverSuggestKey = "cotabbyNeverSuggest"
+    /// The second way onto the list: a name, an address or a term typed the same way this many
+    /// times, on at least `daysBeforeOffer` different days. On the writer's record that asks two
+    /// to six times a week; three uses asked eleven to twenty-four times, too often to answer.
+    static let usesBeforeOffer = 5
+    /// Days, not uses alone: fifty uses in one afternoon is one task, and asking on the first day
+    /// would ask about everything that task needed at once.
+    static let daysBeforeOffer = 2
+    /// Words whose uses are being counted. Past this the least used are dropped.
+    static let mostWordsCounted = 400
 
     /// Corrections to one word before it is offered. Three, not the five of a dictation app: a
     /// word misspelled three times in a fortnight (the writer's exports had 47 of them) is a word
@@ -51,13 +62,21 @@ final class MyWords: ObservableObject {
 
     /// Oldest first, as the writer spells them.
     @Published private(set) var words: [String] {
-        didSet { modelLine = Self.line(for: Array(words.suffix(Self.wordsNamedToModel))) }
+        didSet { modelLine = Self.line(for: Self.wordsForTheModel(words)) }
     }
     /// The line for this writer's newest words. Kept, not built on demand: the language model's
     /// service asks for it on every key, and the list changes a few times a week.
     private(set) var modelLine = ""
     private var corrections: [String: Int]
     private var declined: Set<String>
+    /// Uses of a word not on the list yet, by day (`noteUse`): lowercased word → day → uses.
+    private var uses: [String: [String: Int]]
+    /// Words the writer told the strip never to offer, lowercased (`neverSuggest`).
+    @Published private(set) var neverSuggested: Set<String>
+    /// The writer's recent words, shown beside this list in Settings. Held here so the section
+    /// that shows this list can show that one too, without another object passed down the
+    /// Settings views; the strip reads it through its own reference.
+    var recentWords: RecentWords?
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -65,13 +84,21 @@ final class MyWords: ObservableObject {
         words = defaults.stringArray(forKey: Self.wordsKey) ?? []
         corrections = defaults.dictionary(forKey: Self.correctionsKey) as? [String: Int] ?? [:]
         declined = Set(defaults.stringArray(forKey: Self.declinedKey) ?? [])
+        uses = defaults.dictionary(forKey: Self.usesKey) as? [String: [String: Int]] ?? [:]
+        neverSuggested = Set(defaults.stringArray(forKey: Self.neverSuggestKey) ?? [])
         // `didSet` does not run for the value set in `init`.
-        modelLine = Self.line(for: Array(words.suffix(Self.wordsNamedToModel)))
+        modelLine = Self.line(for: Self.wordsForTheModel(words))
     }
 
     /// Main-actor stores deallocated inside app-hosted tests need a nonisolated deinit; see
     /// `SuggestionQualityMetricsStore`.
     nonisolated deinit {}
+
+    /// The newest plain words of the list. A username or an address is never named to the model:
+    /// it is not language, and the strip offers it from the list directly (`token(startingWith:)`).
+    nonisolated static func wordsForTheModel(_ words: [String]) -> [String] {
+        Array(words.filter(isPlainWord).suffix(wordsNamedToModel))
+    }
 
     /// The line the language model reads first: `My words: necessary, rhythm.` and a line break.
     /// Empty without words, so a writer with none has the model read exactly what it read before.
@@ -98,6 +125,42 @@ final class MyWords: ObservableObject {
         words.contains { $0.lowercased().hasPrefix(lowercasedLetters) }
     }
 
+    /// The newest listed username or address (anything not a plain word) that starts with these
+    /// letters and is longer, once `RecentWords.lettersBeforeItLeads` letters are typed. Plain
+    /// words need no such lookup: the model is told them.
+    func token(startingWith prefix: String) -> String? {
+        let key = prefix.lowercased()
+        guard key.count >= RecentWords.lettersBeforeItLeads else { return nil }
+        return words.last { !Self.isPlainWord($0) && $0.count > key.count && $0.lowercased().hasPrefix(key) }
+    }
+
+    /// The writer typed `word` on `day` (any string naming the calendar day). Returns the word
+    /// when this use is the one that makes it worth asking about (`usesBeforeOffer` uses on
+    /// `daysBeforeOffer` days), nil otherwise. Whether the word is a name, an address or a term
+    /// at all is the caller's to say: this only counts.
+    func noteUse(of word: String, onDay day: String) -> String? {
+        let key = word.lowercased()
+        guard word.count >= Self.shortestWordOffered, Self.isWordWorthListing(word), !contains(word),
+              !declined.contains(key) else { return nil }
+        var days = uses[key] ?? [:]
+        days[day, default: 0] += 1
+        let total = days.values.reduce(0, +)
+        guard total >= Self.usesBeforeOffer, days.count >= Self.daysBeforeOffer else {
+            uses[key] = days
+            if uses.count > Self.mostWordsCounted { dropLeastUsed() }
+            save()
+            return nil
+        }
+        uses[key] = nil
+        save()
+        return word
+    }
+
+    private func dropLeastUsed() {
+        let ranked = uses.sorted { $0.value.values.reduce(0, +) < $1.value.values.reduce(0, +) }
+        for (word, _) in ranked.prefix(uses.count - Self.mostWordsCounted) { uses[word] = nil }
+    }
+
     /// The writer corrected something into `word`. Returns the word when this correction is the
     /// one that makes it worth offering, nil otherwise. Counting starts again after an offer, so
     /// an offer that was dismissed without an answer comes back only after as many corrections.
@@ -116,9 +179,26 @@ final class MyWords: ObservableObject {
         return word
     }
 
+    /// The writer chose "Don't Suggest" on a strip word: it leaves this list and the recent words,
+    /// is never offered by the strip again (`isNeverSuggested`), and is never asked about.
+    func neverSuggest(_ word: String) {
+        let key = word.lowercased()
+        neverSuggested.insert(key)
+        words.removeAll { $0.lowercased() == key }
+        declined.insert(key)
+        uses[key] = nil
+        recentWords?.forget(key)
+        save()
+    }
+
+    func isNeverSuggested(_ word: String) -> Bool {
+        neverSuggested.contains(word.lowercased())
+    }
+
     func add(_ word: String) {
         let word = word.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Self.isWordWorthListing(word), !contains(word) else { return }
+        neverSuggested.remove(word.lowercased())
         words.append(word)
         declined.remove(word.lowercased())
         corrections[word.lowercased()] = nil
@@ -142,11 +222,19 @@ final class MyWords: ObservableObject {
     func forgetCounts() {
         corrections = [:]
         declined = []
+        uses = [:]
         save()
     }
 
-    /// A word of letters (an apostrophe or hyphen inside is fine), long enough to matter.
+    /// A word of letters (an apostrophe or hyphen inside is fine) long enough to matter, or a
+    /// username or address (`sam_rivera`, an email address): one unbroken token that does
+    /// not look like a secret or a number (`RecentWords.isWorthRemembering`).
     nonisolated static func isWordWorthListing(_ word: String) -> Bool {
+        if isPlainWord(word) { return true }
+        return word.count >= shortestWord && word.first?.isWhitespace == false && RecentWords.isWorthRemembering(word)
+    }
+
+    nonisolated static func isPlainWord(_ word: String) -> Bool {
         guard word.count >= shortestWord, word.first?.isLetter == true, word.last?.isLetter == true else { return false }
         return word.allSatisfy { $0.isLetter || $0 == "'" || $0 == "’" || $0 == "-" }
     }
@@ -155,5 +243,7 @@ final class MyWords: ObservableObject {
         defaults.set(words, forKey: Self.wordsKey)
         defaults.set(corrections, forKey: Self.correctionsKey)
         defaults.set(declined.sorted(), forKey: Self.declinedKey)
+        defaults.set(uses, forKey: Self.usesKey)
+        defaults.set(neverSuggested.sorted(), forKey: Self.neverSuggestKey)
     }
 }

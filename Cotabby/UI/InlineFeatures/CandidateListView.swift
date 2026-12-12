@@ -37,9 +37,20 @@ final class CandidateListViewModel: ObservableObject {
     @Published var acceptKeyLabel = "Tab"
 }
 
+/// What the writer chose from a word's right-click menu in the strip.
+enum WordStripMenuChoice: Equatable {
+    /// Never offer this word again, from any list (`MyWords.neverSuggest`).
+    case neverSuggest
+    /// Keep offering it for good (`MyWords.add`), the same as the prompt's yes.
+    case alwaysSuggest
+}
+
 struct CandidateListView: View {
     @ObservedObject var model: CandidateListViewModel
     let onSelect: (Int) -> Void
+    /// A right-click choice on a strip word, with the word as shown. Nil leaves the strip without
+    /// a menu (the other lists this view draws have none).
+    var onWordMenu: ((String, WordStripMenuChoice) -> Void)?
 
     /// The writer's panel size, as stored. `@AppStorage` reads one UserDefaults key and redraws
     /// the view when the key changes, so the next panel shown is already laid out at the new size.
@@ -155,9 +166,20 @@ struct CandidateListView: View {
                 )
                 .contentShape(Rectangle())
                 .onTapGesture { onSelect(index) }
+                // A menu, not a key: the strip never takes focus, and a key for this would be
+                // one more chord to learn and one a stray press could set off.
+                .contextMenu { wordMenu(for: words[index]) }
             }
         }
         .padding(inset)
+    }
+
+    @ViewBuilder
+    private func wordMenu(for word: String) -> some View {
+        if let onWordMenu {
+            Button("Don\u{2019}t Suggest \u{201C}\(word)\u{201D}") { onWordMenu(word, .neverSuggest) }
+            Button("Always Suggest \u{201C}\(word)\u{201D}") { onWordMenu(word, .alwaysSuggest) }
+        }
     }
 
     /// One pass over a sentence's unsure words: the sentence on top with the word under review marked,

@@ -366,6 +366,15 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// taken if any (`StripUseTracker`). The opt-in training record listens here; it is how the
     /// record knows the strip was wrong, or right and ignored, and not only when it was used.
     var onStripUse: ((StripUse) -> Void)?
+    /// The writer typed a space or a line break after a username, an address or anything else
+    /// with symbols or digits in it (`RecentWords.tokenFinished`), which `onStripUse`'s letter
+    /// words never carry. Not for pasted text.
+    var onTokenFinished: ((String) -> Void)?
+
+    private func noteTokenFinished(between before: String, and now: String) {
+        guard !isTextMostlyPasted, let finished = RecentWords.tokenFinished(before: before, now: now) else { return }
+        onTokenFinished?(finished)
+    }
     private var stripUse = StripUseTracker()
     /// Something the training record should know that is not a word's strip history: whether a
     /// blind edit landed, and why a pick typed nothing (`TrainingNote`).
@@ -632,6 +641,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             if precedingText.allSatisfy(\.isWhitespace) { keysSincePaste = nil }
         }
         logReadThatSteppedBack(precedingText)
+        noteTokenFinished(between: lastNotedText, and: precedingText)
         lastNotedText = precedingText
         keys.settle(on: precedingText)
         // Return added a line here, it did not send one: the caret of this field when it was
@@ -2664,7 +2674,8 @@ extension WordPredictionController {
         vocabulary: PersonalVocabulary? = nil,
         languageModel: WordLanguageModelService? = nil,
         americanSpellings: AmericanSpellings? = nil,
-        myWords: MyWords? = nil
+        myWords: MyWords? = nil,
+        recentWords: RecentWords? = nil
     ) -> (String) -> NextWordPrediction? {
         guard let model else {
             CotabbyLogger.app.error("Next-word model missing from the bundle; word predictions are off.")
@@ -2695,6 +2706,9 @@ extension WordPredictionController {
         sources.personalSpread = { phrases.spread(of: $0) }
         sources.generalCount = { symSpellCorrector.count(of: $0) }
         sources.isListedWord = { myWords?.contains($0) ?? false }
+        sources.recentWord = { recentWords?.newest(startingWith: $0) ?? myWords?.token(startingWith: $0) }
+        sources.isCommonWord = { recentWords?.isCommon($0) ?? false }
+        sources.isNeverSuggested = { myWords?.isNeverSuggested($0) ?? false }
         return { NextWordPredictor.predict(textBefore: $0, sources: sources) }
     }
 }

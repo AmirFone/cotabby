@@ -120,9 +120,11 @@ final class CotabbyAppEnvironment {
         vocabulary: PersonalVocabulary,
         recentWriting: RecentWriting,
         corrections: PersonalCorrectionMemory,
-        myWords: MyWords
+        myWords: MyWords,
+        recentWords: RecentWords? = nil
     ) {
         phrases.reset()
+        recentWords?.clear()
         vocabulary.reset()
         recentWriting.clear()
         corrections.reset()
@@ -369,6 +371,9 @@ final class CotabbyAppEnvironment {
         // The writer's word list, named to the word model before everything it reads. A word they
         // keep correcting is offered for it; the offer needs the caret's screen, read when it comes.
         let myWords = MyWords()
+        // In memory only; read once from the bundled dictionary for which words are too common to list.
+        let recentWords = RecentWords(commonWords: RecentWords.commonWords())
+        myWords.recentWords = recentWords
         let myWordsOffer = MyWordsOfferPanelController(myWords: myWords)
         // The opt-in training record hears of every word event through the journal, so the call
         // sites that already report to the journal need no second line.
@@ -404,7 +409,8 @@ final class CotabbyAppEnvironment {
                     vocabulary: personalVocabulary,
                     recentWriting: recentWriting,
                     corrections: personalCorrectionMemory,
-                    myWords: myWords
+                    myWords: myWords,
+                    recentWords: recentWords
                 )
             },
             correctionJournal: correctionJournal,
@@ -619,8 +625,16 @@ final class CotabbyAppEnvironment {
             myWords: myWords
         )
         wordLanguageModel.warmUp()
+        // The strip's panel is the one list with a right-click menu on its words.
+        let wordStripPanel = CandidateListPanelController()
+        let wordListLearner = WordListLearner(
+            recentWords: recentWords, myWords: myWords, offer: myWordsOffer,
+            coordinator: suggestionCoordinator, memory: personalCorrectionMemory
+        )
+        wordListLearner.caretRect = { [weak focusModel] in focusModel?.snapshot.context?.caretRect }
+        wordStripPanel.onWordMenu = { wordListLearner.menuChoice($1, for: $0) }
         let wordPredictionController = WordPredictionController(
-            panel: CandidateListPanelController(),
+            panel: wordStripPanel,
             focusModel: focusModel,
             inserter: suggestionInserter,
             predict: WordPredictionController.makePredictor(
@@ -630,7 +644,8 @@ final class CotabbyAppEnvironment {
                 vocabulary: personalVocabulary,
                 languageModel: wordLanguageModel,
                 americanSpellings: americanSpellings,
-                myWords: myWords
+                myWords: myWords,
+                recentWords: recentWords
             ),
             isEnabled: {
                 suggestionSettings.snapshot.isGloballyEnabled && WordPredictionController.isEnabledInDefaults
@@ -651,7 +666,21 @@ final class CotabbyAppEnvironment {
         wordPredictionController.onSentenceSettled = { [weak focusModel] sentence, textBefore in
             trainingLog.noteSentence(sentence, textBefore: textBefore, app: focusModel?.snapshot.bundleIdentifier)
         }
-        wordPredictionController.onStripUse = { trainingLog.noteStrip($0) }
+        wordPredictionController.onStripUse = { use in
+            trainingLog.noteStrip(use)
+            // Every word typed or picked while the strip was up, the moment it is finished: the
+            // same words the recent list was measured on. Not a whole sentence later, as the
+            // long-term counts learn, since the topic of this paragraph is the point.
+            wordListLearner.finished(use.word, before: use.before)
+        }
+        wordPredictionController.onTokenFinished = { token in
+            wordListLearner.finished(token, before: "")
+            // Only its outline and length go in the record: how often addresses and handles are
+            // typed, never which.
+            var note = TrainingNote(kind: "token", how: RecentWords.shape(of: token))
+            note.keys = token.count
+            trainingLog.note(note)
+        }
         wordPredictionController.onNote = { trainingLog.note($0) }
         wordPredictionController.isComposingIME = { [weak keyboardInputSourceMonitor] in
             keyboardInputSourceMonitor?.isComposingIMEActive == true

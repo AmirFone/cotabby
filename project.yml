@@ -217,6 +217,7 @@ targets:
       - Cotabby/Support/Prediction/UnofferedWords.swift
       - Cotabby/Support/Prediction/TextVocabulary.swift
       - Cotabby/Services/Prediction/MyWords.swift
+      - Cotabby/Services/Prediction/RecentWords.swift
       - Cotabby/Support/Spelling/AmericanSpellings.swift
       - Cotabby/Services/Prediction/WordLanguageModelCore.swift
       - Cotabby/Services/Runtime/Llama/LlamaTokenModel.swift

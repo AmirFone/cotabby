@@ -12,6 +12,88 @@ final class MyWordsTests: XCTestCase {
         return MyWords(defaults: defaults)
     }
 
+    // MARK: - Always suggest after uses
+
+    func test_noteUse_asksAtTheFifthUse_onTheSecondDay() {
+        // #given a name typed four times on one day
+        let words = makeWords()
+        let firstDay = (0..<4).map { _ in words.noteUse(of: "Rivera", onDay: "2026-12-11") }
+
+        // #when it is typed again the next day
+        let nextDay = words.noteUse(of: "Rivera", onDay: "2026-12-12")
+
+        // #then only that use asks
+        XCTAssertEqual(firstDay, [nil, nil, nil, nil])
+        XCTAssertEqual(nextDay, "Rivera")
+    }
+
+    func test_noteUse_manyUsesOnOneDay_neverAsks() {
+        // #given a word typed ten times in one afternoon
+        let words = makeWords()
+
+        // #when every use is counted
+        let asks = (0..<10).compactMap { _ in words.noteUse(of: "Kubernetes", onDay: "2026-12-11") }
+
+        // #then one task's burst is not asked about
+        XCTAssertEqual(asks, [])
+    }
+
+    func test_noteUse_declinedWord_isNeverAskedAgain() {
+        // #given an address the writer said no to
+        let words = makeWords()
+        words.decline(sampleAddress)
+
+        // #when it is typed often over two days
+        let asks = (0..<6).compactMap { words.noteUse(of: sampleAddress, onDay: "2026-12-1\($0 % 2)") }
+
+        // #then it is not asked about
+        XCTAssertEqual(asks, [])
+    }
+
+    func test_listedAddress_isOfferedByPrefix_butNotNamedToTheModel() {
+        // #given a listed address and a listed word
+        let words = makeWords()
+        words.add(sampleAddress)
+        words.add("rhythm")
+
+        // #then the strip finds the address from three letters, and the model is told only the word
+        XCTAssertEqual(words.token(startingWith: "sam"), sampleAddress)
+        XCTAssertNil(words.token(startingWith: "sa"))
+        XCTAssertEqual(words.modelLine, "My words: rhythm.\n")
+    }
+
+    func test_isWordWorthListing_takesUsernames_notSecrets() {
+        // #then a username and an address can be listed, a random string and a number cannot
+        XCTAssertTrue(MyWords.isWordWorthListing("sam_rivera"))
+        XCTAssertTrue(MyWords.isWordWorthListing(sampleAddress))
+        XCTAssertFalse(MyWords.isWordWorthListing("aK9$pL2xQ7"))
+        XCTAssertFalse(MyWords.isWordWorthListing("4111111111111111"))
+    }
+
+    func test_neverSuggest_removesTheWordEverywhere_andAddUndoesIt() {
+        // #given a listed word that is also a recent word
+        let words = makeWords()
+        let recent = RecentWords(commonWords: [])
+        words.recentWords = recent
+        words.add("Rivera")
+        recent.note("Rivera")
+
+        // #when the writer chooses Don't Suggest
+        words.neverSuggest("rivera")
+
+        // #then it leaves both lists and is never offered or asked about
+        XCTAssertFalse(words.contains("Rivera"))
+        XCTAssertEqual(recent.words, [])
+        XCTAssertTrue(words.isNeverSuggested("Rivera"))
+        XCTAssertNil(words.noteUse(of: "Rivera", onDay: "2026-12-12"))
+
+        // #when they add it back by hand
+        words.add("Rivera")
+
+        // #then it is offered again
+        XCTAssertFalse(words.isNeverSuggested("Rivera"))
+    }
+
     func test_wordIsOffered_atTheThirdCorrection_andNotBefore() {
         // #given an empty list
         let words = makeWords()

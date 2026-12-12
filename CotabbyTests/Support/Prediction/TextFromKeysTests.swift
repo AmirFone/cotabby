@@ -191,6 +191,22 @@ final class TextFromKeysTests: XCTestCase {
         XCTAssertFalse(keys.isShortOfTheKeys("I wad"))
     }
 
+    func test_textUnknown_longBurst_twoReadsAKeyApart_stillTellTheText() {
+        // #given a click, then a long run of typing in an app that shows each key two keys late
+        let burst = "the quarterly numbers look better than expected so far"
+        var keys = typedWithTheTextUnknown(burst)
+        XCTAssertFalse(keys.catchUp(with: "Notes: " + burst.dropLast(2)))
+
+        // #when one more key is typed and the next read shows one more of them
+        keys.apply { $0 + "!" }
+        let caughtUp = keys.catchUp(with: "Notes: " + burst.dropLast(1))
+
+        // #then the text is known again, as it is in a short burst: past 32 keys every key
+        // used to throw the first read away, and the strip stayed down until a pause
+        XCTAssertTrue(caughtUp)
+        XCTAssertEqual(keys.text, "Notes: " + burst + "!")
+    }
+
     func test_textUnknown_twoReadsThatGrowByTheKeys_tellTheText() {
         // #given a click, and `too ` typed before the host has shown any of it
         var keys = typedWithTheTextUnknown("too ")

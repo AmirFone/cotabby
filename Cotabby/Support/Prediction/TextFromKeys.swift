@@ -116,10 +116,17 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
             let next = change(String(Self.unknownText) + typedSinceUnknown)
             let isStillBehindTheUnknown = next?.first == Self.unknownText
             let typedBefore = typedSinceUnknown
-            typedSinceUnknown = isStillBehindTheUnknown ? String((next ?? "").dropFirst().suffix(Self.mostTypedSinceUnknown)) : ""
+            let typedNow = isStillBehindTheUnknown ? String((next ?? "").dropFirst()) : ""
+            typedSinceUnknown = String(typedNow.suffix(Self.mostTypedSinceUnknown))
             // A read is only measured against keys typed after it. A Delete, or a key that
             // tells nothing, makes the read kept for that a read of some other text.
-            if !typedSinceUnknown.hasPrefix(typedBefore) { readWhileUnknown = nil }
+            //
+            // Asked of the whole text typed, not of the kept last characters: once a burst is
+            // longer than those, every key drops one from the front, they no longer start with
+            // what they were, and each key threw the read away. Two reads with no key between
+            // them never come in such an app, so the strip stayed down from the 33rd key of a
+            // long burst until the writer paused.
+            if !typedNow.hasPrefix(typedBefore) { readWhileUnknown = nil }
             statesBeforeAShortcut = []
             // A key that tells nothing (an arrow) starts over. A Delete that took the marker
             // took a character of the unknown text with it.
