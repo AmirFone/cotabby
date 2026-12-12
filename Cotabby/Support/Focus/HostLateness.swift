@@ -45,10 +45,11 @@ nonisolated struct HostLateness: Equatable, Sendable {
     /// fix for a finished word waited for a read that came after the next word had begun.
     ///
     /// It is a lower bound, so it only counts where it says the app is slower than it is taken
-    /// to be. Below that it says nothing: the key may have shown a moment later.
+    /// to be. Below that it says nothing: the key may have shown a moment later. And only for
+    /// an app already measured: the first sample of an app counts in full, and one key cut
+    /// short must not decide how a new app's fixes are typed.
     mutating func note(stillUnshownAfter milliseconds: Int, inApp bundleIdentifier: String) {
-        let known = self.bundleIdentifier == bundleIdentifier ? smoothedMilliseconds : 0
-        guard Double(milliseconds) > known else { return }
+        guard self.bundleIdentifier == bundleIdentifier, Double(milliseconds) > smoothedMilliseconds else { return }
         note(publishedAfter: milliseconds, inApp: bundleIdentifier)
     }
 

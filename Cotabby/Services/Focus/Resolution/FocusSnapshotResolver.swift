@@ -974,13 +974,18 @@ struct FocusSnapshotResolver {
             // stepped along the strip instead of moving the caret, and a pick added a space in
             // front of the next word. The whole value is asked for first; only when that fails
             // too is the text after the caret left out, as before.
+            //
+            // Not after a read the app did not answer in time: asking a busy app for its
+            // biggest attribute right after it timed out doubles the stall, and that capture
+            // is doubted anyway (`UnansweredReadGrace`).
+            let unansweredBefore = AXHelper.unansweredReadCount
             if let read = AXHelper.parameterizedStringValue(
                 for: kAXStringForRangeParameterizedAttribute as CFString,
                 range: NSRange(location: afterStart, length: afterLength),
                 on: element
             ) {
                 trailingText = read
-            } else if let whole = fullTextSelection() {
+            } else if AXHelper.unansweredReadCount == unansweredBefore, let whole = fullTextSelection() {
                 return whole
             } else {
                 trailingText = ""

@@ -14,9 +14,48 @@ final class TextFromKeysTests: XCTestCase {
         // #then the line as it was, and the state before it, may still be shown by a late app,
         // and a line the keys never passed through is not one of them
         XCTAssertNil(keys.text)
-        XCTAssertTrue(keys.isEarlierState("I can't"))
-        XCTAssertTrue(keys.isEarlierState("I can'"))
-        XCTAssertFalse(keys.isEarlierState(""))
+        XCTAssertTrue(keys.isShortOfTheKeys("I can't"))
+        XCTAssertTrue(keys.isShortOfTheKeys("I can'"))
+        XCTAssertFalse(keys.isShortOfTheKeys(""))
+        XCTAssertFalse(keys.isEarlierState("I can't"), "with no text known, nothing is an earlier state of it")
+    }
+
+    func test_aDeleteThatTellsNothing_thenTheSameLettersRetyped_aReadShowingThemIsBelieved() {
+        // #given `ok` typed from an empty line, then Command+Delete, then `o` again
+        var keys = TextFromKeys()
+        keys.settle(on: "")
+        keys.apply { $0 + "o" }
+        keys.apply { $0 + "k" }
+        keys.apply(keepingStatesWhenUnknown: true) { _ in nil }
+        XCTAssertFalse(keys.isShortOfTheKeys(""), "the empty line is what the shortcut leaves")
+        keys.apply { $0 + "o" }
+
+        // #then a read that shows it is the app caught up, though the line held `o` before too
+        XCTAssertFalse(keys.isShortOfTheKeys("o"))
+        XCTAssertTrue(keys.isShortOfTheKeys("ok"), "the old line does not end with the letter typed since")
+    }
+
+    func test_afterAHeldDelete_aReadWithANoBreakSpaceOrACapital_isStillShortOfTheKeys() {
+        // #given a held Delete that left `hello `, in an app that shows the space its own way
+        var keys = TextFromKeys()
+        keys.settle(on: "hello world")
+        for _ in 0..<5 { keys.apply { String($0.dropLast()) } }
+        keys.settleAfterAHeldKey()
+
+        // #then a read from the middle of the Deletes is turned away however the app spells it
+        XCTAssertTrue(keys.isShortOfTheKeys("hello\u{00A0}wor"))
+        XCTAssertTrue(keys.isShortOfTheKeys("Hello wor"))
+    }
+
+    func test_heldDelete_withTheTextAlreadyUnknown_keepsWhatWasKnownOfIt() {
+        // #given a click (the text is unknown) and a Delete held from there
+        var keys = TextFromKeys()
+        keys.settle(on: nil)
+        keys.apply { String($0.dropLast()) }
+        keys.settleAfterAHeldKey()
+
+        // #then a read still waits for the pause: how many Deletes it shows cannot be told
+        XCTAssertTrue(keys.isShortOfTheKeys("hello wor"))
     }
 
     func test_afterAHeldDelete_aReadThatStillHoldsSomeOfTheDeletedText_isShortOfTheKeys() {

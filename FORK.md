@@ -88,6 +88,20 @@ On a Mac with less than 16 GB of memory, install tabby-2-mini (or tabby-2-nano u
   read as prompt); a read from the middle of a held Delete is turned away until the field
   shows what the repeats add up to or has been quiet for 0.4 s; and the training record says
   whether a pick sent Backspaces (`pickAdded`) and which tap went off (`observer`, `accept`).
+- **An eighteenth round: fourteen agents set on the seventeenth round's own fixes (after
+  0.4.27, before 0.4.28).** The wait for the quiet field after a tap outage lost the pick
+  whenever the writer typed on within 0.4 s, which is always. It is gone: the pick's second
+  look, 30 ms later, is believed again, and that one pick deletes its letters and types the
+  whole word, so a letter nobody heard is left in front of the word where the check after
+  every edit finds and repairs it. Only the listening tap going off counts as "keys may have
+  gone unheard"; the consuming tap or an overdue hold loses no key. An outage notice no longer
+  ends the check of a pick just typed. The states kept through Command+Delete are the last
+  four, never an empty line or a line start, and only until the next key, so a retyped `ok`
+  is not turned away for being what the line held before. The held-Delete comparison ignores
+  no-break spaces and capitals. The lateness lower bound needs an app already measured and
+  a read the tracker believed. The whole-value fallback is skipped after a read that timed
+  out. The suite's restore fails safe: a copy back that did not come out whole keeps the
+  snapshot, and no run takes a new snapshot over a kept one.
 - **Panels go away when you stop.** Five seconds after your last key the strip and the spelling bar are taken down, and the next key brings them back.
 - **Inside a word the bar waits for a pause.** A slip in the middle of a word no longer swaps the strip for a bar on every key: the strip stays (and offers the word a slip away from what you typed), and the bar comes up if you stop for a third of a second or when the word is finished.
 - **Capitals like the iPhone:** the first word of a sentence and `i` / `i'm` / `i've`.

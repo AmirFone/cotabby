@@ -1111,31 +1111,77 @@ final class WordPredictionControllerTests: XCTestCase {
         _ = harness.controller.observe(Self.key(48))
         wait(0.2)
 
-        // #then nothing is typed yet: a key that went unheard may not be in the field's text
-        XCTAssertTrue(harness.typedNothing)
+        // #then the pick's second look finds the same text and the word is typed, whole: a
+        // letter that went unheard would then be left in front of it, where it can be found
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["go "])
+        XCTAssertEqual(harness.inserter.replacements.first?.deleteCount, 1)
+        XCTAssertTrue(harness.inserter.insertedChunks.isEmpty)
+    }
 
-        // #when the field has been quiet for long enough
-        wait(0.4)
+    func test_consumingTapSwitchedOff_leavesTheKeysAsTheyAre_andTabTypesOnlyTheRest() {
+        // #given a strip for `g`, and the tap that takes keys (not the one that hears them) going off
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        harness.controller.noteTapSwitchedOff("accept")
 
-        // #then the pick's second look finds the same text and the word is typed
+        // #when Tab is pressed
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then no key went unheard: the pick types at once, and only the rest of the word
         XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
     }
 
-    func test_tapSwitchedOffByTheSystem_andALetterThatWentUnheard_tabDoesNotTypeTheOldWord() {
-        // #given a strip for `g`, a tap the system switched off, and an `e` the app got meanwhile
-        // that it has not published yet
+    func test_tapSwitchedOffByTheSystem_letterTypedRightAfterTab_doesNotLoseThePick() {
+        // #given a strip for `g` and a tap the system switched off
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        harness.controller.noteKeysMayHaveGoneUnheard()
+
+        // #when Tab is pressed and the next word is started 150 ms later
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        wait(0.15)
+        _ = harness.controller.observe(Self.typed("t"))
+        wait(0.3)
+
+        // #then the picked word was typed before that letter arrived
+        XCTAssertEqual(harness.inserter.replacements.first?.text, "go ")
+    }
+
+    func test_tapSwitchedOffByTheSystem_andALetterThatWentUnheard_isRepairedAfterThePick() {
+        // #given a strip for `g`, a tap the system switched off, and a `g` typed meanwhile that
+        // nobody heard and the app has not shown yet
         let harness = makeHarness(precedingText: "I want to g")
         harness.note("I want to g")
         harness.controller.noteKeysMayHaveGoneUnheard()
         _ = harness.controller.observe(Self.key(48))
-
-        // #when the app publishes the letter before the field has been quiet long enough
         wait(0.2)
-        harness.focus.setPrecedingText("I want to ge")
-        wait(0.4)
+        XCTAssertEqual(harness.inserter.replacements.count, 1)
 
-        // #then `go` is not completed after `ge`: whatever is typed fits the letters in the field
-        XCTAssertFalse(harness.inserter.insertedChunks.contains("o "))
+        // #when the field shows what the pick left: the letter nobody knew of, in front of the word
+        harness.focus.setPrecedingText("I want to ggo ")
+        harness.note("I want to ggo ")
+
+        // #then it is taken out again
+        XCTAssertEqual(harness.inserter.replacements.count, 2)
+        XCTAssertEqual(harness.inserter.replacements.last?.text, "go ")
+    }
+
+    func test_outageNoticeAfterAPick_doesNotEndTheCheckForLeftoverLetters() {
+        // #given `GE` picked as `Get`, and a tap that went off before the field was read
+        let harness = makeHarness(precedingText: "I want to GE")
+        harness.note("I want to GE")
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        let typed = harness.inserter.replacements.last?.text ?? ""
+        harness.controller.noteKeysMayHaveGoneUnheard()
+
+        // #when the field shows a letter the app's lost Backspace left in front of the word
+        harness.focus.setPrecedingText("I want to G" + typed)
+        harness.note("I want to G" + typed)
+
+        // #then the pick is still checked and repaired
+        XCTAssertEqual(harness.inserter.replacements.count, 2)
     }
 
     func test_keysKeepTheStripUpPastTheIdleTime() {

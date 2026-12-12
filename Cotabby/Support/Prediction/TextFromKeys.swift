@@ -40,6 +40,11 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// While `text` is unknown: the read `catchUp` was last given. The next read is measured
     /// against it.
     private var readWhileUnknown: String?
+    /// While `text` is unknown after a deleting shortcut, with nothing typed since: the last
+    /// few texts from before it, which an app that is behind may still show (`apply`).
+    private var statesBeforeAShortcut: [String] = []
+    /// As many of those as an app is ever keys behind.
+    private static let mostStatesBeforeAShortcut = 4
     /// While `text` is unknown after a held Delete was let go: the text its repeats added up
     /// to (`settleAfterAHeldKey`).
     private var textTheRepeatsLeft: String?
@@ -74,6 +79,7 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         hasDeletedIntoTheUnknown = false
         readWhileUnknown = nil
         textTheRepeatsLeft = nil
+        statesBeforeAShortcut = []
     }
 
     /// A held key was let go. What its repeats added up to is a guess (an app need not act on
@@ -83,6 +89,9 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// to be believed, the keys went on from a text several letters too long, and the first
     /// letters typed after a held Delete were counted against letters about to go.
     mutating func settleAfterAHeldKey() {
+        // Held with the text already unknown (after a click): what is known of that, a Delete
+        // into the unknown text or the letters typed since, is all there is, and stays.
+        guard text != nil else { return }
         let guess = text
         settle(on: nil)
         textTheRepeatsLeft = guess
@@ -93,9 +102,15 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     ///
     /// `keepingStatesWhenUnknown`: for a key that tells nothing but surely did not add to the
     /// text (Command+Delete, or Option+Delete over a word with an apostrophe). The text before
-    /// it, and the states before that, stay states an app may still show. They used to be
-    /// forgotten with the text, and an app one key behind then published the old line after
+    /// it and the few states before that are kept as texts an app may still show. They used to
+    /// be forgotten with the text, and an app one key behind then published the old line after
     /// the shortcut: it was believed, and a strip was drawn for a word that was gone.
+    ///
+    /// Kept apart from `earlier`, and only until the next key: once the writer types on, a
+    /// read has to end with those letters (`isShortOfTheKeys`), which the old line does not,
+    /// and a retyped `ok` must not be turned away for being what the line held before. An
+    /// empty line, or one that ends at a line break, is never kept: that is what the shortcut
+    /// leaves.
     mutating func apply(keepingStatesWhenUnknown: Bool = false, _ change: (String) -> String?) {
         guard let current = text else {
             let next = change(String(Self.unknownText) + typedSinceUnknown)
@@ -105,17 +120,17 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
             // A read is only measured against keys typed after it. A Delete, or a key that
             // tells nothing, makes the read kept for that a read of some other text.
             if !typedSinceUnknown.hasPrefix(typedBefore) { readWhileUnknown = nil }
+            statesBeforeAShortcut = []
             // A key that tells nothing (an arrow) starts over. A Delete that took the marker
             // took a character of the unknown text with it.
             if !isStillBehindTheUnknown { hasDeletedIntoTheUnknown = next != nil }
             return
         }
         guard let next = change(current) else {
-            let passed = earlier
+            let passed = (earlier + [Self.end(of: current)]).suffix(Self.mostStatesBeforeAShortcut)
             settle(on: nil)
             if keepingStatesWhenUnknown {
-                earlier = passed
-                remember(current)
+                statesBeforeAShortcut = passed.filter { !$0.isEmpty && $0.last?.isNewline != true }
             }
             return
         }
@@ -220,7 +235,11 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     func isShortOfTheKeys(_ read: String) -> Bool {
         guard text == nil else { return false }
         guard !typedSinceUnknown.isEmpty else {
-            if let guess = textTheRepeatsLeft, read.count > guess.count, read.hasPrefix(guess) { return true }
+            if statesBeforeAShortcut.contains(Self.end(of: read)) { return true }
+            // Compared the way typed letters are below: an app shows the guess's last space as
+            // a no-break one, or its first letter as a capital.
+            if let guess = textTheRepeatsLeft, read.count > guess.count,
+               Self.plain(Substring(read)).hasPrefix(Self.plain(Substring(guess))) { return true }
             return hasDeletedIntoTheUnknown
         }
         return !Self.plain(read.suffix(typedSinceUnknown.count + 4)).hasSuffix(Self.plain(Substring(typedSinceUnknown)))
@@ -244,12 +263,9 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
 
     /// True when `read` is a state the text passed through since the last read, and not the text
     /// now: what a host shows while it has not published the last keys.
-    ///
-    /// Also while the text is unknown after a deleting shortcut (see `apply`): the states kept
-    /// then are all from before it.
     func isEarlierState(_ read: String) -> Bool {
         let end = Self.end(of: read)
-        if let text, Self.end(of: text) == end { return false }
+        guard let text, Self.end(of: text) != end else { return false }
         return earlier.contains(end)
     }
 

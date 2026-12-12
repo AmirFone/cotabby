@@ -604,10 +604,14 @@ extension SuggestionCoordinator {
 
         // Not for the short watch after a key the field was taken to show already: that it
         // shows nothing new says nothing about the app.
-        if baseline.isTyping, baseline.expectedSuffix != nil, baseline.generatesAtCeiling, let currentContext {
+        // And not from a read the tracker did not believe: that snapshot is an older one. The
+        // clock stops where the read began, since what it shows is the field as of then.
+        if baseline.isTyping, baseline.expectedSuffix != nil, baseline.generatesAtCeiling, let currentContext,
+           !focusModel.lastReadWasNotBelieved {
+            let sinceKey = Self.elapsedMilliseconds(since: baseline.keystrokeUptimeNanoseconds)
             keyStillUnshown = KeyStillUnshown(
                 bundleIdentifier: currentContext.bundleIdentifier,
-                milliseconds: Self.elapsedMilliseconds(since: baseline.keystrokeUptimeNanoseconds)
+                milliseconds: max(0, sinceKey - focusModel.lastReadMilliseconds)
             )
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(interval)) { [weak self] in

@@ -661,7 +661,7 @@ final class CotabbyAppEnvironment {
         suggestionCoordinator.onTrainingNote = { trainingLog.note($0) }
         inputMonitor.onTapDisabled = { [weak suggestionCoordinator, weak wordPredictionController] how, tap in
             suggestionCoordinator?.noteTapSwitchedOff(how, tap: tap)
-            wordPredictionController?.noteKeysMayHaveGoneUnheard()
+            wordPredictionController?.noteTapSwitchedOff(tap)
         }
         inputMonitor.onClaimedKeyReachedTheApp = { [weak wordPredictionController, weak candidateListController] in
             wordPredictionController?.noteClaimedKeyReachedTheApp()

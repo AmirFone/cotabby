@@ -88,8 +88,8 @@ restore_keys() { # the keys to put back from the snapshot
 # A file the snapshot has is copied back. One it has not is moved away only where the snapshot
 # says the writer had none (`.absent`): a copy that failed (this disk runs full) used to read as
 # "there was no such file", and the writer's own words went to the Trash at the end of the run.
-restore_file() { # live, snapshot
-  if [ -f "$2" ]; then cp "$2" "$1"
+restore_file() { # live, snapshot; fails when the copy back did not come out whole
+  if [ -f "$2" ]; then cp "$2" "$1" && cmp -s "$2" "$1"
   elif [ -f "$2.absent" ] && [ -f "$1" ]; then mv "$1" "$HOME/.Trash/$(basename "$1")-e2e-$(date +%s)"; fi
 }
 snapshot_file() { # live, snapshot
@@ -118,13 +118,14 @@ for key in (plistlib.loads(exported) if exported else {}):
         subprocess.run(["defaults", "delete", domain, key])
 PY
 }
-restore_all() { # the preferences and the four files; 0 when the preferences were put back
-  restore_prefs; local prefs=$?
-  restore_file "$PHRASES" "$SNAPSHOT.phrases"
-  restore_file "$WORDS" "$SNAPSHOT.words"
-  restore_file "$JOURNAL" "$SNAPSHOT.journal"
-  restore_file "$TRAINING" "$SNAPSHOT.training"
-  return $prefs
+restore_all() { # the preferences and the four files; 0 only when every one of them was put back
+  local failed=0
+  restore_prefs || failed=1
+  restore_file "$PHRASES" "$SNAPSHOT.phrases" || failed=1
+  restore_file "$WORDS" "$SNAPSHOT.words" || failed=1
+  restore_file "$JOURNAL" "$SNAPSHOT.journal" || failed=1
+  restore_file "$TRAINING" "$SNAPSHOT.training" || failed=1
+  return $failed
 }
 # Out of the next run's way once what it holds has been put back. Not into the Trash alone: if
 # that move fails, a run that ended well would look killed to the next one.
@@ -142,7 +143,13 @@ if [ -f "$SNAPSHOT" ]; then
     # The suite holds the keyboard while it runs, so in the little time since, the writer has
     # taught the app next to nothing: everything goes back as the killed run found it.
     echo "INFO  a run was killed a short while ago: the writer's words and settings are put back as it found them"
-    restore_all && set_snapshot_aside
+    # Not put back in full: the snapshot stays for the next try, and this run must not go on
+    # to take a new one over it, which would make the killed run's changes the writer's own.
+    if restore_all; then set_snapshot_aside
+    else
+      echo "SKIP  what the killed run changed could not be put back in full; the snapshot is kept in $SNAPSHOT_DIR"
+      open "/Applications/Cotabby Dev.app"; exit 2
+    fi
   else
     echo "INFO  a past run was killed before it put the writer's switches back: they are put back first"
     # shellcheck disable=SC2086
@@ -232,6 +239,9 @@ fi
 
 # The test picks and keeps words like a writer would; snapshot the writer's history and restore it
 # afterwards so a test run never teaches Cotabby anything.
+if [ -f "$SNAPSHOT" ]; then
+  echo "SKIP  a snapshot from an earlier run is still kept in $SNAPSHOT_DIR; it is not written over"; exit 2
+fi
 mkdir -p "$SNAPSHOT_DIR"
 if ! defaults export "$DOMAIN" "$SNAPSHOT" || ! plutil -lint "$SNAPSHOT" >/dev/null 2>&1; then
   echo "SKIP  the app's preferences could not be copied aside (is the disk full?): nothing was changed"

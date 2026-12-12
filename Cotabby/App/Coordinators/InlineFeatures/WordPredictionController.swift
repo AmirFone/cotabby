@@ -314,8 +314,10 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// the key that asked for it and is dropped when another key follows.
     private var keysSeen: UInt64 = 0
     private var settleOnTheField: DispatchWorkItem?
-    /// When that work is due (uptime nanoseconds); read only while it is waiting.
-    private var settleOnTheFieldDue: UInt64 = 0
+    /// Set for the one pick whose field was believed on its second look with the keys knowing
+    /// no text (`refreshIfStale`). That pick deletes the letters it completes and types the
+    /// whole word, where it would otherwise only add the rest.
+    private var aKeyMayHaveGoneUnheard = false
     /// True from the moment the keys were started again from a quiet field until the next key or
     /// click: with nobody typing, each new read is what the field holds (`settleOnTheFieldOnceQuiet`).
     private var keysFollowTheField = false
@@ -521,9 +523,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             self.settleKeys(onQuietRead: self.focusModel.snapshot.context)
         }
         settleOnTheField = work
-        let due = DispatchTime.now() + Self.quietBeforeTheFieldIsTrusted
-        settleOnTheFieldDue = due.uptimeNanoseconds
-        DispatchQueue.main.asyncAfter(deadline: due, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.quietBeforeTheFieldIsTrusted, execute: work)
     }
 
     private func settleKeys(onQuietRead context: FocusedInputSnapshot?) {
@@ -1663,7 +1663,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// What is left is recorded with its reason (`miss`), so a week's record says which of them
     /// still happens.
     private func commit(word: String, attempt: Int = 0, lettersAtTheKey: String? = nil) {
-        switch refreshIfStale() {
+        aKeyMayHaveGoneUnheard = false
+        switch refreshIfStale(isSecondLook: attempt > 0) {
         case .current:
             type(word, attempt: attempt, lettersAtTheKey: lettersAtTheKey)
         case .heldByKeys:
@@ -1679,7 +1680,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         case .behind:
             missLeavingAStripForTheField(.hostNeverCaughtUp, word: word)
         case .changed where attempt == 0:
-            retryPick(of: word, after: secondsUntilTheSecondLook, lettersAtTheKey: lettersAtTheKey)
+            retryPick(of: word, after: secondsUntilTheFieldCanBeReadAgain, lettersAtTheKey: lettersAtTheKey)
         case .changed:
             missLeavingAStripForTheField(.fieldChanged, word: word)
         }
@@ -1689,10 +1690,15 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// Tab, waited out the second read, got no word, and was then left with no strip either.
     /// The field has just been read, and that read is all there is to go on: the keys start
     /// again from it and the strip is drawn for it, so the next Tab has a word that fits.
+    ///
+    /// Not from a snapshot the tracker kept because it did not believe its latest read, and
+    /// not from one with a selection: the keys would start from text that may be gone, and the
+    /// next Tab would count its letters against it. The strip goes instead.
     private func missLeavingAStripForTheField(_ reason: PickMiss, word: String) {
         notePickMiss(reason, word: word)
         guard let current = showing, let context = focusModel.snapshot.context, !context.isSecure,
-              context.focusChangeSequence == current.focusChangeSequence else {
+              context.focusChangeSequence == current.focusChangeSequence,
+              !focusModel.lastReadWasNotBelieved, context.selection.length == 0 else {
             hide(because: "a pick typed nothing (\(reason.rawValue))")
             return
         }
@@ -1834,25 +1840,6 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// rest is answered with the same text as the first: in an app slow enough to need the
     /// second look, the 30 ms one never saw anything new and the pick was given up. So the
     /// second look waits out the rest.
-    /// How long a pick waits for its second look at the field.
-    ///
-    /// Usually the rest after the first read. With the text unknown to the keys (macOS had
-    /// switched the tap off, or a click) the second look used to come that same rest later,
-    /// find the keys still knowing nothing, and end "the field changed" with the field exactly
-    /// as the strip was drawn for. Believing the read at that moment is not the answer: a
-    /// key that went unheard while the tap was off is not in an app's text for up to a third
-    /// of a second, and the word would be typed after a letter nobody knew of. The keys are
-    /// given the field once it has been quiet for long enough (`settleOnTheFieldOnceQuiet`),
-    /// so the second look waits for that and then judges the read the usual way. The word comes
-    /// up to 0.4 s late, only in the moment after an outage, and Tab is not lost.
-    private var secondsUntilTheSecondLook: TimeInterval {
-        let rest = secondsUntilTheFieldCanBeReadAgain
-        guard keys.text == nil, settleOnTheField != nil else { return rest }
-        let now = DispatchTime.now().uptimeNanoseconds
-        let untilQuiet = settleOnTheFieldDue > now ? TimeInterval(settleOnTheFieldDue - now) / 1_000_000_000 : 0
-        return max(rest, untilQuiet + 0.02)
-    }
-
     private var secondsUntilTheFieldCanBeReadAgain: TimeInterval {
         let lastRead = UInt64(max(0, focusModel.lastReadMilliseconds)) * 1_000_000
         let rest = TimeInterval(FieldReadPacing.rest(afterReadOf: lastRead)) / 1_000_000_000
@@ -1930,11 +1917,34 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// stayed up looking current, and a Tab on it counted its Backspaces against the old
     /// letters. It is marked stale, so a pick reads the field first, and the text is taken from
     /// the field again once it is quiet. The strip is not taken down; nothing flickers.
+    ///
+    /// Not while an edit of Cotabby's own is still to be checked. Forgetting the text then
+    /// ended that check unverified, and a pick is exactly when a tap goes off (Backspaces, the
+    /// word, a slow read after): the one letter a lost Backspace left stayed. The text is kept
+    /// for the check; a key that did go unheard makes the next read disagree with it, which
+    /// ends the check with no repair and starts the keys again from that read.
+    func noteTapSwitchedOff(_ tap: String) {
+        // Only the listening tap hears the keys. With the other tap off, or after a typing
+        // hold that ran its full length, every key was still heard, and treating those as
+        // lost keys made the next Tab wait for a second look it did not need.
+        guard tap == "observer" else { return }
+        noteKeysMayHaveGoneUnheard()
+    }
+
     func noteKeysMayHaveGoneUnheard() {
         showing?.isStale = true
         awaited?.showing.isStale = true
+        guard editToCheck == nil else { return }
         keys.settle(on: nil)
         settleOnTheFieldOnceQuiet()
+    }
+
+    /// Whether a read that is not the keys' text can still stand for it at a pick: it ends in
+    /// the word the keys left, or the keys know no text and the pick's second look still holds
+    /// the text the strip was drawn for, with every letter heard since.
+    private func holdsTheWordTheKeysLeft(_ read: String, isSecondLook: Bool) -> Bool {
+        if let typed = keys.text { return Self.endInTheSameWord(read, typed) }
+        return isSecondLook && TextFromKeys.isSameText(read, shownText) && !keys.isShortOfTheKeys(read)
     }
 
     /// Keys typed since the strip was computed are in the field but not in the strip; re-read the
@@ -1945,8 +1955,19 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// would count its backspaces against letters the field has already moved past (`wh` typed, `w`
     /// read back, one backspace takes the `h`: `wwhich`). Then the pick is dropped, and so it is
     /// after a key whose effect is not known. The strip comes back with the next settled read.
+    ///
+    /// `isSecondLook`: this is the pick's second read of the field, a rest after the first.
+    /// With the text unknown to the keys (macOS had switched the listening tap off, or a
+    /// click) and a strip the writer was shown, two reads a rest apart that both hold the
+    /// strip's text are believed and the pick types. Waiting until the field has been quiet
+    /// (0.4 s) was tried: a writer types the next word sooner than that, and their key ended
+    /// the wait with no word typed. What such a read cannot rule out is a letter that went
+    /// unheard and is not in the app's text yet, so this pick deletes its letters and types
+    /// the whole word (`aKeyMayHaveGoneUnheard`): a letter nobody knew of is then left in
+    /// front of the word, which the check after every edit finds and repairs. Typing only the
+    /// rest would put the word's ending after that letter, with nothing to tell it by.
     @discardableResult
-    private func refreshIfStale() -> FieldCheck {
+    private func refreshIfStale(isSecondLook: Bool = false) -> FieldCheck {
         guard let shown = showing else { return .current }
         if !shown.isStale {
             // A read confirmed this strip. If the latest read still shows its text, the pick
@@ -1981,10 +2002,11 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             // hyphens, corrected the word before. The whole text then never matched the keys,
             // on the second read no more than on the first, and the Tab typed nothing although
             // the word under the caret, which is all a pick touches, stood exactly as typed.
-            guard let typed = keys.text, Self.endInTheSameWord(context.precedingText, typed) else {
+            guard holdsTheWordTheKeysLeft(context.precedingText, isSecondLook: isSecondLook) else {
                 CotabbyLogger.suggestion.debug("Pick: the field holds text the keys did not leave (keys known: \(self.keys.text != nil))")
                 return .changed
             }
+            aKeyMayHaveGoneUnheard = keys.text == nil
             keys.settle(on: context.precedingText)
         }
         guard let prediction = predict(context.precedingText) else {
@@ -2076,9 +2098,11 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // For the training record: a pick that sent no Backspace cannot leave a letter behind,
         // and counted together with the picks that can, it hid how often those do.
         var onlyAdded = true
-        if prefix.isEmpty || isAlreadyTyped {
+        let retypesItsLetters = aKeyMayHaveGoneUnheard && !prefix.isEmpty
+        aKeyMayHaveGoneUnheard = false
+        if prefix.isEmpty || (isAlreadyTyped && !retypesItsLetters) {
             inserted = inserter.insert(isAlreadyTyped ? " " : typed)
-        } else if let rest = Self.rest(of: typed, after: precedingText.suffix(prefix.count)) {
+        } else if !retypesItsLetters, let rest = Self.rest(of: typed, after: precedingText.suffix(prefix.count)) {
             // The letters in the field are the word's own first letters, exactly as the word
             // has them, which is nine picks in ten: only the rest is typed. Deleting them to
             // type them again cost two keys for every letter already there, made the word

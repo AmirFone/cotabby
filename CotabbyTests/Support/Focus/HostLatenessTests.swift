@@ -32,6 +32,15 @@ final class HostLatenessTests: XCTestCase {
         XCTAssertTrue(lateness.isLate(inApp: chat, lastReadMilliseconds: 2))
     }
 
+    func test_oneKeyCutShort_inAnAppNotMeasuredYet_doesNotMakeItLate() {
+        // #given an app with no key measured, and one key the next key cut short
+        var lateness = HostLateness()
+        lateness.note(stillUnshownAfter: 150, inApp: chat)
+
+        // #then nothing is concluded from it
+        XCTAssertFalse(lateness.isLate(inApp: chat, lastReadMilliseconds: 2))
+    }
+
     func test_keyStillUnshownAfterLessThanTheAppIsKnownToTake_saysNothing() {
         // #given a late app, and keys cut short sooner than it is known to take
         var lateness = HostLateness()
