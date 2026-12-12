@@ -59,9 +59,17 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     private static let mostTypedSinceUnknown = 32
 
     /// The field was read and holds `text`; nil when no field is known.
+    ///
+    /// The states passed on the way are forgotten, with one exception: a read of the text as
+    /// it is now, when the text has been here before. Type `c`, delete it, type it again, in
+    /// an app a few keys behind: the read `abc` is the first `c`, not the second, and the app
+    /// has still to show the Delete. Forgetting everything made that next read (`ab`) the
+    /// truth, the keys went back to `ab`, and a strip was drawn for it under the writer's
+    /// `abc`. The states after the first visit stay states to wait out.
     mutating func settle(on text: String?) {
+        let stillToShow = Self.statesAfterFirstVisit(to: text, in: earlier, textNow: self.text)
         self.text = text
-        earlier = []
+        earlier = stillToShow
         typedSinceUnknown = ""
         hasDeletedIntoTheUnknown = false
         readWhileUnknown = nil
@@ -306,6 +314,12 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     private mutating func move(from current: String, to next: String) {
         remember(current)
         text = next
+    }
+
+    private static func statesAfterFirstVisit(to read: String?, in earlier: [String], textNow: String?) -> [String] {
+        guard let read, let textNow, end(of: read) == end(of: textNow),
+              let first = earlier.firstIndex(of: end(of: read)) else { return [] }
+        return Array(earlier[(first + 1)...])
     }
 
     private mutating func remember(_ state: String) {

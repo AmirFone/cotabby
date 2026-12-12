@@ -47,6 +47,39 @@ final class TextFromKeysTests: XCTestCase {
         XCTAssertFalse(keys.isShortOfTheKeys("hello wor"))
     }
 
+    func test_aReadOfTheTextNow_thatTheTextHasBeenAtBefore_keepsTheStatesAfterThatVisit() {
+        // #given `ab`, then c, Delete, c, typed before the app showed any of them
+        var keys = TextFromKeys()
+        keys.settle(on: "ab")
+        keys.apply { $0 + "c" }
+        keys.apply { String($0.dropLast()) }
+        keys.apply { $0 + "c" }
+
+        // #when the app shows the first c, which is also the text now
+        keys.settle(on: "abc")
+
+        // #then the Delete it has still to show is a state to wait out, and once the app has
+        // caught up nothing is left to wait for
+        XCTAssertTrue(keys.isEarlierState("ab"))
+        keys.settle(on: "abc")
+        XCTAssertFalse(keys.isEarlierState("ab"))
+    }
+
+    func test_aReadOfTheTextNow_thatIsNew_forgetsEveryState() {
+        // #given a word typed a letter at a time
+        var keys = TextFromKeys()
+        keys.settle(on: "I w")
+        keys.apply { $0 + "a" }
+        keys.apply { $0 + "n" }
+
+        // #when the app shows it
+        keys.settle(on: "I wan")
+
+        // #then no earlier state is waited for
+        XCTAssertFalse(keys.isEarlierState("I wa"))
+        XCTAssertFalse(keys.isEarlierState("I w"))
+    }
+
     func test_aKeyThatTellsNothing_otherThanADelete_forgetsTheStatesAsBefore() {
         // #given a line and an arrow key, which leaves the text as it is
         var keys = TextFromKeys()

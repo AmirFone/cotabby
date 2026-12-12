@@ -512,6 +512,12 @@ predict_cases() {
   second=$(strip_shown 2)
   press 124; sleep 0.3; press 124; sleep 0.3; press 123; sleep 0.3; press 48; sleep 1.0
   check "strip: Right, Right, Left then Tab types the second word" "I would like $second " "$(doc)"
+  # Left on the first word is the caret's: after Right and one Left the highlight is back on the
+  # first word, and the next Left moves the caret in front of the space.
+  clear_doc; mark; type_text "I would like "; sleep 1.2
+  press 124; sleep 0.3; press 123; sleep 0.3; press 123; sleep 0.3
+  send "$(printf 'type\t%s' "X")"; sleep 1.0
+  check "strip: Right, Left, Left gives the caret back" "I would likeX " "$(doc)"
   # Once Right has moved the highlight the writer is choosing, and Down and Up step like Right and Left.
   clear_doc; mark; type_text "I would like "; sleep 1.2
   second=$(strip_shown 2)
