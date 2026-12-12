@@ -216,6 +216,21 @@ final class InputMonitor {
     private var heldKeyDowns: [CGEvent] = []
     private var isReplayingHeldKeys = false
     private var holdStartedUptime: TimeInterval = 0
+    /// The replayed key-down that has been posted and has not had its turn at the consuming
+    /// tap yet, counted (0 or 1), and when it was posted.
+    ///
+    /// Held keys used to be replayed as one batch, 4 ms apart, with nothing waiting for what
+    /// each of them set off. A replayed Space whose fix was then typed, or a replayed Tab
+    /// that picked a word, had the next replayed letter already queued behind it: that letter
+    /// reached the app before the fix's Backspaces, which then took it and left the first
+    /// letter of the slip (`tthe`), or it landed in front of the picked word. A replay is
+    /// never held again, so nothing stopped it. Now one key goes out per round, and the next
+    /// only after this one has passed the tap and whatever it started has gone out too.
+    private var replayedKeyDownsStillToPass = 0
+    private var replayPostedUptime: TimeInterval = 0
+    /// A replayed key that has not shown at the tap after this long is not coming (the tap was
+    /// remade under it); the rest of the writer's keys must not wait for it.
+    private static let longestWaitForAReplayedKey: TimeInterval = 0.15
     /// Key-downs of the edit the hold is for that have not come through the consuming tap yet.
     ///
     /// The hold used to end when posting the edit was expected to be over (so many keys, so many
@@ -449,6 +464,9 @@ final class InputMonitor {
             updateAcceptTapState()
         }
         if ownKeyDowns > 0, !isConsumingTapOff {
+            // An edit that joins a hold already running (set off by a replayed key) gets the
+            // full length of a hold for its own keys, not what the first edit left of it.
+            if ownKeyDownsStillToPass == 0 { holdStartedUptime = ProcessInfo.processInfo.systemUptime }
             ownKeyDownsStillToPass += ownKeyDowns
         }
         // One turn later the edit has been queued, so its length is known.
@@ -466,11 +484,16 @@ final class InputMonitor {
     /// out are held too and go out in the next round, so the order the writer typed in is kept.
     private func releaseHeldTypingIfDrained() {
         guard isHoldingTyping, !isReplayingHeldKeys else { return }
-        let isOverdue = ProcessInfo.processInfo.systemUptime - holdStartedUptime > Self.maximumHoldSeconds
+        let now = ProcessInfo.processInfo.systemUptime
+        let isOverdue = now - holdStartedUptime > Self.maximumHoldSeconds
+        if replayedKeyDownsStillToPass > 0, now - replayPostedUptime > Self.longestWaitForAReplayedKey {
+            replayedKeyDownsStillToPass = 0
+        }
         // Also wait for any key the observer left for the active tap that has not arrived there yet,
         // and for the edit's own keys to have come through that tap: until the last of them has,
         // a key of the writer's that is let go can still land in the middle of the edit.
         let ownKeysAreOut = SyntheticEventPoster.secondsUntilDrained == 0 && ownKeyDownsStillToPass == 0
+            && replayedKeyDownsStillToPass == 0
         guard isOverdue || (ownKeysAreOut && keyDownsLeftForHolding.isEmpty) else {
             scheduleHoldRelease()
             return
@@ -496,10 +519,16 @@ final class InputMonitor {
             updateAcceptTapState()
             return
         }
-        let batch = heldKeyDowns
-        heldKeyDowns = []
+        // One key a round (see `replayedKeyDownsStillToPass`). Overdue, the rest go at once:
+        // a hold must end.
+        let batch = isOverdue ? heldKeyDowns : [heldKeyDowns[0]]
+        heldKeyDowns.removeFirst(batch.count)
         isReplayingHeldKeys = true
-        CotabbyLogger.app.debug("Replaying \(batch.count) key(s) typed during an edit")
+        if !isOverdue, !isConsumingTapOff {
+            replayedKeyDownsStillToPass = 1
+            replayPostedUptime = now
+        }
+        CotabbyLogger.app.debug("Replaying \(batch.count) key(s) typed during an edit, \(heldKeyDowns.count) still held")
         replayHeldKeys(batch) { [weak self] in
             self?.isReplayingHeldKeys = false
             self?.releaseHeldTypingIfDrained()
@@ -1032,6 +1061,7 @@ final class InputMonitor {
             // While it was off, keys went past unseen, Cotabby's own among them: a hold must not
             // go on waiting for keys that will never be counted here.
             ownKeyDownsStillToPass = 0
+            replayedKeyDownsStillToPass = 0
             if let acceptTap {
                 CGEvent.tapEnable(tap: acceptTap, enable: true)
                 consumingTapOnSince = DispatchTime.now().uptimeNanoseconds
@@ -1052,6 +1082,9 @@ final class InputMonitor {
             if let fixKey = keyWithFixReady, event.timestamp > fixKey, !isReplayed(event) {
                 keyWithFixReady = nil
             }
+            // Counted off only after this key has been dealt with below (a fix typed in its
+            // place asks for its hold in there), so the count never reads zero in between.
+            defer { noteReplayedKeyHasPassed(event) }
 
             if isConsumingTapSwitchedOff {
                 return hearKeyTheAppAlreadyHas(event)
@@ -1079,6 +1112,17 @@ final class InputMonitor {
         default:
             return Unmanaged.passUnretained(event)
         }
+    }
+
+    /// A replayed key has had its turn at the consuming tap, so the next held key may follow.
+    /// It is asked for one turn of the main queue later, not here: a pick this key claimed
+    /// was queued for that same queue when the listening tap heard the key, which was before
+    /// this, so it has run by then and its typing hold is counted. Waiting for the release
+    /// timer instead cost 12 ms a key.
+    private func noteReplayedKeyHasPassed(_ event: CGEvent) {
+        guard isReplayed(event), replayedKeyDownsStillToPass > 0 else { return }
+        replayedKeyDownsStillToPass = 0
+        DispatchQueue.main.async { [weak self] in self?.releaseHeldTypingIfDrained() }
     }
 
     /// One of Cotabby's own keys at the consuming tap: passed on untouched, and counted off for a

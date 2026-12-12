@@ -111,9 +111,110 @@ final class InputMonitorTests: XCTestCase {
             _ = monitor.handleAcceptTap(type: .keyDown, event: try Self.ownKeyDown(timestamp: 3_003))
             RunLoop.main.run(until: Date().addingTimeInterval(0.08))
 
-            // #then the held key is typed after it and the hold is over
+            // #then the held key is typed after it, and the hold is over once that key has
+            // come through the tap in its turn
             XCTAssertEqual(replayed.count, 1)
+            XCTAssertTrue(monitor.isHoldingTyping)
+            _ = monitor.handleObserverTap(type: .keyDown, event: replayed[0])
+            _ = monitor.handleAcceptTap(type: .keyDown, event: replayed[0])
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
             XCTAssertFalse(monitor.isHoldingTyping)
+        }
+    }
+
+    func test_heldKeysAreReplayedOneAtATime_eachAfterTheOneBeforeHasPassedTheTap() throws {
+        try runOnMainActor {
+            // #given two of the writer's keys held behind an edit of one key
+            let monitor = makeMonitor()
+            monitor.isConsumingTapOffOverride = { false }
+            var replayed: [CGEvent] = []
+            monitor.replayHeldKeys = { keys, done in replayed += keys; done() }
+            monitor.holdTypingWhileEditsDrain(ownKeyDowns: 1)
+            for stamp in [UInt64(4_001), 4_002] {
+                let key = try Self.keyDown(34, timestamp: stamp)
+                _ = monitor.handleObserverTap(type: .keyDown, event: key)
+                XCTAssertNil(monitor.handleAcceptTap(type: .keyDown, event: key))
+            }
+
+            // #when the edit's key has come through
+            _ = monitor.handleAcceptTap(type: .keyDown, event: try Self.ownKeyDown(timestamp: 4_003))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+
+            // #then only the first key has gone out: the second waits for it to pass the tap
+            XCTAssertEqual(replayed.map(\.timestamp), [4_001])
+
+            // #when it passes
+            _ = monitor.handleObserverTap(type: .keyDown, event: replayed[0])
+            _ = monitor.handleAcceptTap(type: .keyDown, event: replayed[0])
+            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+
+            // #then the second follows
+            XCTAssertEqual(replayed.map(\.timestamp), [4_001, 4_002])
+        }
+    }
+
+    func test_replayedKeyThatSetsOffAnEdit_keepsTheNextHeldKeyBehindThatEdit() throws {
+        try runOnMainActor {
+            // #given a Space and a letter held behind a pick's one key, and a fix ready for the Space
+            let monitor = makeMonitor()
+            monitor.isConsumingTapOffOverride = { false }
+            var replayed: [CGEvent] = []
+            monitor.replayHeldKeys = { keys, done in replayed += keys; done() }
+            monitor.onEvent = { _ in true }
+            monitor.fixInPlaceOfKey = FixInPlaceOfKey(mayComeAtNextKey: { false }, isReady: { true }, type: { [unowned monitor] in
+                monitor.holdTypingWhileEditsDrain(ownKeyDowns: 4)
+                return true
+            })
+            monitor.holdTypingWhileEditsDrain(ownKeyDowns: 1)
+            let space = try Self.keyDown(49, timestamp: 5_001)
+            let letter = try Self.keyDown(13, timestamp: 5_002)
+            for key in [space, letter] {
+                _ = monitor.handleObserverTap(type: .keyDown, event: key)
+                XCTAssertNil(monitor.handleAcceptTap(type: .keyDown, event: key))
+            }
+            _ = monitor.handleAcceptTap(type: .keyDown, event: try Self.ownKeyDown(timestamp: 5_003))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+            XCTAssertEqual(replayed.map(\.timestamp), [5_001])
+
+            // #when the replayed Space is taken for the fix, whose four keys are still going out
+            _ = monitor.handleObserverTap(type: .keyDown, event: replayed[0])
+            XCTAssertNil(monitor.handleAcceptTap(type: .keyDown, event: replayed[0]))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+
+            // #then the letter is still held: let go now it would reach the app before the
+            // fix's Backspaces, which would take it and leave the slip's first letter
+            XCTAssertEqual(replayed.count, 1)
+
+            // #when the fix's keys have come through
+            for stamp in [UInt64(5_010), 5_011, 5_012, 5_013] {
+                _ = monitor.handleAcceptTap(type: .keyDown, event: try Self.ownKeyDown(timestamp: stamp))
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+
+            // #then the letter follows the fix
+            XCTAssertEqual(replayed.map(\.timestamp), [5_001, 5_002])
+        }
+    }
+
+    func test_replayedKeyThatNeverComesThroughTheTap_doesNotKeepTheRestWaitingForLong() throws {
+        try runOnMainActor {
+            // #given two keys held, and a first replay that never shows at the tap
+            let monitor = makeMonitor()
+            monitor.isConsumingTapOffOverride = { false }
+            var replayed: [CGEvent] = []
+            monitor.replayHeldKeys = { keys, done in replayed += keys; done() }
+            monitor.holdTypingWhileEditsDrain(ownKeyDowns: 0)
+            for stamp in [UInt64(6_001), 6_002] {
+                let key = try Self.keyDown(34, timestamp: stamp)
+                _ = monitor.handleObserverTap(type: .keyDown, event: key)
+                XCTAssertNil(monitor.handleAcceptTap(type: .keyDown, event: key))
+            }
+
+            // #when a quarter of a second has passed
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+
+            // #then the second key has gone out all the same
+            XCTAssertEqual(replayed.count, 2)
         }
     }
 
