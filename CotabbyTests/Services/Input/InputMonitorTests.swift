@@ -67,7 +67,7 @@ final class InputMonitorTests: XCTestCase {
             monitor.isConsumingTapOffOverride = { false }
             monitor.consumingTapOnSince = 5_000_000_000
             var reports = 0
-            monitor.onClaimedKeyReachedTheApp = { reports += 1 }
+            monitor.onClaimedKeyReachedTheApp = { _ in reports += 1 }
             var couldBeKept: [Bool] = []
             monitor.onEvent = { [unowned monitor] _ in
                 couldBeKept.append(monitor.canConsumeKeysNow)
@@ -422,7 +422,7 @@ final class InputMonitorTests: XCTestCase {
             var isOff = true
             monitor.isConsumingTapOffOverride = { isOff }
             var reports = 0
-            monitor.onClaimedKeyReachedTheApp = { reports += 1 }
+            monitor.onClaimedKeyReachedTheApp = { _ in reports += 1 }
 
             // #when the key is heard, and then another once the tap is back on
             _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(48, timestamp: 2_101))
@@ -442,7 +442,7 @@ final class InputMonitorTests: XCTestCase {
             monitor.isConsumingTapOffOverride = { false }
             monitor.consumingTapOnSince = 5_000_000_000
             var reports = 0
-            monitor.onClaimedKeyReachedTheApp = { reports += 1 }
+            monitor.onClaimedKeyReachedTheApp = { _ in reports += 1 }
 
             // #when a key pressed before that is heard, and then one pressed after
             _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(48, timestamp: 4_990_000_000))
@@ -527,7 +527,7 @@ final class InputMonitorTests: XCTestCase {
             monitor.emojiCaptureKeyDecider = { _ in .notHandled }
             monitor.isConsumingTapOffOverride = { true }
             var reports = 0
-            monitor.onClaimedKeyReachedTheApp = { reports += 1 }
+            monitor.onClaimedKeyReachedTheApp = { _ in reports += 1 }
 
             _ = monitor.handleObserverTap(type: .keyDown, event: try Self.keyDown(34, timestamp: 2_103))
 

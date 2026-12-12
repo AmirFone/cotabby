@@ -101,7 +101,10 @@ On a Mac with less than 16 GB of memory, install tabby-2-mini (or tabby-2-nano u
   no-break spaces and capitals. The lateness lower bound needs an app already measured and
   a read the tracker believed. The whole-value fallback is skipped after a read that timed
   out. The suite's restore fails safe: a copy back that did not come out whole keeps the
-  snapshot, and no run takes a new snapshot over a kept one.
+  snapshot, and no run takes a new snapshot over a kept one A Tab whose claim comes up while
+  the consuming tap is off types nothing (the app has the Tab), and the monitor's later
+  notice names its key, so a letter heard in between no longer voids it. Left on a first
+  word reached by going round from the last steps back to the last.
 - **Panels go away when you stop.** Five seconds after your last key the strip and the spelling bar are taken down, and the next key brings them back.
 - **Inside a word the bar waits for a pause.** A slip in the middle of a word no longer swaps the strip for a bar on every key: the strip stays (and offers the word a slip away from what you typed), and the bar comes up if you stop for a third of a second or when the word is finished.
 - **Capitals like the iPhone:** the first word of a sentence and `i` / `i'm` / `i've`.

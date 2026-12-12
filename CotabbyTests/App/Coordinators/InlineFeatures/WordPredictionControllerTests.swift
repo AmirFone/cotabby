@@ -1519,6 +1519,67 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.inserter.insertedChunks, ["be "])
     }
 
+    func test_leftArrow_onTheFirstWordReachedByGoingRound_stepsToTheLastWord() {
+        // #given the highlight taken round from the last word to the first with Right
+        let harness = makeHarness(precedingText: "I want to ")
+        harness.note("I want to ")
+        let count = harness.panel.words.count
+        XCTAssertGreaterThan(count, 1)
+        for _ in 0..<count { XCTAssertTrue(harness.controller.observe(Self.key(124))) }
+        XCTAssertEqual(harness.panel.selectedIndex, 0)
+
+        // #when Left is pressed
+        let taken = harness.controller.observe(Self.key(123))
+
+        // #then it goes back the way the writer came, and the strip stays
+        XCTAssertTrue(taken)
+        XCTAssertEqual(harness.panel.selectedIndex, count - 1)
+        XCTAssertFalse(harness.panel.isHidden)
+    }
+
+    func test_leftArrow_onTheFirstWordReachedByLeft_isStillCaretMovement() {
+        // #given Right once and Left once: back on the first word, not by going round
+        let harness = makeHarness(precedingText: "I want to ")
+        harness.note("I want to ")
+        _ = harness.controller.observe(Self.key(124))
+        XCTAssertTrue(harness.controller.observe(Self.key(123)))
+        XCTAssertEqual(harness.panel.selectedIndex, 0)
+
+        // #then the next Left is the caret's
+        XCTAssertFalse(harness.controller.observe(Self.key(123)))
+    }
+
+    func test_tabClaimedWhileTheConsumingTapIsOff_typesNothing() {
+        // #given a strip, and the tap that keeps keys from the app switched off with no notice yet
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        harness.controller.isConsumingTapOff = { true }
+
+        // #when Tab is pressed and the claim has its turn
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+        wait(0.1)
+
+        // #then the app has the Tab, and no word is typed on top of what it did with it
+        XCTAssertTrue(harness.typedNothing)
+    }
+
+    func test_tabThatReachedTheApp_learnedAfterTheNextLetterWasHeard_typesNothing() {
+        // #given Tab claimed and the next letter heard before the monitor's notice
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        _ = harness.controller.observe(Self.typed("e"))
+
+        // #when the monitor says the Tab reached the app, naming the key
+        harness.controller.noteClaimedKeyReachedTheApp(keyCode: 48)
+        flushMainQueue()
+        wait(0.1)
+
+        // #then the pick is given up
+        XCTAssertTrue(harness.typedNothing)
+    }
+
     func test_leftArrowFirst_isCaretMovement() {
         let harness = makeHarness(precedingText: "I want to ")
         harness.note("I want to ")

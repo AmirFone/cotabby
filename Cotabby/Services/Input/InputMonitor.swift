@@ -87,7 +87,7 @@ final class InputMonitor {
     var onTapDisabled: ((_ how: String, _ tap: String) -> Void)?
     /// A panel took a key at a moment the consuming tap could not keep it from the app, so the
     /// app has the key as well. The word strip drops the pick it had queued for that key.
-    var onClaimedKeyReachedTheApp: (() -> Void)?
+    var onClaimedKeyReachedTheApp: ((_ keyCode: CGKeyCode) -> Void)?
     /// Whether the consuming tap is unable to hold a key back right now. Tests set it; the app
     /// asks the tap itself (`isConsumingTapOff`).
     var isConsumingTapOffOverride: (() -> Bool)?
@@ -882,7 +882,7 @@ final class InputMonitor {
         let appHasTheKey = isReplayed(event) ? isConsumingTapOff : isConsumingTapOff(forKeyAt: event.timestamp)
         if decision == .consume, appHasTheKey {
             CotabbyLogger.app.warning("A panel took a key while the consuming tap was off; the app has it too")
-            onClaimedKeyReachedTheApp?()
+            onClaimedKeyReachedTheApp?(keyEvent.keyCode)
         }
     }
 
@@ -981,7 +981,7 @@ final class InputMonitor {
             keyTheAppAlreadyHas = nil
         } else if wasClaimed {
             CotabbyLogger.app.warning("A panel took a key the consuming tap was too late to keep; the app has it too")
-            onClaimedKeyReachedTheApp?()
+            onClaimedKeyReachedTheApp?(CGKeyCode(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode)))
         }
         if keyWithFixReady == timestamp { keyWithFixReady = nil }
         return Unmanaged.passUnretained(event)

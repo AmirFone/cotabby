@@ -176,7 +176,15 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private(set) var showing: Showing?
     /// The slot the writer moved the highlight to with the arrow keys; nil until they do, and again
     /// as soon as the strip shows different words.
-    private(set) var arrowedSlot: Int?
+    private(set) var arrowedSlot: Int? {
+        didSet { isOnTheFirstWordByWrapping = false }
+    }
+    /// The highlight is on the first word because Right went round from the last one
+    /// (`backwardArrowStepsAlongTheStrip`).
+    private var isOnTheFirstWordByWrapping = false
+    /// Whether the tap that keeps keys from the app is off at this moment. The app asks the
+    /// key monitor; a test says.
+    var isConsumingTapOff: () -> Bool = { false }
 
     /// The strip that was last taken down: why, when, and the word its ring was on. A Tab that
     /// comes a moment later goes to the app (focus leaves the message box, or a tab is typed),
@@ -220,6 +228,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// Numbers the keys taken with `claim`, and which key (by `keysSeen`) the last was taken at.
     private var claimsMade = 0
     private var keysSeenAtLastClaim: UInt64 = 0
+    private var keyCodeOfLastClaim: CGKeyCode?
     /// The claim whose key reached the app all the same; its action is dropped.
     private var claimWhoseKeyReachedTheApp: Int?
     /// How many keys the writer has typed since they last pasted into this field; nil when
@@ -1512,8 +1521,13 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// word. There the key is the caret's again and the strip steps aside. It used to go round
     /// to the last word, so after one Right pressed by mistake no arrow would move the caret
     /// for as long as the strip stood.
+    ///
+    /// Except on a first word reached by going round from the last: the writer has just come
+    /// from the other end, is plainly choosing, and Left takes them back there. That only
+    /// happens where nothing follows the caret, so the arrow had nowhere to move it anyway.
     private var backwardArrowStepsAlongTheStrip: Bool {
-        arrowedSlot.map { $0 > 0 } ?? false
+        guard let slot = arrowedSlot else { return false }
+        return slot > 0 || isOnTheFirstWordByWrapping
     }
 
     private func redraw() {
@@ -1575,6 +1589,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         let current = arrowedSlot ?? (tabTakesWord ? 0 : -1)
         let next = (current + delta + words.count) % words.count
         arrowedSlot = next
+        isOnTheFirstWordByWrapping = delta > 0 && next < current
         panel.setSelectedIndex(next)
     }
 
@@ -1873,9 +1888,14 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         pendingDecision = PendingDecision(keyCode: event.keyCode, consume: true)
         claimsMade &+= 1
         keysSeenAtLastClaim = keysSeen
+        keyCodeOfLastClaim = event.keyCode
         let mine = claimsMade
         DispatchQueue.main.async {
-            guard self.claimWhoseKeyReachedTheApp != mine else {
+            // The tap can be off right now with no notice handled yet: macOS switched it off
+            // while the main thread was busy, this block came up before the notice did, and
+            // the key went to the app. The pick used to type its word on top of the tab
+            // character the app had just typed, or after focus had left the field.
+            guard self.claimWhoseKeyReachedTheApp != mine, !self.isConsumingTapOff() else {
                 if let ifTheKeyReachedTheApp {
                     ifTheKeyReachedTheApp()
                 } else {
@@ -1902,10 +1922,16 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// consuming tap's turn for the key when the tap was switched off in between. A pick has
     /// typed by then and nothing is to be done. A step has only moved the highlight, and the
     /// strip can still step aside for the caret the app moved, so it does that here.
-    func noteClaimedKeyReachedTheApp() {
-        guard keysSeenAtLastClaim == keysSeen else { return }
+    ///
+    /// `keyCode` says which key, when the monitor knows. Without it the notice was only taken
+    /// when no key had been heard since the claim, and on a slow main thread the next letter
+    /// is heard before the consuming tap's turn for the Tab: the notice was dropped and the
+    /// word typed after the tab character.
+    func noteClaimedKeyReachedTheApp(keyCode: CGKeyCode? = nil) {
+        let noKeySince = keysSeenAtLastClaim == keysSeen
+        guard noKeySince || (keyCode != nil && keyCode == keyCodeOfLastClaim) else { return }
         claimWhoseKeyReachedTheApp = claimsMade
-        if stepClaim == claimsMade, showing != nil {
+        if noKeySince, stepClaim == claimsMade, showing != nil {
             hide(because: "an arrow the strip took reached the app as well")
         }
     }

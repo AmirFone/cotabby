@@ -663,10 +663,11 @@ final class CotabbyAppEnvironment {
             suggestionCoordinator?.noteTapSwitchedOff(how, tap: tap)
             wordPredictionController?.noteTapSwitchedOff(tap)
         }
-        inputMonitor.onClaimedKeyReachedTheApp = { [weak wordPredictionController, weak candidateListController] in
-            wordPredictionController?.noteClaimedKeyReachedTheApp()
+        inputMonitor.onClaimedKeyReachedTheApp = { [weak wordPredictionController, weak candidateListController] keyCode in
+            wordPredictionController?.noteClaimedKeyReachedTheApp(keyCode: keyCode)
             candidateListController?.noteClaimedKeyReachedTheApp()
         }
+        wordPredictionController.isConsumingTapOff = { [weak inputMonitor] in inputMonitor?.canConsumeKeysNow == false }
         candidateListController.isComposingIME = { [weak keyboardInputSourceMonitor] in
             keyboardInputSourceMonitor?.isComposingIMEActive == true
         }
