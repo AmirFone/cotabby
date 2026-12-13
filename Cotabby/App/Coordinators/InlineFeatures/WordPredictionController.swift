@@ -2677,9 +2677,30 @@ extension WordPredictionController {
         myWords: MyWords? = nil,
         recentWords: RecentWords? = nil
     ) -> (String) -> NextWordPrediction? {
+        guard let sources = makeSources(
+            model: model, symSpellCorrector: symSpellCorrector, phrases: phrases, vocabulary: vocabulary,
+            languageModel: languageModel, americanSpellings: americanSpellings, myWords: myWords, recentWords: recentWords
+        ) else { return { _ in nil } }
+        return { NextWordPredictor.predict(textBefore: $0, sources: sources) }
+    }
+
+    /// Everything the strip predicts from, put together once. Its own function so the training
+    /// record can ask the same tables and counts for the two-word preview's word
+    /// (`NextWordPredictor.preview`) without loading the word lists a second time. Nil, said
+    /// in the log, when the app was built without the next-word table.
+    static func makeSources(
+        model: NextWordModel?,
+        symSpellCorrector: SymSpellCorrector,
+        phrases: PersonalPhraseModel,
+        vocabulary: PersonalVocabulary? = nil,
+        languageModel: WordLanguageModelService? = nil,
+        americanSpellings: AmericanSpellings? = nil,
+        myWords: MyWords? = nil,
+        recentWords: RecentWords? = nil
+    ) -> NextWordPredictor.Sources? {
         guard let model else {
             CotabbyLogger.app.error("Next-word model missing from the bundle; word predictions are off.")
-            return { _ in nil }
+            return nil
         }
         let hardWords = commonlyMisspelledWords()
         let supplement = supplementWords()
@@ -2709,6 +2730,6 @@ extension WordPredictionController {
         sources.recentWord = { recentWords?.newest(startingWith: $0) ?? myWords?.token(startingWith: $0) }
         sources.isCommonWord = { recentWords?.isCommon($0) ?? false }
         sources.isNeverSuggested = { myWords?.isNeverSuggested($0) ?? false }
-        return { NextWordPredictor.predict(textBefore: $0, sources: sources) }
+        return sources
     }
 }

@@ -18,6 +18,21 @@ nonisolated struct NextWordPrediction: Equatable, Sendable {
     let words: [String]
 }
 
+/// The word that would be shown, dimmed, after the word Tab types: the two-word preview, in its
+/// silent trial. Nothing shows it yet. It is written to the training record beside the word the
+/// writer finished, so a week of real typing says how often it would have been right, and at
+/// what share and own count, before anything goes on screen (`NextWordPredictor.preview`).
+nonisolated struct NextWordPreview: Equatable, Sendable, Codable {
+    /// Lowercased, as the tables count it.
+    let word: String
+    /// Its part of every score after the Tab word, 0 to 1: how sure the tables are.
+    let share: Double
+    /// How often this writer typed it right after the Tab word.
+    let own: Int
+    /// In how many of their texts they typed it at all (`PersonalPhraseModel.spread`).
+    let spread: Int
+}
+
 nonisolated enum NextWordPredictor {
     struct Sources {
         let model: NextWordModel
@@ -227,6 +242,37 @@ nonisolated enum NextWordPredictor {
         )
     }
 
+    /// The word to preview after `lead`, the word Tab would type, at the end of `sentence` (the
+    /// sentence before it). From the table and the writer's own counts only: the language model
+    /// answers for one text at a time, and asked about this one it would drop the answer the
+    /// strip is waiting for.
+    ///
+    /// Nil at a sentence start, where the tables know the least and a capital is a guess, for a
+    /// lead that is not a plain word, and when no candidate is a plain word: a preview never
+    /// crosses a mark, a line or a quote. Which shares and counts are worth showing is left to
+    /// the trial's record (`Tools/training/summarize.py`); every candidate is written down.
+    static func preview(after lead: String, sentence: String, sources: Sources) -> NextWordPreview? {
+        let before = sentence.trimmingCharacters(in: .whitespaces)
+        guard !before.isEmpty, isPlainWord(lead),
+              let inputs = inputs(textBefore: before + " " + lead + " ", sources: sources),
+              inputs.prefix.isEmpty, inputs.context.count >= 2 else { return nil }
+        let leadKey = lead.lowercased()
+        let scores = inputs.tableScores.filter {
+            $0.key != leadKey && isPlainWord($0.key) && !sources.isNeverSuggested($0.key)
+        }
+        let total = scores.values.reduce(0, +)
+        guard total > 0, let best = scores.max(by: { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key })
+        else { return nil }
+        let own = sources.personal([leadKey])?.counts[best.key] ?? 0
+        return NextWordPreview(
+            word: best.key, share: (best.value / total * 100).rounded() / 100, own: own, spread: sources.personalSpread(best.key)
+        )
+    }
+
+    private static func isPlainWord(_ word: String) -> Bool {
+        !word.isEmpty && word.allSatisfy { $0.isLetter || $0 == "'" || $0 == "’" }
+    }
+
     /// The strip with the writer's newest recent word for these letters moved to the Tab slot.
     ///
     /// After both orderings, not inside them: the model and the long-term counts say what is
@@ -236,9 +282,9 @@ nonisolated enum NextWordPredictor {
     /// Two words keep the slot. One of the most common English words: `the` after `th` is the
     /// model at its surest, and pushing it out cost more than every other case gained. And
     /// another form of the recent word (`record` against `records`, `correct` against
-    /// `correction`): the model has read the sentence and knows which form it needs, which a list
-    /// of words does not. That guard halved the wrong words put in the slot and saved slightly
-    /// more keys than going without it.
+    /// `correction`, `walking` against `walked`): the model has read the sentence and knows which
+    /// form it needs, which a list of words does not. That guard halved the wrong words put in
+    /// the slot and saved slightly more keys than going without it (`isAnotherForm`).
     ///
     /// Also where the words the writer said never to suggest leave the strip, whichever list
     /// offered them.
@@ -247,9 +293,30 @@ nonisolated enum NextWordPredictor {
         guard let recent = sources.recentWord(prefix), recent != written, !UnofferedWords.contains(recent),
               !sources.isNeverSuggested(recent) else { return words }
         if let lead = words.first?.lowercased() {
-            guard lead != recent, !sources.isCommonWord(lead), !lead.hasPrefix(recent), !recent.hasPrefix(lead) else { return words }
+            guard lead != recent, !sources.isCommonWord(lead), !isAnotherForm(lead, recent) else { return words }
         }
         return [recent] + words.filter { $0.lowercased() != recent }
+    }
+
+    /// Endings a word takes for its other forms. Two words that differ only in these, after at
+    /// least three shared letters, are taken as forms of one word.
+    private static let formEndings: Set<Substring> = [
+        "", "s", "es", "ed", "d", "ing", "e", "er", "ers", "est", "ly", "ion", "ions", "y", "ied", "ies", "ment", "ments", "ness"
+    ]
+
+    /// Whether `first` and `second` are forms of one word: one is the other with an ending
+    /// (`record`, `records`), or both are one stem with different endings (`walked`, `walking`).
+    ///
+    /// The second half was missing: the check asked only whether one word started with the
+    /// other, so `walked`, typed a sentence earlier, took the Tab slot from `walking` after
+    /// `She is still walk`, where the model had the tense right. On the writer's record the
+    /// wider check saves as many keys and puts the wrong word first less often (24 to 23 and
+    /// 63 to 57 words on two weeks). `invite` and `inventory` share only `inv` and their
+    /// endings are no endings, so the recent word still takes the slot there.
+    static func isAnotherForm(_ first: String, _ second: String) -> Bool {
+        if first.hasPrefix(second) || second.hasPrefix(first) { return true }
+        let shared = zip(first, second).prefix { $0 == $1 }.count
+        return shared >= 3 && formEndings.contains(first.dropFirst(shared)) && formEndings.contains(second.dropFirst(shared))
     }
 
     /// What both orderings start from: the letters typed, the words before them, and the table's

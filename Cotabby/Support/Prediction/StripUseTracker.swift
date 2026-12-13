@@ -39,6 +39,9 @@ nonisolated struct StripUse: Equatable, Sendable {
     var draws: [Draw] = []
     /// How quick Cotabby was while this word was typed. Nil in records from before this was kept.
     var timing: Timing?
+    /// The word the two-word preview would have shown after the word Tab typed last for this
+    /// one (`NextWordPredictor.preview`). Only in the training record, set as it is written.
+    var preview: NextWordPreview?
 
     /// The slowest moments of one word, in milliseconds. Durations only, no time of day.
     ///

@@ -461,6 +461,25 @@ final class TrainingExampleBuilderTests: XCTestCase {
         XCTAssertEqual(step.lag, StripUse.Timing(key: 120, strip: 40, read: 95, model: 60, missed: 2))
     }
 
+    func test_stripStep_carriesTheTwoWordPreview_throughTheLogAndIntoTheExport() throws {
+        // #given a finished word and the word the preview would have shown after it
+        var use = StripUse(
+            before: "I saw the", word: "report", shownFirst: ["cat"], shownLast: ["report"], lettersTyped: 2, pickedSlot: 0
+        )
+        use.preview = NextWordPreview(word: "today", share: 0.42, own: 3, spread: 2)
+        let written = line(.strip(use), 1, ms: 0)
+
+        // #when the line goes through the log file and the example is built from it
+        let data = try JSONSerialization.data(withJSONObject: written.json)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let read = try XCTUnwrap(TrainingLogLine(json: object))
+        let lines = [read, line(.sentence(text: "I saw the report today.", day: day), 2, ms: 900)]
+        let step = try XCTUnwrap(TrainingExampleBuilder.examples(fromLines: lines).first?.steps?.first)
+
+        // #then the step carries it whole
+        XCTAssertEqual(step.preview, NextWordPreview(word: "today", share: 0.42, own: 3, spread: 2))
+    }
+
     func test_fixTheWriterReplacedWithAThirdWord_isARejectedFixAndAnAcceptedOne() throws {
         // #given `thay` fixed to `they`, which the writer changed to `that`
         let lines = [

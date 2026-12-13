@@ -633,20 +633,21 @@ final class CotabbyAppEnvironment {
         )
         wordListLearner.caretRect = { [weak focusModel] in focusModel?.snapshot.context?.caretRect }
         wordStripPanel.onWordMenu = { wordListLearner.menuChoice($1, for: $0) }
+        let stripSources = WordPredictionController.makeSources(
+            model: nextWordModel,
+            symSpellCorrector: symSpellCorrector,
+            phrases: personalPhraseModel,
+            vocabulary: personalVocabulary,
+            languageModel: wordLanguageModel,
+            americanSpellings: americanSpellings,
+            myWords: myWords,
+            recentWords: recentWords
+        )
         let wordPredictionController = WordPredictionController(
             panel: wordStripPanel,
             focusModel: focusModel,
             inserter: suggestionInserter,
-            predict: WordPredictionController.makePredictor(
-                model: nextWordModel,
-                symSpellCorrector: symSpellCorrector,
-                phrases: personalPhraseModel,
-                vocabulary: personalVocabulary,
-                languageModel: wordLanguageModel,
-                americanSpellings: americanSpellings,
-                myWords: myWords,
-                recentWords: recentWords
-            ),
+            predict: { text in stripSources.flatMap { NextWordPredictor.predict(textBefore: text, sources: $0) } },
             isEnabled: {
                 suggestionSettings.snapshot.isGloballyEnabled && WordPredictionController.isEnabledInDefaults
             },
@@ -667,7 +668,11 @@ final class CotabbyAppEnvironment {
             trainingLog.noteSentence(sentence, textBefore: textBefore, app: focusModel?.snapshot.bundleIdentifier)
         }
         wordPredictionController.onStripUse = { use in
-            trainingLog.noteStrip(use)
+            // The two-word preview's silent trial: what it would have shown after this word,
+            // written beside it, so a week of the record says whether it is worth showing.
+            trainingLog.noteStrip(use) { use in
+                stripSources.flatMap { NextWordPredictor.preview(after: use.word, sentence: use.before, sources: $0) }
+            }
             // Every word typed or picked while the strip was up, the moment it is finished: the
             // same words the recent list was measured on. Not a whole sentence later, as the
             // long-term counts learn, since the topic of this paragraph is the point.

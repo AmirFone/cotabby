@@ -79,6 +79,9 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
                     "missed": timing.missed
                 ]
             }
+            if let preview = use.preview {
+                object["preview"] = ["w": preview.word, "share": preview.share, "own": preview.own, "spread": preview.spread]
+            }
             return object
         case let .sentencePass(sentence, words):
             return [
@@ -158,12 +161,19 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
                 missed: $0["missed"] ?? 0
             )
         }
-        return StripUse(
+        var use = StripUse(
             before: json["before"] as? String ?? "", word: word,
             shownFirst: json["first"] as? [String] ?? [], shownLast: json["last"] as? [String] ?? [],
             lettersTyped: json["letters"] as? Int ?? 0, pickedSlot: json["picked"] as? Int, draws: draws,
             timing: timing
         )
+        if let preview = json["preview"] as? [String: Any], let previewed = preview["w"] as? String {
+            use.preview = NextWordPreview(
+                word: previewed, share: (preview["share"] as? NSNumber)?.doubleValue ?? 0,
+                own: preview["own"] as? Int ?? 0, spread: preview["spread"] as? Int ?? 0
+            )
+        }
+        return use
     }
 
     private static func decision(from json: [String: Any]) -> SpellingDecisionRecord? {
@@ -413,6 +423,9 @@ nonisolated struct TrainingExample: Codable, Equatable, Sendable {
         /// Cotabby, a strip appearing after its key, a read of the field, a pass of the strip's
         /// language model (`StripUse.Timing`).
         var lag: StripUse.Timing?
+        /// `strip`: the two-word preview's word for after this one, in its silent trial
+        /// (`NextWordPreview`). Whether it was right is the next strip step's `word`.
+        var preview: NextWordPreview?
         /// `sentencePass`: each word the model would change, its probability, and whether it was
         /// `fixed`, `asked` about, or `left`.
         var changes: [SentencePassWord]?
@@ -911,6 +924,7 @@ nonisolated enum TrainingExampleBuilder {
                     step.lettersTyped = use.lettersTyped
                     step.pickedSlot = use.pickedSlot
                     step.lag = use.timing
+                    step.preview = use.preview
                     let meant = becameByTyped[use.word.lowercased()] ?? use.word.lowercased()
                     step.rank = use.shownLast.firstIndex { $0.lowercased() == meant }
                     if !use.draws.isEmpty {

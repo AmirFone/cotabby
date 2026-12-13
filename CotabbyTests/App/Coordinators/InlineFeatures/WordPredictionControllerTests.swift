@@ -3039,6 +3039,32 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.panel.words.first, "go")
     }
 
+    func test_longMessageTypedRightAfterAClick_inAnAppThatNeverCatchesUp_getsItsStripBackMidway() {
+        // #given a click, then a long message typed before any read, as into a new chat message
+        let harness = makeHarness(precedingText: "")
+        harness.note("")
+        _ = harness.controller.observe(Self.key(53))
+        harness.controller.notePointerDown()
+        let message = "numbers look better than last week, so now I want to"
+        for letter in message { _ = harness.controller.observe(Self.typed(String(letter))) }
+
+        // #when the app reports the keys two behind the writer, and one key later one behind
+        harness.focus.publish(precedingText: String(message.dropLast(2)), focusChangeSequence: 1, sameElement: true)
+        _ = harness.controller.observe(Self.typed(" "))
+        harness.focus.publish(precedingText: String(message.dropLast(1)), focusChangeSequence: 1, sameElement: true)
+        _ = harness.controller.observe(Self.typed("g"))
+        flushMainQueue()
+
+        // #then the text is known again and the strip is back: it used to stay down for the
+        // whole message, spelling fixes with it, until the writer paused
+        // (The last 32 keys, all that is kept, must not start with the letter the read adds,
+        // `t`: "the first read showed none of the kept keys" would then fit as well, and that
+        // pair of reads rightly decides nothing. In typing the next pair decides.)
+        XCTAssertEqual(harness.controller.textAfterKeys(typing: ""), message + " g")
+        XCTAssertFalse(harness.panel.isHidden)
+        XCTAssertEqual(harness.panel.words.first, "go")
+    }
+
     func test_typedRightAfterAClick_whereTheFieldEndedWithTheSameLetters_oneReadIsNotBuiltOn() {
         // #given a click at the end of `I want to`, and `tom` typed before any read
         let harness = makeHarness(precedingText: "I want to")

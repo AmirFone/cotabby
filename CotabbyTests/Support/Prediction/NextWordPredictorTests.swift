@@ -35,6 +35,43 @@ final class NextWordPredictorTests: XCTestCase {
         )
     }
 
+    // MARK: - Two-word preview (silent trial)
+
+    func test_preview_isTheTablesLikeliestWordAfterTheTabWord() {
+        // #when the preview is asked for after `to` in `I want`
+        let preview = NextWordPredictor.preview(after: "to", sentence: "I want", sources: sources())
+
+        // #then it is the table's first word there, with its share, and no own count yet
+        XCTAssertEqual(preview?.word, "be")
+        XCTAssertEqual(preview?.own, 0)
+        XCTAssertGreaterThan(preview?.share ?? 0, 0)
+        XCTAssertLessThan(preview?.share ?? 1, 1)
+    }
+
+    func test_preview_countsWhatTheWriterTypedAfterTheTabWord() {
+        // #given a writer who has typed `be` after `to` seven times
+        let preview = NextWordPredictor.preview(after: "to", sentence: "I want", sources: sources(personal: ["to": ["be": 7]]))
+
+        // #then that count comes with it
+        XCTAssertEqual(preview?.word, "be")
+        XCTAssertEqual(preview?.own, 7)
+    }
+
+    func test_preview_isNothing_atASentenceStart_orAfterAWordWithAMark() {
+        // #then the first word of a sentence and a word with a comma on it get none
+        XCTAssertNil(NextWordPredictor.preview(after: "I", sentence: "", sources: sources()))
+        XCTAssertNil(NextWordPredictor.preview(after: "to,", sentence: "I want", sources: sources()))
+    }
+
+    func test_preview_neverOffersAWordTheWriterSaidNeverToSuggest() {
+        // #given `be` never to be suggested
+        var sources = sources()
+        sources.isNeverSuggested = { $0 == "be" }
+
+        // #then the next word takes its place
+        XCTAssertEqual(NextWordPredictor.preview(after: "to", sentence: "I want", sources: sources)?.word, "go")
+    }
+
     // MARK: - Recent words
 
     private func withRecent(_ recent: String?, common: Set<String> = ["the", "that"]) -> NextWordPredictor.Sources {
@@ -99,6 +136,25 @@ final class NextWordPredictorTests: XCTestCase {
 
         // #then it is not offered again
         XCTAssertEqual(words, ["going"])
+    }
+
+    func test_recentWord_leavesAnotherTenseOfTheSameVerbInTheSlot() {
+        // #given `walked` typed a sentence ago, and a strip that leads with `walking`
+        let words = NextWordPredictor.withRecentWordFirst(
+            ["walking", "walks", "walked"], prefix: "walk", written: nil, sources: withRecent("walked")
+        )
+
+        // #then the model's tense keeps the Tab slot
+        XCTAssertEqual(words.first, "walking")
+    }
+
+    func test_isAnotherForm_takesSharedStemsWithEndings_butNotWordsThatOnlyStartAlike() {
+        // #then endings on one stem are forms, a shared start is not
+        XCTAssertTrue(NextWordPredictor.isAnotherForm("walked", "walking"))
+        XCTAssertTrue(NextWordPredictor.isAnotherForm("studied", "study"))
+        XCTAssertTrue(NextWordPredictor.isAnotherForm("records", "record"))
+        XCTAssertFalse(NextWordPredictor.isAnotherForm("invite", "inventory"))
+        XCTAssertFalse(NextWordPredictor.isAnotherForm("plan", "place"))
     }
 
     func test_neverSuggestedWord_leavesTheStrip_fromAnyList() {

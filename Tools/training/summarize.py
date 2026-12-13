@@ -10,6 +10,7 @@ It reads the `steps` each sentence carries (see "Training data" in FORK.md). An 
 import argparse
 import collections
 import json
+import re
 
 
 def share(part, whole):
@@ -180,6 +181,54 @@ def main():
     print("  sentence fixes kept and undone:", dict(fixes))
     for change in [change for change in changes if change["action"] == "left"][:arguments.examples]:
         print(f"    left alone: {change['typed']!r} -> {change['written']!r} at {change['probability']:.2f}")
+
+    two_word_preview(sentences)
+
+
+def two_word_preview(sentences):
+    """The two-word preview's silent trial (0.4.30): after each finished word the record holds the
+    word the preview would have shown next to it. Judged against the word typed next in the same
+    sentence. Only words that were the Tab word count (picked from the first slot, or first in the
+    strip when finished): the preview sits after the word Tab types and nowhere else.
+    """
+    def words_before(step):
+        return len(re.findall(r"[A-Za-z0-9'’]+", step.get("before") or ""))
+
+    offers = []
+    for sentence in sentences:
+        strips = [step for step in sentence.get("steps") or [] if step["kind"] == "strip"]
+        by_place = {words_before(step): step for step in strips}
+        for step in strips:
+            preview = step.get("preview")
+            if not preview or not (step.get("pickedSlot") == 0 or step.get("rank") == 0 or step.get("listedSlot") == 0):
+                continue
+            following = by_place.get(words_before(step) + 1)
+            if following is None:
+                outcome = "left"
+            else:
+                outcome = "right" if following["word"].lower() == preview["word"] else "wrong"
+            already = following is not None and (following.get("shownFirst") or [""])[0].lower() == preview["word"]
+            offers.append((preview, outcome, already))
+    print("\nTwo-word preview, silent trial")
+    words = sum(1 for sentence in sentences for step in sentence.get("steps") or [] if step["kind"] == "strip")
+    judged = [offer for offer in offers if offer[1] != "left"]
+    if not judged:
+        print("  nothing recorded yet (written from 0.4.30, with the training record on)")
+        return
+    right = sum(offer[1] == "right" for offer in judged)
+    print(f"  offers after the Tab word, with a next word to judge by: {len(judged)} ({100 * len(judged) / words:.1f} per 100 words)")
+    print("  right:", share(right, len(judged)))
+    print("  ... the strip after the space already led with it:", share(sum(offer[2] for offer in judged if offer[1] == "right"), right))
+    print("  right / offers per 100 words, by the least share and own count shown:")
+    print("    share \\ own" + "".join(f"{k:>14}" for k in (0, 1, 2, 3, 5)))
+    for least in (0.2, 0.3, 0.4, 0.5, 0.6, 0.7):
+        cells = []
+        for k in (0, 1, 2, 3, 5):
+            kept = [offer for offer in judged if offer[0]["share"] >= least and offer[0]["own"] >= k
+                    and (k == 0 or offer[0].get("spread", 0) >= 2)]
+            hits = sum(offer[1] == "right" for offer in kept)
+            cells.append(f"{100 * hits / len(kept):5.0f}% /{100 * len(kept) / words:5.1f}" if kept else f"{'-':>13}")
+        print(f"    {least:>10.1f}" + "".join(f"{cell:>14}" for cell in cells))
 
 
 if __name__ == "__main__":

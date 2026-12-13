@@ -168,8 +168,12 @@ final class TrainingLog {
     }
 
     /// What the word strip showed for a word the writer has finished or picked.
-    func noteStrip(_ use: StripUse) {
+    /// `preview`: the two-word preview's word for after this one (`NextWordPreview`), asked for
+    /// only when the record is on, so a writer who keeps it off pays nothing for the trial.
+    func noteStrip(_ use: StripUse, preview: (StripUse) -> NextWordPreview? = { _ in nil }) {
         guard isRecording, Self.isProse(use.before, use.word) else { return }
+        var use = use
+        use.preview = preview(use)
         append(.strip(use))
     }
 
