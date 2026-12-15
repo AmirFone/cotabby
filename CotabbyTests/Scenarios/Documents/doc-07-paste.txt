@@ -1,0 +1,4 @@
+## Pasted text between typed text: nothing pasted may be changed.
+See the note below, wich I copied: ⟦paste teh qick brwon fox⟧. That is how it was writen, and I will not change it becuase it is a quote.
+=== EXPECT
+See the note below, which I copied: teh qick brwon fox. That is how it was written, and I will not change it because it is a quote.

@@ -174,6 +174,39 @@ final class SentenceProofreadingTests: XCTestCase {
         XCTAssertEqual(capitalized, "I")
     }
 
+    func test_capitalization_afterANumberThatEndsASentence_capitalizesTheNextWord() {
+        // #given a sentence that ends in a number, and a dotted version number at a sentence end
+        let afterAPrice = SentenceCapitalization.capitalized("then", textBefore: "It costs 5. ")
+        let afterAVersion = SentenceCapitalization.capitalized("then", textBefore: "Update to 2.1. ")
+
+        // #when / #then both full stops end their sentence
+        XCTAssertEqual([afterAPrice, afterAVersion], ["Then", "Then"])
+    }
+
+    func test_capitalization_afterAnAbbreviationAtTheEndOfALongText_staysLowercase() {
+        // #given a long text whose last token is an abbreviation, read from its end only
+        let text = String(repeating: "We shipped the report on time. ", count: 300) + "Bring snacks, e.g. "
+
+        // #when the next word is finished
+        let capitalized = SentenceCapitalization.capitalized("fruit", textBefore: text)
+
+        // #then the abbreviation's dot still ends no sentence
+        XCTAssertNil(capitalized)
+    }
+
+    func test_capitalization_afterALastTokenLongerThanTheWindowRead_readsTheWholeToken() {
+        // #given a last token far longer than the end of the text that is read at first, with a
+        // full stop after it and the start of the text before that
+        let longWord = String(repeating: "word", count: 30) + "."
+
+        // #when the next word is finished after it, behind a long text and behind nothing
+        let afterLongText = SentenceCapitalization.capitalized("then", textBefore: String(repeating: "a b. ", count: 100) + longWord + " ")
+        let afterNothing = SentenceCapitalization.capitalized("then", textBefore: longWord + " ")
+
+        // #then both read it as the word it is and start a sentence after it
+        XCTAssertEqual([afterLongText, afterNothing], ["Then", "Then"])
+    }
+
     // MARK: - LocalSentenceProofreader
 
     func test_pronounIsCapitalized_withEitherApostrophe_butNotTheLetterOfAnAbbreviation() {

@@ -1,0 +1,20 @@
+## A numbered list with sub-items, blank lines and marks.
+Steps for the relase today:
+
+1. Check the numbers (all of them)
+2. Ask the team for thier notes
+   - who wrote it
+   - when it was writen down
+3. Send the final verison to all
+
+Done? Then close the ticket.
+=== EXPECT
+Steps for the release today:
+
+1. Check the numbers (all of them)
+2. Ask the team for their notes
+   - who wrote it
+   - when it was written down
+3. Send the final version to all
+
+Done? Then close the ticket.

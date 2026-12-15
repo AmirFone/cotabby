@@ -1,0 +1,387 @@
+# Correct sentences asked about after every word, as they are typed: nothing may be changed or
+# flagged. They use the pairs a spelling engine mixes up (too/to, then/than, its/it's, there/their,
+# where/were, means/mean, so/do) in their right places. Same format as cases.txt.
+proceed	I |
+proceed	I want |
+proceed	I want to |
+proceed	I want to come |
+proceed	I want to come too |
+proceed	I want to come too but |
+proceed	I want to come too but I |
+proceed	I want to come too but I have |
+proceed	I want to come too but I have work |
+proceed	That |
+proceed	That is |
+proceed	That is too |
+proceed	That is too much |
+proceed	That is too much for |
+proceed	That is too much for one |
+proceed	That is too much for one day |
+proceed	It |
+proceed	It is |
+proceed	It is too |
+proceed	It is too late |
+proceed	It is too late to |
+proceed	It is too late to change |
+proceed	It is too late to change it |
+proceed	It is too late to change it now |
+proceed	If |
+proceed	If it |
+proceed	If it rains |
+proceed	If it rains then |
+proceed	If it rains then we |
+proceed	If it rains then we stay |
+proceed	If it rains then we stay home |
+proceed	We |
+proceed	We ate |
+proceed	We ate and |
+proceed	We ate and then |
+proceed	We ate and then we |
+proceed	We ate and then we left |
+proceed	Back |
+proceed	Back then |
+proceed	Back then nobody |
+proceed	Back then nobody had |
+proceed	Back then nobody had a |
+proceed	Back then nobody had a phone |
+proceed	First |
+proceed	First check |
+proceed	First check the |
+proceed	First check the list |
+proceed	First check the list then |
+proceed	First check the list then send |
+proceed	First check the list then send it |
+proceed	The |
+proceed	The dog |
+proceed	The dog wagged |
+proceed	The dog wagged its |
+proceed	The dog wagged its tail |
+proceed	The plan |
+proceed	The plan has |
+proceed	The plan has its |
+proceed	The plan has its own |
+proceed	The plan has its own problems |
+proceed	Its |
+proceed	Its color |
+proceed	Its color is |
+proceed	Its color is blue |
+proceed	Its color is blue and |
+proceed	Its color is blue and its |
+proceed	Its color is blue and its size |
+proceed	Its color is blue and its size is |
+proceed	Its color is blue and its size is small |
+proceed	The team |
+proceed	The team lost |
+proceed	The team lost its |
+proceed	The team lost its best |
+proceed	The team lost its best player |
+proceed	There |
+proceed	There is |
+proceed	There is a |
+proceed	There is a cup |
+proceed	There is a cup on |
+proceed	There is a cup on the |
+proceed	There is a cup on the table |
+proceed	We put |
+proceed	We put the |
+proceed	We put the box |
+proceed	We put the box there |
+proceed	We put the box there and |
+proceed	We put the box there and left |
+proceed	Is |
+proceed	Is there |
+proceed	Is there a |
+proceed	Is there a way |
+proceed	Is there a way to |
+proceed	Is there a way to fix |
+proceed	Is there a way to fix this |
+proceed	Show |
+proceed	Show me |
+proceed	Show me where |
+proceed	Show me where it |
+proceed	Show me where it is |
+proceed	That is where |
+proceed	That is where we |
+proceed	That is where we stopped |
+proceed	I know |
+proceed	I know where |
+proceed	I know where the |
+proceed	I know where the file |
+proceed	I know where the file went |
+proceed	This |
+proceed	This means |
+proceed	This means we |
+proceed	This means we are |
+proceed	This means we are done |
+proceed	By |
+proceed	By all |
+proceed	By all means |
+proceed	By all means go |
+proceed	By all means go ahead |
+proceed	It means |
+proceed	It means a |
+proceed	It means a lot |
+proceed	It means a lot to |
+proceed	It means a lot to me |
+proceed	I was |
+proceed	I was tired |
+proceed	I was tired so |
+proceed	I was tired so I |
+proceed	I was tired so I went |
+proceed	I was tired so I went home |
+proceed	It is so |
+proceed	It is so nice |
+proceed	It is so nice to |
+proceed	It is so nice to see |
+proceed	It is so nice to see you |
+proceed	So |
+proceed	So we |
+proceed	So we tried |
+proceed	So we tried again |
+proceed	Their |
+proceed	Their house |
+proceed	Their house is |
+proceed	Their house is next |
+proceed	Their house is next to |
+proceed	Their house is next to ours |
+proceed	They |
+proceed	They sold |
+proceed	They sold their |
+proceed	They sold their car |
+proceed	They are |
+proceed	They are on |
+proceed	They are on their |
+proceed	They are on their way |
+proceed	We were |
+proceed	We were late |
+proceed	We were late and |
+proceed	We were late and they |
+proceed	We were late and they were |
+proceed	We were late and they were early |
+proceed	You |
+proceed	You were |
+proceed	You were right |
+proceed	You were right about |
+proceed	You were right about this |
+proceed	It is better |
+proceed	It is better than |
+proceed	It is better than before |
+proceed	More |
+proceed	More than |
+proceed	More than one |
+proceed	More than one person |
+proceed	More than one person asked |
+proceed	Your |
+proceed	Your idea |
+proceed	Your idea is |
+proceed	Your idea is good |
+proceed	You're |
+proceed	You're right |
+proceed	You're right about |
+proceed	You're right about that |
+proceed	I can |
+proceed	I can hear |
+proceed	I can hear it |
+proceed	I can hear it from |
+proceed	I can hear it from here |
+proceed	We need |
+proceed	We need to |
+proceed	We need to buy |
+proceed	We need to buy two |
+proceed	We need to buy two more |
+proceed	He |
+proceed	He went |
+proceed	He went by |
+proceed	He went by the |
+proceed	He went by the store |
+proceed	I knew |
+proceed	I knew the |
+proceed	I knew the new |
+proceed	I knew the new person |
+proceed	It was |
+proceed	It was quite |
+proceed	It was quite a |
+proceed	It was quite a quiet |
+proceed	It was quite a quiet day |
+proceed	The weather |
+proceed	The weather is |
+proceed	The weather is nice |
+proceed	The weather is nice whether you |
+proceed	The weather is nice whether you like |
+proceed	The weather is nice whether you like it |
+proceed	The weather is nice whether you like it or |
+proceed	The weather is nice whether you like it or not |
+proceed	I will |
+proceed	I will accept |
+proceed	I will accept all |
+proceed	I will accept all of |
+proceed	I will accept all of it |
+proceed	I will accept all of it except |
+proceed	I will accept all of it except this |
+proceed	The effect |
+proceed	The effect was |
+proceed	The effect was small |
+proceed	The effect was small but |
+proceed	The effect was small but it |
+proceed	The effect was small but it did |
+proceed	The effect was small but it did affect |
+proceed	The effect was small but it did affect us |
+proceed	Please |
+proceed	Please advise |
+proceed	Please advise me |
+proceed	Please advise me on |
+proceed	Please advise me on this |
+proceed	Please advise me on this advice |
+proceed	We passed |
+proceed	We passed the |
+proceed	We passed the house |
+proceed	We passed the house in |
+proceed	We passed the house in the |
+proceed	We passed the house in the past |
+proceed	I chose |
+proceed	I chose this |
+proceed	I chose this and |
+proceed	I chose this and you |
+proceed	I chose this and you choose |
+proceed	I chose this and you choose that |
+proceed	Do |
+proceed	Do not |
+proceed	Do not lose |
+proceed	Do not lose the |
+proceed	Do not lose the loose |
+proceed	Do not lose the loose screw |
+proceed	Which |
+proceed	Which one |
+proceed	Which one did |
+proceed	Which one did they |
+proceed	Which one did they say |
+proceed	Who |
+proceed	Who is |
+proceed	Who is this |
+proceed	Who is this for |
+proceed	Who is this for and |
+proceed	Who is this for and whose |
+proceed	Who is this for and whose is |
+proceed	Who is this for and whose is that |
+proceed	The form |
+proceed	The form came |
+proceed	The form came from |
+proceed	The form came from the |
+proceed	The form came from the office |
+proceed	The sun |
+proceed	The sun set |
+proceed	The sun set and |
+proceed	The sun set and my |
+proceed	The sun set and my son |
+proceed	The sun set and my son slept |
+proceed	She |
+proceed	She said |
+proceed	She said hi |
+proceed	She said hi and |
+proceed	She said hi and left |
+proceed	Can |
+proceed	Can you |
+proceed	Can you do |
+proceed	Can you do it |
+proceed	Can you do it or |
+proceed	Can you do it or should |
+proceed	Can you do it or should I |
+proceed	We did |
+proceed	We did it |
+proceed	We did it on |
+proceed	We did it on time |
+proceed	We did it on time and |
+proceed	We did it on time and on |
+proceed	We did it on time and on budget |
+proceed	The test |
+proceed	The test of |
+proceed	The test of the |
+proceed	The test of the app |
+proceed	The test of the app is |
+proceed	The test of the app is on |
+proceed	The test of the app is on the |
+proceed	The test of the app is on the list |
+proceed	If you |
+proceed	If you are |
+proceed	If you are in |
+proceed	If you are in be |
+proceed	If you are in be on |
+proceed	If you are in be on time |
+proceed	He has |
+proceed	He has had |
+proceed	He has had a |
+proceed	He has had a long |
+proceed	He has had a long day |
+proceed	I think |
+proceed	I think that |
+proceed	I think that that |
+proceed	I think that that is |
+proceed	I think that that is fine |
+proceed	They had |
+proceed	They had had |
+proceed	They had had enough |
+proceed	All |
+proceed	All right |
+proceed	All right let |
+proceed	All right let us |
+proceed	All right let us go |
+proceed	It may |
+proceed	It may be |
+proceed	It may be that |
+proceed	It may be that maybe |
+proceed	It may be that maybe he |
+proceed	It may be that maybe he knows |
+proceed	Every |
+proceed	Every day |
+proceed	Every day is |
+proceed	Every day is an |
+proceed	Every day is an everyday |
+proceed	Every day is an everyday thing |
+proceed	Some |
+proceed	Some time |
+proceed	Some time ago |
+proceed	Some time ago we |
+proceed	Some time ago we sometimes |
+proceed	Some time ago we sometimes met |
+proceed	Let |
+proceed	Let me |
+proceed	Let me know |
+proceed	Let me know if |
+proceed	Let me know if it |
+proceed	Let me know if it is |
+proceed	Let me know if it is a |
+proceed	Let me know if it is a lot |
+proceed	The data |
+proceed	The data is |
+proceed	The data is in |
+proceed	The data is in the |
+proceed	The data is in the table |
+proceed	We use |
+proceed	We use the |
+proceed	We use the old |
+proceed	We use the old one |
+proceed	We use the old one as |
+proceed	We use the old one as a |
+proceed	We use the old one as a base |
+proceed	The end |
+proceed	The end of |
+proceed	The end of the |
+proceed	The end of the road |
+proceed	Here |
+proceed	Here is |
+proceed	Here is the |
+proceed	Here is the link |
+proceed	Here is the link to |
+proceed	Here is the link to the |
+proceed	Here is the link to the page |
+proceed	I would |
+proceed	I would of |
+proceed	I would of course |
+proceed	I would of course help |
+proceed	I would of course help you |
+proceed	Keep |
+proceed	Keep it |
+proceed	Keep it as |
+proceed	Keep it as is |
+proceed	Keep it as is for |
+proceed	Keep it as is for now |

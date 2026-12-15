@@ -8,6 +8,7 @@
 # for about two minutes. The writer's correction history and the Low Power setting are restored.
 #   E2E_FORCE_GENERATION=1  run ghost text even in Low Power Mode (to test the model path on battery)
 #   E2E_ONLY=review         repeat only the review-card scenario
+#   E2E_ONLY=insert         a word typed in front of another with no space: the strip, the bar, a second Tab
 #   E2E_ONLY=model          the sentence model's cases only
 #   E2E_ONLY=tense          the word strip's verb forms (needs the language model and the CLI)
 #   E2E_ONLY=fieldprobe     who types into the one-line field on Tab: this build, or something else
@@ -1000,6 +1001,53 @@ toggle_cases() {
 # the form the sentence calls for. Needs the language model; each case is only required when the
 # engine (the CLI, same model) also puts that form first, so a weaker installed model reports
 # what it prefers instead of failing.
+# A word typed straight in front of another, with no space yet (`I want to g|home now`): until
+# 0.4.31 its letters were taken for the front half of a word being edited, so neither the strip
+# nor the spelling bar came. The caret is put there with Left, as a writer going back would.
+# E2E_ONLY=insert
+caret_back() { local n; for n in $(seq 1 "$1"); do press 123; done; sleep 0.6; }
+insert_cases() {
+  local got first
+  clear_doc; type_text "I want to home now"; sleep 1.0; caret_back 8
+  mark; send "$(printf 'type\t%s' "g")"; sleep 1.4
+  first=$(strip_now | awk -F ' · ' '{ print $1 }')
+  if [[ "$first" == g* ]]; then echo "PASS  insert: the strip comes for a new word in front of another ($first)"; pass=$((pass+1));
+  else echo "FAIL  insert: no strip for a new word in front of another: got [$(strip_now)]"; fail=$((fail+1)); fi
+  press 48; sleep 1.0; got=$(doc)
+  if [[ "$got" =~ ^I\ want\ to\ g[a-z\']+\ home\ now$ ]]; then echo "PASS  insert: Tab types the word and a space"; pass=$((pass+1));
+  else echo "FAIL  insert: Tab in front of a word: got [$got]"; fail=$((fail+1)); fi
+  sleep 0.6; press 48; sleep 1.0; got=$(doc)
+  if [[ "$got" =~ ^I\ want\ to\ g[a-z\']+\ [a-z\']+\ home\ now$ ]]; then echo "PASS  insert: a second Tab types the next word too"; pass=$((pass+1));
+  else echo "FAIL  insert: second Tab in front of a word: got [$got]"; fail=$((fail+1)); fi
+
+  clear_doc; type_text "I have a here"; sleep 1.0; caret_back 4
+  mark; send "$(printf 'type\t%s' "questoi")"; sleep 1.4
+  press 48; sleep 1.2
+  check "insert: a slip in front of a word is fixed with Tab and kept apart" "I have a question here" "$(doc)"
+
+  clear_doc; type_text "I want to gold"; sleep 1.0; caret_back 2
+  mark; send "$(printf 'type\t%s' "o")"; sleep 1.4
+  check "insert: a letter typed inside a word still gets no strip" "" "$(strip_now)"
+
+  # A slip typed into the middle of a messy line (brackets, a link, numbers), finished with a
+  # Space: it is fixed like one at the end, and nothing else in the line changes. Not `teh` or
+  # `becuase`: learn_cases undoes their fixes, and the app then rightly leaves both alone.
+  clear_doc; type_text "It broke (see https://example.com/a?b=2) on [day 3]."; sleep 1.0; caret_back 43
+  send "$(printf 'type\t%s' "yesterdya ")"; sleep 1.4
+  check "messy line: a slip typed in the middle is fixed and nothing else moves" \
+    "It broke yesterday (see https://example.com/a?b=2) on [day 3]." "$(doc)"
+  clear_doc; type_text "We met {v2} and (maybe) more."; sleep 1.0; caret_back 13
+  send "$(printf 'type\t%s' "thier ")"; sleep 1.4
+  check "messy line: a slip typed before brackets is fixed" "We met {v2} and their (maybe) more." "$(doc)"
+
+  clear_doc; type_text "I want to "; sleep 1.4
+  press 124; sleep 0.4
+  mark; send "$(printf 'type\t%s' "g")"; sleep 1.4
+  first=$(strip_now | awk -F ' · ' '{ print $1 }')
+  if [[ "$first" == g* ]]; then echo "PASS  arrow: a letter after the highlight moved draws a new strip ($first)"; pass=$((pass+1));
+  else echo "FAIL  arrow: the strip after Right and a letter: got [$(strip_now)]"; fail=$((fail+1)); fi
+}
+
 tense_case() { # typed text, the form expected first, the document after Tab
   local preferred; preferred=$(strip_word "$1" 1)
   if [ "$preferred" != "$2" ]; then echo "INFO  tense not checked: after [$1] this model prefers [$preferred], not [$2]"; return; fi
@@ -1175,6 +1223,11 @@ if [ "${E2E_ONLY:-}" = tornread ]; then
   echo "$pass passed, $fail failed  (log: $LOG)"; [ $fail -eq 0 ]; exit
 fi
 
+if [ "${E2E_ONLY:-}" = insert ]; then
+  insert_cases
+  echo "$pass passed, $fail failed  (log: $LOG)"; [ $fail -eq 0 ]; exit
+fi
+
 if [ "${E2E_ONLY:-}" = learn ]; then
   learn_cases
   echo "$pass passed, $fail failed  (log: $LOG)"; [ $fail -eq 0 ]; exit
@@ -1291,6 +1344,7 @@ esac
 
 learn_cases
 predict_cases
+insert_cases
 steady_cases
 # Six rounds in the full run; E2E_ONLY=busy runs twelve.
 E2E_ROUNDS="${E2E_ROUNDS:-6}" E2E_SLOW_MS="${E2E_SLOW_MS:-30}" busy_cases

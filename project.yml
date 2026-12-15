@@ -224,6 +224,7 @@ targets:
       - Cotabby/Support/Spelling/SentenceModelCorrection.swift
       - Cotabby/Support/Spelling/TrainingExamples.swift
       - Cotabby/Support/Prediction/StripUseTracker.swift
+      - Cotabby/Support/Prediction/TextFromKeys.swift
       - Cotabby/Services/Spelling/CorrectionJournal.swift
       - Cotabby/Services/Spelling/TechnicalVocabulary.swift
     dependencies:

@@ -64,7 +64,25 @@ nonisolated enum SentenceCapitalization {
         word.contains { "-./_".contains($0) || $0.isNumber }
     }
 
+    /// How much of the end of the text `isSentenceStart` reads: the spaces, quotes and brackets
+    /// in front of the word, the mark before them and the token that mark ends. It runs at every
+    /// finished lowercase word, and reading the whole field cost 3.5 ms at the end of a long
+    /// document, where the answer is always in the last few dozen characters.
+    private static let endOfTextWindow = 64
+
     static func isSentenceStart(_ textBefore: String) -> Bool {
+        let window = textBefore.suffix(endOfTextWindow)
+        // The window is enough once the token before the closing marks starts inside it (a space
+        // or a line break comes before it). Otherwise (a run of marks or one long token) the
+        // whole text is read, as it always was.
+        let beforeClosingMarks = window.reversed().drop { " \t(“‘\"'”’)]".contains($0) }
+        guard window.startIndex == textBefore.startIndex || beforeClosingMarks.contains(where: \.isWhitespace) else {
+            return endsASentence(textBefore[...])
+        }
+        return endsASentence(window)
+    }
+
+    private static func endsASentence(_ textBefore: Substring) -> Bool {
         // An opening bracket right in front of the word is looked past like a space: `Done. (teh`
         // starts a sentence as much as `Done. teh` does.
         // An opening curly quote likewise. (The straight one is taken off below, where it is
@@ -94,6 +112,11 @@ nonisolated enum SentenceCapitalization {
         let lastToken = tail.split(whereSeparator: \.isWhitespace).last.map { $0.lowercased() } ?? ""
         let word = lastToken.drop { !$0.isLetter && !$0.isNumber }
         if abbreviations.contains(String(word)) { return false }
+        // A number before the full stop ends a sentence (`It costs 5.`) or numbers a list item
+        // (`1. `), and the word after it starts one either way, as the strip reads it. The rule
+        // for initials below counts letters, and a number has none.
+        let number = word.dropLast()
+        if number.first?.isNumber == true, number.allSatisfy({ $0.isNumber || $0 == "." }) { return true }
         // Initials and dotted acronyms: `J.`, `U.S.`
         let letters = word.filter(\.isLetter)
         return letters.count > 1 && !word.dropLast().contains(".")

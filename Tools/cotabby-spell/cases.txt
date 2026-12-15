@@ -159,7 +159,10 @@ auto:The	(teh) |
 auto:the	see (teh) |
 auto:the	Choose tea (vs. teh |
 auto:Don't	Done. (Dont |
-proceed	it is called "adress |
+# The first word of an open quotation may be quoted for its spelling: offered, never changed.
+bar:address	it is called "adress |
+proceed	it is called "adress" |
+bar:receive	she said “recieve |
 
 ## Contractions and apostrophes
 auto:Don't	don't |

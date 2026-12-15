@@ -850,6 +850,73 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertFalse(harness.controller.isBehindTheKeys("I saw the "))
     }
 
+    func test_fixWhoseCheckOutlivesItsTime_isGivenUpEvenWhileReadsShowTheWordBeforeIt() {
+        // #given `teh ` fixed to `the ` from the keys, and a field that goes on showing `teh `
+        let harness = makeHarness(precedingText: "I saw ")
+        harness.note("I saw ")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        for character in "teh " { _ = harness.controller.observe(Self.typed(String(character), keyCode: character == " " ? 49 : 0)) }
+        harness.controller.noteFixTyped("the ", replacing: "teh ", after: "I saw ")
+        RunLoop.main.run(until: Date().addingTimeInterval(3.1))
+
+        // #when another read shows the word from before the fix
+        harness.focus.setPrecedingText("I saw teh ")
+        harness.note("I saw teh ")
+
+        // #then the check is over: an open one kept the keys from catching up with the field
+        XCTAssertEqual(notes.filter { $0.kind == "edit" }.map(\.how), ["unverified"])
+    }
+
+    func test_barPickTheAppNeverApplied_isNoticedAndTheKeysGoBackToTheField() {
+        // #given the bar typed `the ` over `teh ` and the field still shows `teh ` well after
+        let harness = makeHarness(precedingText: "I saw teh ")
+        harness.note("I saw teh ")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        let edit = PickLeftover.Pick(stem: "I saw ", prefix: "teh ", typed: "the ")
+        harness.controller.notePickTyped(expectedText: "I saw the ", addedSpace: false, edit: edit)
+        RunLoop.main.run(until: Date().addingTimeInterval(1.3))
+
+        // #when the field is read
+        harness.note("I saw teh ")
+
+        // #then the pick is recorded as not landed, and the keys follow the field again
+        XCTAssertEqual(notes.filter { $0.kind == "edit" }.map(\.how), ["notLanded"])
+    }
+
+    func test_barPickTheAppNeverApplied_leavesTheKeysOnTheFieldsText() {
+        // #given the same bar pick, never applied
+        let harness = makeHarness(precedingText: "I saw teh ")
+        harness.note("I saw teh ")
+        let edit = PickLeftover.Pick(stem: "I saw ", prefix: "teh ", typed: "the ")
+        harness.controller.notePickTyped(expectedText: "I saw the ", addedSpace: false, edit: edit)
+        RunLoop.main.run(until: Date().addingTimeInterval(1.3))
+
+        // #when the field is read
+        harness.note("I saw teh ")
+
+        // #then the next strip and pick start from what the field holds, not from the fix
+        XCTAssertEqual(harness.controller.textAfterKeys(typing: ""), "I saw teh ")
+    }
+
+    func test_barPickThatLanded_isRecordedAsLanded() {
+        // #given the bar typed `the ` over `teh `
+        let harness = makeHarness(precedingText: "I saw teh ")
+        harness.note("I saw teh ")
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        let edit = PickLeftover.Pick(stem: "I saw ", prefix: "teh ", typed: "the ")
+        harness.controller.notePickTyped(expectedText: "I saw the ", addedSpace: false, edit: edit)
+
+        // #when the field shows it
+        harness.focus.setPrecedingText("I saw the ")
+        harness.note("I saw the ")
+
+        // #then the record says it landed
+        XCTAssertEqual(notes.filter { $0.kind == "edit" }.map(\.how), ["landed"])
+    }
+
     func test_afterAFixIsNoted_theNextWordsStripIsDrawnAtOnce() {
         // #given `ot ` typed after `I want ` and fixed to `to ` from the keys
         let harness = makeHarness(precedingText: "I want ")
@@ -1504,6 +1571,55 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.inserter.insertedChunks, ["be "])
     }
 
+    func test_letterTypedAfterTheHighlightMoved_letsTheNextStripReplaceTheArrowedOne() {
+        // #given the highlight moved to `be`, and a model still working on the next text
+        var isReady = false
+        let harness = makeHarness(precedingText: "I want to ", isLanguageModelPending: { $0.hasSuffix("g") && !isReady })
+        harness.note("I want to ")
+        XCTAssertTrue(harness.controller.observe(Self.key(124)))
+
+        // #when a letter goes on to the app, and the model's answer for it arrives
+        _ = harness.controller.observe(Self.typed("g"))
+        isReady = true
+        harness.controller.redrawWithLanguageModel()
+
+        // #then the strip is for `g`, not the arrowed one for `I want to ` (with `be` on it):
+        // typing on gave the arrowed word up
+        XCTAssertFalse(harness.panel.words.contains("be"), "strip shows \(harness.panel.words)")
+    }
+
+    func test_wordFinishedWithNoStrip_isNotedWithTheReason() {
+        // #given every word taken off the strip, so nothing can be offered and no strip is drawn
+        let harness = makeHarness(precedingText: "I want to ", isNeverSuggested: { _ in true })
+        var notes: [TrainingNote] = []
+        harness.controller.onNote = { notes.append($0) }
+        harness.note("I want to ")
+        harness.note("I want to g")
+
+        // #when the word is finished
+        harness.note("I want to go ")
+
+        // #then the record says a word went without a strip, and why, with no text
+        XCTAssertEqual(notes.filter { $0.kind == "noStrip" }.map(\.how), ["nothing to predict for this text"])
+    }
+
+    func test_wordTakenOffTheStrip_isNotTypedByTheNextTab() {
+        // #given a strip that leads with `go`, which the writer then says never to offer
+        var neverOffered: Set<String> = []
+        let harness = makeHarness(precedingText: "I want to ", isNeverSuggested: { neverOffered.contains($0) })
+        harness.note("I want to ")
+        XCTAssertEqual(harness.panel.words.first, "go")
+        neverOffered.insert("go")
+
+        // #when the strip hears of it, and Tab is pressed
+        harness.controller.redrawAfterWordListChange()
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the next word is typed, not the one taken off
+        XCTAssertNotEqual(harness.inserter.insertedChunks.first, "go ")
+    }
+
     func test_leftArrow_stepsBackOnlyAfterRightMovedTheHighlight() {
         let harness = makeHarness(precedingText: "I want to ")
         harness.note("I want to ")
@@ -1971,6 +2087,104 @@ final class WordPredictionControllerTests: XCTestCase {
         harness.note("I want to g")
 
         // #then no strip: a pick would cut the word in two
+        XCTAssertTrue(harness.panel.isHidden)
+    }
+
+    /// Types `letters` one key at a time at a caret that has `after` behind it, as the app
+    /// shows it: the text before the caret grows, the text after it stays.
+    func type(_ letters: String, after before: String, inFrontOf after: String, into harness: Harness) {
+        var text = before
+        for letter in letters {
+            _ = harness.controller.observe(Self.typed(String(letter)))
+            text.append(letter)
+            harness.focus.setPrecedingText(text)
+            harness.focus.setTrailingText(after)
+            harness.note(text)
+        }
+        flushMainQueue()
+    }
+
+    func test_newWordTypedInFrontOfAnotherWord_showsTheStrip() {
+        // #given the caret between `I want to ` and `home now`, put there by a click
+        let harness = makeHarness(precedingText: "I want to ", trailingText: "home now")
+        harness.note("I want to ")
+        harness.controller.notePointerDown()
+
+        // #when a new word is typed against the next one: `I want to g|home now`
+        type("g", after: "I want to ", inFrontOf: "home now", into: harness)
+
+        // #then the strip offers words for it: every letter before the caret was typed here
+        XCTAssertFalse(harness.panel.isHidden)
+    }
+
+    func test_pickInFrontOfAnotherWord_typesTheWordAndASpace() {
+        // #given a new word typed in front of `home`
+        let harness = makeHarness(precedingText: "I want to ", trailingText: "home now")
+        harness.note("I want to ")
+        harness.controller.notePointerDown()
+        type("g", after: "I want to ", inFrontOf: "home now", into: harness)
+        XCTAssertEqual(harness.panel.words.first, "go")
+
+        // #when Tab is pressed
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the word is finished and kept apart from `home` by a space: `I want to go home now`
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o "])
+    }
+
+    func test_secondPickInFrontOfAnotherWord_typesItsWordToo() {
+        // #given `go ` picked in front of `home now`, and the field showing it
+        let harness = makeHarness(precedingText: "I want to ", trailingText: "home now")
+        harness.note("I want to ")
+        harness.controller.notePointerDown()
+        type("g", after: "I want to ", inFrontOf: "home now", into: harness)
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        harness.focus.setPrecedingText("I want to go ")
+        harness.focus.setTrailingText("home now")
+        harness.note("I want to go ")
+        let next = harness.panel.words.first ?? ""
+
+        // #when Tab is pressed again
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the next word goes in front of `home` as well, with its space
+        XCTAssertEqual(harness.inserter.insertedChunks, ["o ", next + " "])
+    }
+
+    func test_newWordTypedInFrontOfAnotherWord_isTheSpellingSidesNewWordToo() {
+        // #given `wrdo` typed after a click in front of `name`
+        let harness = makeHarness(precedingText: "my ", trailingText: "name is here")
+        harness.note("my ")
+        harness.controller.notePointerDown()
+        type("wrdo", after: "my ", inFrontOf: "name is here", into: harness)
+
+        // #then the spelling side is told it is a new word, not the front of one
+        XCTAssertTrue(harness.controller.isNewWordTyped(before: "my wrdo"))
+    }
+
+    func test_lettersInFrontOfTheCaretAfterAClickIntoAWord_areNotANewWord() {
+        // #given a click into `brox|wn` and nothing typed since
+        let harness = makeHarness(precedingText: "the brox", trailingText: "wn fox")
+        harness.note("the brox")
+        harness.controller.notePointerDown()
+
+        // #then the letters before the caret are part of a word being edited
+        XCTAssertFalse(harness.controller.isNewWordTyped(before: "the brox"))
+    }
+
+    func test_letterTypedInsideAWordAfterAClick_stillShowsNoStrip() {
+        // #given a click into a word: `I want to g|old`
+        let harness = makeHarness(precedingText: "I want to g", trailingText: "old")
+        harness.note("I want to g")
+        harness.controller.notePointerDown()
+
+        // #when a letter is typed there: `I want to go|old`
+        type("o", after: "I want to g", inFrontOf: "old", into: harness)
+
+        // #then no strip: `go` was not all typed here, so this is an edit inside a word
         XCTAssertTrue(harness.panel.isHidden)
     }
 
@@ -2754,7 +2968,8 @@ final class WordPredictionControllerTests: XCTestCase {
         idle: InlinePanelIdleTimer? = nil,
         dictionary: Set<String> = [],
         pickFollow: TimeInterval = 5,
-        learnDelay: TimeInterval = 0
+        learnDelay: TimeInterval = 0,
+        isNeverSuggested: @escaping (String) -> Bool = { _ in false }
     ) -> Harness {
         let model = NextWordModelFixture.make([
             "": (100, [("the", 30), ("to", 20)]),
@@ -2769,6 +2984,8 @@ final class WordPredictionControllerTests: XCTestCase {
             languageModel: languageModel
         )
         sources.generalCount = { dictionary.contains($0) ? 1 : 0 }
+        sources.isKnownWord = { dictionary.contains($0) }
+        sources.isNeverSuggested = isNeverSuggested
         let panel = RecordingStripPanel()
         let focus = StripFocus(precedingText: precedingText, trailingText: trailingText)
         let inserter = RigInserter()
@@ -2974,6 +3191,22 @@ final class WordPredictionControllerTests: XCTestCase {
         _ = harness.controller.observe(Self.typed("a"))
 
         // #then the strip is drawn, from the keys
+        XCTAssertFalse(harness.panel.isHidden)
+    }
+
+    func test_afterASend_inAnAppAlwaysAKeyLate_theNextMessageHasAStrip() {
+        // #given a field never seen empty and a message sent from it
+        let harness = makeHarness(precedingText: "I want to go", dictionary: ["wave"])
+        harness.note("I want to go")
+        _ = harness.controller.observe(Self.key(36))
+        _ = harness.controller.observe(Self.typed("w"))
+
+        // #when the app shows the empty field only after the first letter, and nobody asks for
+        // more: the spelling side waits for a read that has caught up
+        harness.focus.publish(precedingText: "", focusChangeSequence: 1, sameElement: true)
+        _ = harness.controller.observe(Self.typed("a"))
+
+        // #then the second letter has its strip
         XCTAssertFalse(harness.panel.isHidden)
     }
 

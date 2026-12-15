@@ -46,6 +46,10 @@ enum TypoGate {
         var autoApplyMinimumConfidence: Double?
         /// Mid-word lists wait for enough letters to mean something.
         var midWordMinimumLength = 3
+        /// The letters before the caret are a new word the writer is typing in front of another
+        /// (`my wrdo|name`), not the front half of a word being edited (`brox|wn`). The word
+        /// strip knows which, from the keys (`WordPredictionPresenting.isNewWordTyped`).
+        var newWordInFrontOfText = false
 
         static let baseAutoApplyMinimumScore = 1.12
         /// Also read by `TypoGateInputs.secondOpinion`: where the gate would show a list, the

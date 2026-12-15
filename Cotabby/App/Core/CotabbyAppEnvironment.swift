@@ -366,7 +366,6 @@ final class CotabbyAppEnvironment {
         // Built here, with the other things learned from the writer and before the settings
         // coordinator, so the button that forgets what was learned can reach it too.
         let personalCorrectionMemory = PersonalCorrectionMemory()
-        personalCorrectionMemory.onCorrected = { [weak personalVocabulary] in personalVocabulary?.unlearn($0) }
         let correctionJournal = CorrectionJournal()
         // The writer's word list, named to the word model before everything it reads. A word they
         // keep correcting is offered for it; the offer needs the caret's screen, read when it comes.
@@ -628,12 +627,22 @@ final class CotabbyAppEnvironment {
         // The strip's panel is the one list with a right-click menu on its words.
         let wordStripPanel = CandidateListPanelController()
         let wordListLearner = WordListLearner(
-            recentWords: recentWords, myWords: myWords, offer: myWordsOffer,
-            coordinator: suggestionCoordinator, memory: personalCorrectionMemory
+            recentWords: recentWords, myWords: myWords, offer: myWordsOffer, memory: personalCorrectionMemory,
+            spelling: .init(
+                isDictionaryWord: { symSpellCorrector.isLoaded() ? symSpellCorrector.isDictionaryWord($0) : nil },
+                isTypo: { spellChecker.isTypo($0, language: SpellingDictionaryLanguage.english.rawValue) }
+            )
         )
         wordListLearner.caretRect = { [weak focusModel] in focusModel?.snapshot.context?.caretRect }
+        // A word corrected into another (a bar pick, a fix kept, a word retyped) was a slip: what
+        // was learned as the writer's own forgets it, and so does the recent list, where Tab
+        // would otherwise offer it back as the word. Set here, once the learner exists.
+        personalCorrectionMemory.onCorrected = { [weak personalVocabulary] typo in
+            personalVocabulary?.unlearn(typo)
+            wordListLearner.corrected(typo)
+        }
         wordStripPanel.onWordMenu = { wordListLearner.menuChoice($1, for: $0) }
-        let stripSources = WordPredictionController.makeSources(
+        var sources = WordPredictionController.makeSources(
             model: nextWordModel,
             symSpellCorrector: symSpellCorrector,
             phrases: personalPhraseModel,
@@ -643,6 +652,12 @@ final class CotabbyAppEnvironment {
             myWords: myWords,
             recentWords: recentWords
         )
+        // The recent list's other two answers for the strip: how a recent word is written, and
+        // which recent words are dictionary words (`NextWordPredictor.withRecentWordFirst`).
+        // They belong beside `recentWords` in `makeSources`, and can move there with its next change.
+        sources?.recentDisplay = { recentWords.display(of: $0) }
+        sources?.isDictionaryWord = { symSpellCorrector.isDictionaryWord($0) }
+        let stripSources = sources
         let wordPredictionController = WordPredictionController(
             panel: wordStripPanel,
             focusModel: focusModel,
@@ -687,11 +702,22 @@ final class CotabbyAppEnvironment {
             trainingLog.note(note)
         }
         wordPredictionController.onNote = { trainingLog.note($0) }
+        // Set again here, now the strip exists: a word taken off it with Don't Suggest used to
+        // stay on screen, and the next Tab typed it. Which choice was made goes to the record
+        // (never the word), so a week says how often the strip offered something unwanted.
+        wordStripPanel.onWordMenu = { [weak wordPredictionController] word, choice in
+            wordListLearner.menuChoice(choice, for: word)
+            trainingLog.note(TrainingNote(kind: "myWords", how: choice == .neverSuggest ? "neverSuggest" : "alwaysSuggest"))
+            wordPredictionController?.redrawAfterWordListChange()
+        }
         wordPredictionController.isComposingIME = { [weak keyboardInputSourceMonitor] in
             keyboardInputSourceMonitor?.isComposingIMEActive == true
         }
         trainingLog.currentApp = { [weak focusModel] in focusModel?.snapshot.bundleIdentifier }
-        suggestionCoordinator.onSpellingDecision = { trainingLog.noteDecision($0) }
+        suggestionCoordinator.onSpellingDecision = { decision in
+            trainingLog.noteDecision(decision)
+            wordListLearner.spellingDecided(decision)
+        }
         suggestionCoordinator.onTrainingNote = { trainingLog.note($0) }
         inputMonitor.onTapDisabled = { [weak suggestionCoordinator, weak wordPredictionController] how, tap in
             suggestionCoordinator?.noteTapSwitchedOff(how, tap: tap)
@@ -747,8 +773,11 @@ final class CotabbyAppEnvironment {
             suggestionCoordinator?.feedWordStripAfterHeldKey()
         }
         suggestionCoordinator.wordPredictionPresenter = wordPredictionController
-        candidateListController.onPickTyped = { [weak wordPredictionController] expected, addedSpace in
-            wordPredictionController?.notePickTyped(expectedText: expected, addedSpace: addedSpace)
+        candidateListController.onPickTyped = { [weak wordPredictionController] expected, addedSpace, edit in
+            wordPredictionController?.notePickTyped(expectedText: expected, addedSpace: addedSpace, edit: edit)
+        }
+        candidateListController.isNewWordTyped = { [weak wordPredictionController] text in
+            wordPredictionController?.isNewWordTyped(before: text) ?? false
         }
         candidateListController.isBehindTheKeys = { [weak wordPredictionController] read in
             wordPredictionController?.isBehindTheKeys(read) ?? false

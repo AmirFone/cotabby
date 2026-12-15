@@ -1,0 +1,4 @@
+## The caret moved with the arrow keys, then words typed in the middle.
+The report is ready for review.⟦left 8⟧ the final⟦end⟧ Please read it.⟦left 8⟧again ⟦end⟧ Thank you.
+=== EXPECT
+The report is ready for the final review. Please again read it. Thank you.

@@ -216,6 +216,32 @@ final class FocusSnapshotResolverLiveTests: XCTestCase {
         XCTAssertEqual(snapshot.capability, .unsupported(FocusSnapshotResolver.tornReadReason))
     }
 
+    func test_resolveSnapshot_nonASCIIFieldTextArrivesAsNativeStrings() throws {
+        // #given a field whose text Accessibility serves as UTF-16 (a bullet and an emoji)
+        let elements = try requireElements()
+        let before = "\u{2022} first point about the plan \u{1F600} and "
+        let after = "the second point that follows it"
+        Self.textView?.string = before + after
+        Self.textView?.setSelectedRange(NSRange(location: (before as NSString).length, length: 0))
+        defer {
+            Self.textView?.string = Self.bodyText
+            Self.textView?.setSelectedRange(NSRange(location: 8, length: 0))
+        }
+
+        // #when
+        let context = resolver.resolveSnapshot(
+            focusedElement: elements.text,
+            application: NSRunningApplication.current
+        ).context
+
+        // #then the text is the same and is Swift's own storage, not a wrapper over the CF reply
+        XCTAssertEqual(context?.precedingText, before)
+        XCTAssertEqual(context?.trailingText, after)
+        for text in [context?.precedingText, context?.trailingText].compactMap({ $0 }) {
+            XCTAssertTrue(NSStringFromClass(type(of: text as NSString as AnyObject)).hasPrefix("Swift."), text)
+        }
+    }
+
     func test_resolveSnapshot_caretWindowBoundsLargeDocuments() throws {
         let elements = try requireElements()
         let hugePrefix = String(repeating: "a", count: 6_000)

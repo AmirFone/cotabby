@@ -101,7 +101,16 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
     /// Space (the usual case) types none, so the strip's record still held the slip while the
     /// field held the fix: the next word was not checked from the keys, and a letter typed
     /// before the next read was dropped from the record when that read settled it.
-    var onPickTyped: ((_ expectedText: String, _ addedSpace: Bool) -> Void)?
+    ///
+    /// `edit`: what the pick deleted and typed, when it replaced letters, so the strip can check
+    /// that it landed like its own picks and the automatic fixes. Unchecked, a pick the app never
+    /// applied left the strip's record on the fix while the field still held the slip, and a
+    /// Tab on the next strip then typed only a space after the slip.
+    var onPickTyped: ((_ expectedText: String, _ addedSpace: Bool, _ edit: PickLeftover.Pick?) -> Void)?
+    /// Whether the word before the caret is a new one typed in front of other text (`my wrdo|name`),
+    /// from the strip's count of keys (`WordPredictionPresenting.isNewWordTyped`). A pick there
+    /// ends in a space, so the two words do not run together. Default: never.
+    var isNewWordTyped: (_ precedingText: String) -> Bool = { _ in false }
     /// Whether a read of the field lacks keys the writer has typed since (the strip's view,
     /// `WordPredictionController.isBehindTheKeys`). Default: every read is current.
     var isBehindTheKeys: (_ read: String) -> Bool = { _ in false }
@@ -295,11 +304,11 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
         }
         switch event.keyCode {
         case KeyCode.up:
-            moveSelection(by: -1, count: offer.candidates.count)
+            moveSelection(by: -1, in: offer)
             record(consume: true, for: event)
             return true
         case KeyCode.down:
-            moveSelection(by: 1, count: offer.candidates.count)
+            moveSelection(by: 1, in: offer)
             record(consume: true, for: event)
             return true
         case KeyCode.returnKey, KeyCode.keypadEnter:
@@ -348,7 +357,7 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
             teardown()
             return false
         }
-        moveSelection(by: event.keyCode == KeyCode.left ? -1 : 1, count: offer.candidates.count)
+        moveSelection(by: event.keyCode == KeyCode.left ? -1 : 1, in: offer)
         record(consume: true, for: event)
         return true
     }
@@ -399,9 +408,15 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
         if lastClaimMovedTheHighlight, case .showing = phase { teardown() }
     }
 
-    private func moveSelection(by delta: Int, count: Int) {
+    /// The list of alternates goes round. The spelling bar stops at its ends: its first slot is the
+    /// word as typed, reached with Up or Left, and a second press out of caution went round to the
+    /// last fix, which Tab then typed over a word the writer had just chosen to keep.
+    private func moveSelection(by delta: Int, in offer: CandidateOffer) {
+        let count = offer.candidates.count
         guard count > 0 else { return }
-        selectedIndex = (selectedIndex + delta + count) % count
+        selectedIndex = offer.isSpellingBar
+            ? min(max(selectedIndex + delta, 0), count - 1)
+            : (selectedIndex + delta + count) % count
         hasNavigated = true
         panel.setSelectedIndex(selectedIndex)
     }
@@ -523,7 +538,8 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
             // writer would otherwise have to add. Not when the plan already ends in the space the
             // writer typed (which may be a non-breaking one), and not in front of text that is
             // already there.
-            let addsSpace = plan.replacementText.last?.isWhitespace != true && nothingFollowsTheCaret
+            let addsSpace = plan.replacementText.last?.isWhitespace != true
+                && spaceIsNeededAfterPick(precedingText)
             let text = addsSpace ? plan.replacementText + " " : plan.replacementText
             // Refused, most often because an edit of Cotabby's own from a moment ago is still
             // landing. The key that picked is gone from the app either way, so the pick is
@@ -535,7 +551,9 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
             }
             // The planner only plans runs that take one Backspace per character, so dropping
             // that many characters gives the text the keys leave behind.
-            onPickTyped?(String(precedingText.dropLast(plan.backspaceCount)) + text, addsSpace)
+            let stem = String(precedingText.dropLast(plan.backspaceCount))
+            let edit = PickLeftover.Pick(stem: stem, prefix: String(precedingText.suffix(plan.backspaceCount)), typed: text)
+            onPickTyped?(stem + text, addsSpace, edit)
             correctionMemory.recordAccepted(typo: typo, replacement: choice)
             qualityMetricsStore.recordCorrectionAccepted(fromList: true)
             journal?.record(.picked, typed: typo, final: choice, before: Self.textBefore(typo, in: precedingText))
@@ -561,10 +579,10 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
             .keptAsTyped, typed: typo, final: typo,
             offered: offer.candidates.first { $0 != typo }, before: Self.textBefore(typo, in: precedingText)
         )
-        if precedingText.hasSuffix(typo), nothingFollowsTheCaret, inserter.insert(" ") {
+        if precedingText.hasSuffix(typo), spaceIsNeededAfterPick(precedingText), inserter.insert(" ") {
             // Like the space a pick types: the Space the writer presses next out of habit is
             // then not a second one.
-            onPickTyped?(precedingText + " ", true)
+            onPickTyped?(precedingText + " ", true, nil)
         }
         focusModel.refreshNow()
         onCommitted?()
@@ -572,6 +590,16 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
 
     /// Whether a pick may type a space after its word (see `CaretLinePosition.nothingFollowsOnLine`).
     /// Read from the same snapshot the pick plans against, so the word and what follows it agree.
+    /// Whether a picked or kept word needs a space typed after it: at the end of its line, or as
+    /// a new word typed straight in front of another (`my wrdo|name`). Not before a space,
+    /// punctuation or a closing mark that is already there (`meet tomorrow.`, `meet tomorrow at`):
+    /// a space there reads `tomorrow .` or doubles the one that follows.
+    private func spaceIsNeededAfterPick(_ precedingText: String) -> Bool {
+        if nothingFollowsTheCaret { return true }
+        guard let next = focusModel.snapshot.context?.trailingText.first, next.isLetter || next.isNumber else { return false }
+        return isNewWordTyped(precedingText)
+    }
+
     private var nothingFollowsTheCaret: Bool {
         CaretLinePosition.nothingFollowsOnLine(trailingText: focusModel.snapshot.context?.trailingText ?? "")
     }

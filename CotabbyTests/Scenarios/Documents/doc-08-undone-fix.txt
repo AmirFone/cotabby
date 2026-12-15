@@ -1,0 +1,4 @@
+## A fix taken back by the writer stays taken back, and the next slip is still fixed.
+The word teh ⟦delete 4⟧teh is a common slip, and this is how it looks. I beleive that is all.
+=== EXPECT
+The word teh is a common slip, and this is how it looks. I believe that is all.

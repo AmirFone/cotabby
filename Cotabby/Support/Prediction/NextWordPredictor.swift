@@ -77,9 +77,18 @@ nonisolated enum NextWordPredictor {
         /// Whether the writer put a word on their own list (`MyWords`), in any case: such a word,
         /// typed in full, is offered back like a dictionary word.
         var isListedWord: (String) -> Bool = { _ in false }
-        /// The newest of the writer's recent words that starts with the typed letters
-        /// (`RecentWords.newest(startingWith:)`), nil when none does or too few letters are typed.
-        var recentWord: (_ prefix: String) -> String? = { _ in nil }
+        /// The writer's recent words that start with the typed letters, newest first
+        /// (`RecentWords.matches(startingWith:)`), empty when none does or too few letters are
+        /// typed. All of them, not just the newest: a dictionary word typed just now that the
+        /// model did not rank is passed over, and the term typed before it is still offered.
+        var recentWords: (_ prefix: String) -> [String] = { _ in [] }
+        /// How the writer wrote a recent word with capitals inside it (`RecentWords.display(of:)`:
+        /// `getperson` → `GetPerson`), so the strip offers it that way and not as `Getperson`.
+        var recentDisplay: (String) -> String? = { _ in nil }
+        /// Whether a word is in the spelling dictionary (`SymSpellCorrector.isDictionaryWord`).
+        /// Not `isKnownWord`, which also holds the bundled software terms: a term is what a recent
+        /// word is for, and `withRecentWordFirst` must treat it as one.
+        var isDictionaryWord: (String) -> Bool = { _ in false }
         /// Whether a word is one of the most common English words (`RecentWords.commonWordCount`):
         /// such a word keeps the Tab slot against a recent word.
         var isCommonWord: (String) -> Bool = { _ in false }
@@ -197,7 +206,7 @@ nonisolated enum NextWordPredictor {
                 prefix: prefix, written: written, sources: sources
             )
             return prediction(words, parsed: parsed, textBefore: textBefore, usualCapitals: sources.usualCapitals) {
-                languageModel.display(of: $0) ?? sources.usualCapitals($0)
+                languageModel.display(of: $0) ?? sources.recentDisplay($0) ?? sources.usualCapitals($0)
             }
         }
         // Without the language model: order by expected keys saved, not raw likelihood. A pick
@@ -238,7 +247,7 @@ nonisolated enum NextWordPredictor {
         let preferred = inPreferredSpelling(words, withheld: withheld, written: written, sources: sources)
         return prediction(
             withRecentWordFirst(preferred, prefix: prefix, written: written, sources: sources), parsed: parsed, textBefore: textBefore,
-            usualCapitals: sources.usualCapitals, display: sources.usualCapitals
+            usualCapitals: sources.usualCapitals, display: { sources.recentDisplay($0) ?? sources.usualCapitals($0) }
         )
     }
 
@@ -277,7 +286,17 @@ nonisolated enum NextWordPredictor {
     ///
     /// After both orderings, not inside them: the model and the long-term counts say what is
     /// likely in English and for this writer over months; the recent words say what this text is
-    /// about. On the writer's own record this saved about 2% of keys (`RecentWords`).
+    /// about.
+    ///
+    /// A dictionary word comes forward only from inside the strip: the model or the table must
+    /// already have ranked it among the words passed in. Recency alone, at three letters, is a
+    /// weak sign among the many English words that share them: on the writer's 0.4.30 record the
+    /// rule put the wrong word in the slot about twice as often as the right one (`financial`
+    /// over `fine`), nearly all of them dictionary words the model had not ranked. Replayed over
+    /// three days of strips, this gate saved more keys than promoting every recent word (+0.05%
+    /// to +0.10% against -0.06% to +0.05%) and hurt a third as many words. A word the
+    /// dictionary lacks (a term, a name, a username) still comes forward from outside the list:
+    /// the model often cannot rank it at all, and that rescue is what the list exists for.
     ///
     /// Two words keep the slot. One of the most common English words: `the` after `th` is the
     /// model at its surest, and pushing it out cost more than every other case gained. And
@@ -290,8 +309,11 @@ nonisolated enum NextWordPredictor {
     /// offered them.
     static func withRecentWordFirst(_ ranked: [String], prefix: String, written: String?, sources: Sources) -> [String] {
         let words = ranked.filter { !sources.isNeverSuggested($0.lowercased()) }
-        guard let recent = sources.recentWord(prefix), recent != written, !UnofferedWords.contains(recent),
-              !sources.isNeverSuggested(recent) else { return words }
+        let offerable = sources.recentWords(prefix).first { recent in
+            recent != written && !UnofferedWords.contains(recent) && !sources.isNeverSuggested(recent)
+                && (!sources.isDictionaryWord(recent) || words.contains { $0.lowercased() == recent })
+        }
+        guard let recent = offerable else { return words }
         if let lead = words.first?.lowercased() {
             guard lead != recent, !sources.isCommonWord(lead), !isAnotherForm(lead, recent) else { return words }
         }
@@ -299,9 +321,12 @@ nonisolated enum NextWordPredictor {
     }
 
     /// Endings a word takes for its other forms. Two words that differ only in these, after at
-    /// least three shared letters, are taken as forms of one word.
+    /// least three shared letters, are taken as forms of one word. `ying` sits with `y`, `ied`
+    /// and `ies` for the verbs that end in `y`: without it `studied` and `studying` (stem `stud`)
+    /// were two words, and a recent `studied` took the slot from the model's `studying`.
     private static let formEndings: Set<Substring> = [
-        "", "s", "es", "ed", "d", "ing", "e", "er", "ers", "est", "ly", "ion", "ions", "y", "ied", "ies", "ment", "ments", "ness"
+        "", "s", "es", "ed", "d", "ing", "e", "er", "ers", "est", "ly", "ion", "ions", "y", "ied", "ies", "ying",
+        "ment", "ments", "ness"
     ]
 
     /// Whether `first` and `second` are forms of one word: one is the other with an ending
@@ -313,8 +338,22 @@ nonisolated enum NextWordPredictor {
     /// wider check saves as many keys and puts the wrong word first less often (24 to 23 and
     /// 63 to 57 words on two weeks). `invite` and `inventory` share only `inv` and their
     /// endings are no endings, so the recent word still takes the slot there.
+    ///
+    /// A word that merely starts with the other is not a form of it either: what is left must be
+    /// an ending, after a doubled last letter (`plan`, `planned`) or a final `e` the ending
+    /// shares (`make`, `maker`). Any start used to count, so `invent` kept the slot from a
+    /// recent `inventory` the model had ranked second: two words, and the topic's one belongs
+    /// in front. Replayed on 10 days of the writer's record, the narrower rule put the recent
+    /// word first 887 more times, and it was the word they went on to finish 673 times against
+    /// 97 for the model's. (The tuned figures above were measured with any start counting.)
     static func isAnotherForm(_ first: String, _ second: String) -> Bool {
-        if first.hasPrefix(second) || second.hasPrefix(first) { return true }
+        let (shorter, longer) = first.count <= second.count ? (first, second) : (second, first)
+        if longer.hasPrefix(shorter) {
+            let rest = longer.dropFirst(shorter.count)
+            return formEndings.contains(rest)
+                || shorter.last == "e" && formEndings.contains(Substring("e" + rest))
+                || rest.first == shorter.last && formEndings.contains(rest.dropFirst())
+        }
         let shared = zip(first, second).prefix { $0 == $1 }.count
         return shared >= 3 && formEndings.contains(first.dropFirst(shared)) && formEndings.contains(second.dropFirst(shared))
     }
@@ -415,7 +454,12 @@ nonisolated enum NextWordPredictor {
     /// `written` is the word just finished, which is not offered again: the callers leave it out
     /// of `words`, but `colour` after `color ` becomes it here, and taken out after the cut it
     /// left a strip of four.
+    ///
+    /// A word the writer marked never to suggest is taken out here, before the cut, for the same
+    /// reason: taken out after it (`withRecentWordFirst`), it left a strip of four although a
+    /// sixth word was ranked.
     private static func inPreferredSpelling(_ words: [String], withheld: String?, written: String?, sources: Sources) -> [String] {
+        let words = words.filter { !sources.isNeverSuggested($0.lowercased()) }
         guard let spellings = sources.americanSpellings else { return Array(words.prefix(maximumWords)) }
         return Array(spellings.preferring(words).filter { $0 != withheld && $0.lowercased() != written }.prefix(maximumWords))
     }
@@ -694,17 +738,26 @@ nonisolated enum NextWordPredictor {
     /// by the same backoff as `predict`, from the bundled table only. 0 when the table never saw it
     /// there. The spelling ranker uses this to prefer the fix that fits the sentence.
     static func contextScore(of word: String, after textBefore: String, model: NextWordModel) -> Double {
+        contextScorer(after: textBefore, model: model)(word)
+    }
+
+    /// `contextScore` for many words after the same text: the text is read once, here, and the
+    /// returned closure only looks words up in the table. The spelling ranker scores about twenty
+    /// candidates for one slip, and reading a long sentence again for each of them cost 20 ms.
+    static func contextScorer(after textBefore: String, model: NextWordModel) -> (String) -> Double {
         let text = textBefore.last.map { $0.isWhitespace } == false ? textBefore + " " : textBefore
-        guard let parsed = parse(text) else { return 0 }
-        let target = word.lowercased()
+        guard let parsed = parse(text) else { return { _ in 0 } }
         let contextWords = parsed.context.map { KnownMisspellings.fix(for: $0)?.lowercased() ?? $0 }
-        var best = 0.0
-        for length in stride(from: min(maximumContext, contextWords.count), through: 1, by: -1) {
-            guard let found = model.nextWords(after: Array(contextWords.suffix(length))),
-                  let entry = found.entries.first(where: { $0.word == target }) else { continue }
-            best = max(best, pow(backoff, Double(maximumContext - length)) * Double(entry.count) / Double(found.total))
+        return { word in
+            let target = word.lowercased()
+            var best = 0.0
+            for length in stride(from: min(maximumContext, contextWords.count), through: 1, by: -1) {
+                guard let found = model.nextWords(after: Array(contextWords.suffix(length))),
+                      let entry = found.entries.first(where: { $0.word == target }) else { continue }
+                best = max(best, pow(backoff, Double(maximumContext - length)) * Double(entry.count) / Double(found.total))
+            }
+            return best
         }
-        return best
     }
 
     private static func matches(_ word: String, prefix: String) -> Bool {
@@ -763,7 +816,7 @@ nonisolated enum NextWordPredictor {
             // the context, and the next word does not start with a capital.
             body = body[..<dot] + " "
         }
-        return Parsed(context: lastContextTokens(of: body[sentenceStart(of: body)...]), prefix: prefix)
+        return Parsed(context: lastContextTokens(ofSentenceEndingIn: body), prefix: prefix)
     }
 
     /// `CurrentWordExtractor.opensTheNextWord`, less the dot of an abbreviation or an initial
@@ -795,44 +848,101 @@ nonisolated enum NextWordPredictor {
     /// four is the first.
     static func lastContextTokens(of sentence: Substring) -> [String] {
         if let cut = sentence.index(sentence.endIndex, offsetBy: -contextTailCharacters, limitedBy: sentence.startIndex),
-           let boundary = sentence[cut...].firstIndex(where: \.isWhitespace) {
-            let tail = tokens(in: sentence[boundary...])
-            if tail.count > maximumContext {
-                return tail.suffix(maximumContext).map { classify($0, position: 1) }
-            }
+           let tail = lastTokensMidSentence(in: sentence[cut...]) {
+            return tail
         }
         return Array(contextTokens(of: sentence).suffix(maximumContext))
+    }
+
+    /// `lastContextTokens(of:)` for the sentence `body` ends in, found without walking back to
+    /// where that sentence starts when its end already gives the answer.
+    ///
+    /// Looking for the sentence start walked back over the whole sentence on every key: in a long
+    /// chat message with no full stop that is the whole field, 1.2 ms a key, all of it to find a
+    /// start that `lastContextTokens(of:)` then threw away for the last 240 characters. When no
+    /// sentence ends inside those characters, the sentence starts before them, and what is read
+    /// from them is exactly what the whole sentence would give; only when they hold too few
+    /// tokens is the start looked for after all.
+    private static func lastContextTokens(ofSentenceEndingIn body: Substring) -> [String] {
+        if let cut = body.index(body.endIndex, offsetBy: -contextTailCharacters, limitedBy: body.startIndex) {
+            if let start = lastSentenceEnd(in: body, notBefore: cut) { return lastContextTokens(of: body[start...]) }
+            if let tail = lastTokensMidSentence(in: body[cut...]) { return tail }
+        }
+        return lastContextTokens(of: body[sentenceStart(of: body)...])
+    }
+
+    /// The last `maximumContext` tokens after the first white space of `tail`, read as words in the
+    /// middle of a sentence, or nil when there are not more than that many (the first of them may
+    /// then be the sentence's first word, which is classed differently).
+    private static func lastTokensMidSentence(in tail: Substring) -> [String]? {
+        guard let boundary = tail.firstIndex(where: \.isWhitespace) else { return nil }
+        let found = tokens(in: tail[boundary...])
+        guard found.count > maximumContext else { return nil }
+        return found.suffix(maximumContext).map { classify($0, position: 1) }
     }
 
     /// Where the sentence the caret is in begins: after the last `.`, `!`, `?` or line break that
     /// ends one, or at the start of `body`.
     ///
+    /// The one rule for where a sentence starts, shared by the strip, the training record's
+    /// sentence so far (`StripUseTracker.sentenceSoFar`) and whoever learns finished sentences:
+    /// when they disagreed, the strip predicted from one sentence and the record or the learner
+    /// kept another (`fruit or nuts` learned as a sentence of its own after `e.g.`).
+    /// - Parameter dotNeedsASpace: a dot ends a sentence only with white space after it. Text
+    ///   that is saved needs this, since the dot in `report.txt` or a web address ends nothing and
+    ///   cut there the saved text began in the middle of the address. The strip never sees such a
+    ///   dot at the caret: `parse` reads it as a join first.
+    static func sentenceStart(of body: Substring, dotNeedsASpace: Bool = false) -> Substring.Index {
+        lastSentenceEnd(in: body, notBefore: body.startIndex, dotNeedsASpace: dotNeedsASpace) ?? body.startIndex
+    }
+
+    /// Just past the last mark at or after `floor` that ends a sentence, or nil when none there
+    /// does. The rules that decide it read the text around a mark, before `floor` too, so a mark
+    /// is judged the same however far back the search goes; only marks before `floor` are not
+    /// looked for. That is what lets a caller search the end of a long text and stop.
+    ///
     /// The dot of an abbreviation ends nothing. After `See e.g. ` the sentence goes on, but read as
     /// an end it made the strip offer sentence openers with a capital (`The`, `What`), and a pick
     /// typed a capital into the middle of the sentence. Such a dot is passed over together with
     /// its whole token, so the dot inside `e.g.` is not then taken for an end either.
-    private static func sentenceStart(of body: Substring) -> Substring.Index {
+    static func lastSentenceEnd(
+        in body: Substring, notBefore floor: Substring.Index, dotNeedsASpace: Bool = false
+    ) -> Substring.Index? {
         var end = body.endIndex
-        while let mark = body[..<end].lastIndex(where: { ".!?\n".contains($0) }) {
-            // The point in `2.1` or `3.14` is inside a number: `version 2.1 ` is still the
-            // sentence that began before `version`.
-            if body[mark] == ".", body[..<mark].last?.isNumber == true, body[body.index(after: mark)...].first?.isNumber == true {
-                end = mark
-                continue
-            }
-            // The last dot of `Wait...` trails off; it ends no sentence. The capitalizer reads
-            // it so (`SentenceCapitalization.isSentenceStart`), and the strip offering `The`
-            // after it disagreed with the fix typed a word later.
-            if body[mark] == ".", body[..<mark].last == "." {
-                end = body[..<mark].lastIndex(where: { $0 != "." }).map { body.index(after: $0) } ?? body.startIndex
-                continue
-            }
-            guard body[mark] == ".", let abbreviation = abbreviationStart(in: body, endingAtDot: mark) else {
+        // Every line break ends a sentence, not only "\n": "\r\n" is one Swift Character that is
+        // not "\n", and some text views write U+2028 for a soft break. Missed, the strip offered the
+        // last line's words in lowercase where the capitalizer gave the new line its capital.
+        while end > floor, let mark = body[floor..<end].lastIndex(where: { ".!?".contains($0) || $0.isNewline }) {
+            guard let earlier = searchGoesOn(pastMarkAt: mark, in: body, dotNeedsASpace: dotNeedsASpace) else {
                 return body.index(after: mark)
             }
-            end = abbreviation
+            end = earlier
         }
-        return body.startIndex
+        return nil
+    }
+
+    /// Where to look on from, back towards the start, when the mark at `mark` ends no sentence;
+    /// nil when it does end one.
+    private static func searchGoesOn(pastMarkAt mark: Substring.Index, in body: Substring, dotNeedsASpace: Bool) -> Substring.Index? {
+        guard !body[mark].isNewline else { return nil }
+        let after = body[body.index(after: mark)...]
+        // A quote with a space after it closes what was quoted, and the sentence around it goes
+        // on: `She asked "Why?" he`. The capitalizer reads it so (`SentenceCapitalization
+        // .isSentenceStart`), and the strip offering `The` there put a capital mid-sentence.
+        let quotes = after.prefix { "\"'”’".contains($0) }
+        if !quotes.isEmpty, after.dropFirst(quotes.count).first?.isWhitespace == true { return mark }
+        guard body[mark] == "." else { return nil }
+        if dotNeedsASpace, after.first?.isWhitespace != true { return mark }
+        // The point in `2.1` or `3.14` is inside a number: `version 2.1 ` is still the
+        // sentence that began before `version`.
+        if body[..<mark].last?.isNumber == true, after.first?.isNumber == true { return mark }
+        // The last dot of `Wait...` trails off; it ends no sentence. The capitalizer reads
+        // it so (`SentenceCapitalization.isSentenceStart`), and the strip offering `The`
+        // after it disagreed with the fix typed a word later.
+        if body[..<mark].last == "." {
+            return body[..<mark].lastIndex(where: { $0 != "." }).map { body.index(after: $0) } ?? body.startIndex
+        }
+        return abbreviationStart(in: body, endingAtDot: mark)
     }
 
     /// Where the abbreviation that the dot at `dot` ends begins, or nil when that dot ends an
@@ -850,7 +960,14 @@ nonisolated enum NextWordPredictor {
         let abbreviation = token.lowercased()
         // `no.` is in that list for `no. 5`, where a number follows. Before a word, which is all the
         // strip suggests, `No.` is an answer and the next word does start a sentence.
-        guard abbreviation != "no.", SentenceCapitalization.abbreviations.contains(abbreviation) else { return nil }
+        guard abbreviation != "no." else { return nil }
+        if SentenceCapitalization.abbreviations.contains(abbreviation) { return token.startIndex }
+        // An initial or a dotted acronym (`J.`, `U.S.`): its last dotted part is one letter, as
+        // `endsInAnAbbreviation` and the capitalizer read it. Without this, `the U.S. ` made the
+        // strip offer `The` where the capitalizer leaves `economy` in lowercase. A digit is no
+        // initial: `step 5. ` ends a sentence.
+        let lastPart = abbreviation.dropLast().split(separator: ".").last
+        guard let lastPart, lastPart.count == 1, lastPart.allSatisfy(\.isLetter) else { return nil }
         return token.startIndex
     }
 

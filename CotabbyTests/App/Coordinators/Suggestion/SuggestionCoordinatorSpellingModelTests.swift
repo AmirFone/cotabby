@@ -49,7 +49,9 @@ final class SuggestionCoordinatorSpellingModelTests: XCTestCase {
         return contents
     }
 
-    private func makeRig(text: String) throws -> CoordinatorRig {
+    func makeRig(
+        text: String, focusModel: (any SuggestionFocusProviding)? = nil, inserter: (any SuggestionInserting)? = nil
+    ) throws -> CoordinatorRig {
         let rig = makeCoordinatorRig(
             snapshot: CotabbyTestFixtures.focusedInputSnapshot(precedingText: text),
             settingsSnapshot: CotabbyTestFixtures.settingsSnapshot(
@@ -58,7 +60,9 @@ final class SuggestionCoordinatorSpellingModelTests: XCTestCase {
                 offerTypoCorrections: true,
                 automaticallyFixTypos: true
             ),
-            symSpellCorrector: try Self.corrector()
+            symSpellCorrector: try Self.corrector(),
+            focusModel: focusModel,
+            suggestionInserter: inserter
         )
         rig.coordinator.bigramContextModel = try Self.bigrams()
         rig.coordinator.nextWordModel = try XCTUnwrap(NextWordModel.bundled())
@@ -1617,6 +1621,17 @@ final class SuggestionCoordinatorSpellingModelTests: XCTestCase {
         XCTAssertNotEqual(atTheEnd.decide(settings: settings), .proceed)
     }
 
+
+    func test_newWordTypedInFrontOfAnotherWord_isJudged() throws {
+        // #given `my wrdo|name`: a new word typed straight in front of another, as the strip says
+        let rig = try makeRig(text: "my wrdo")
+        let inFront = TypoGateInputs(dependencies: rig.coordinator.spellingEngineDependencies, precedingText: "my wrdo", textAfter: "name")
+        var settings = TypoGate.Settings(suppressCompletionsOnTypo: true, offerTypoCorrections: true, automaticallyFixTypos: true)
+        settings.newWordInFrontOfText = true
+
+        // #then the slip gets its bar, as it would at the end of the line
+        XCTAssertNotEqual(inFront.decide(settings: settings), .proceed)
+    }
 
     func test_textReplacementShortcut_isNotAMisspelledWord() throws {
         // #given letters that are no word, which the writer set up in macOS to expand at the space

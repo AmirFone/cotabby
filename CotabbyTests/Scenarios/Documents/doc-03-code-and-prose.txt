@@ -1,0 +1,12 @@
+## Prose around identifiers, paths, code and an address, none of which may change.
+Run `git comit --amend` and then open src/utils/parse_rows.py in the editor. The function get_user_id() returns null when userService.fetch() fails, and that is wierd to me.
+
+The query is SELECT id, name FROM users WHERE id = 42; it took 3.5 seconds (too slow). Version v1.2.10 of the file config.yaml had the same problem, so I beleive it is not new.
+
+Send questions to {address} or ask in #help. Don't edit the .env file!
+=== EXPECT
+Run `git comit --amend` and then open src/utils/parse_rows.py in the editor. The function get_user_id() returns null when userService.fetch() fails, and that is weird to me.
+
+The query is SELECT id, name FROM users WHERE id = 42; it took 3.5 seconds (too slow). Version v1.2.10 of the file config.yaml had the same problem, so I believe it is not new.
+
+Send questions to {address} or ask in #help. Don't edit the .env file!

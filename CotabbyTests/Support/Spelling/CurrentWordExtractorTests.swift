@@ -272,6 +272,32 @@ final class CurrentWordExtractorTests: XCTestCase {
         XCTAssertEqual(CurrentWordExtractor.extract(from: "it is called \"adress")?.word, "\"adress")
     }
 
+    func test_firstWordOfAnOpenQuotation_isTheWord() {
+        // #given a slip typed right after an opening quote and finished with a space
+        let finished = CurrentWordExtractor.extractTrailingWord(from: "she said “recieve ")
+
+        // #then it is checked as that word, the quote not counted among its letters
+        XCTAssertEqual(finished?.result, .init(word: "recieve", characterCount: 7))
+    }
+
+    func test_wordQuotedForItsSpelling_keepsItsQuote() {
+        // #given a word in quotes that close right after it
+        let quoted = CurrentWordExtractor.extractTrailingWord(from: "it is called \"adress\" ")
+
+        // #then the quote stays with it, so no check reads it as a slip
+        XCTAssertEqual(quoted?.result.word, "\"adress")
+    }
+
+    func test_fixOfTheFirstWordOfAQuotation_leavesTheQuote() {
+        // #given a slip right after an opening quote, finished with a space
+        let plan = TypoCorrectionReplacementPlanner.plan(
+            precedingText: "she said “recieve ", expectedTypo: "recieve", correctedWord: "receive", requiresTrailingSpace: true
+        )
+
+        // #then only the word and its space are retyped
+        XCTAssertEqual(plan, TypoCorrectionReplacement(backspaceCount: 8, replacementText: "receive "))
+    }
+
     func test_fixOfAWordInBrackets_leavesBothBracketsWhereTheyAre() {
         // #given a misspelled word in brackets, finished with a space
         let plan = TypoCorrectionReplacementPlanner.plan(
@@ -411,5 +437,51 @@ final class CurrentWordExtractorTests: XCTestCase {
 
     func test_partBeingTyped_ofAWordWithNoHyphen_isTheWord() {
         XCTAssertEqual(CurrentWordExtractor.partBeingTyped(of: "known"), "known")
+    }
+
+    // MARK: - Code marked with backticks
+
+    func test_isInsideMarkedCode_afterAnOpenInlineSpan_isTrue() {
+        // #given a command begun in backticks on the current line
+        let text = "Run `git comit "
+
+        // #when / #then the caret is in code
+        XCTAssertTrue(CurrentWordExtractor.isInsideMarkedCode(text))
+    }
+
+    func test_isInsideMarkedCode_afterAClosedInlineSpan_isFalse() {
+        // #given a span closed before the word at the caret
+        let text = "Run `git commit` and recieve "
+
+        // #when / #then the caret is back in prose
+        XCTAssertFalse(CurrentWordExtractor.isInsideMarkedCode(text))
+    }
+
+    func test_isInsideMarkedCode_anOpenSpanOnAnEarlierLine_doesNotCarryOver() {
+        // #given a stray backtick on the line before
+        let text = "It is a `typo\nThen we recieve "
+
+        // #when / #then only the current line's backticks count for an inline span
+        XCTAssertFalse(CurrentWordExtractor.isInsideMarkedCode(text))
+    }
+
+    func test_isInsideMarkedCode_insideAnOpenFencedBlock_isTrue() {
+        // #given a fenced block opened and not yet closed
+        let text = "Try this:\n```\ngit comit "
+
+        // #when / #then the caret is in code
+        XCTAssertTrue(CurrentWordExtractor.isInsideMarkedCode(text))
+    }
+
+    func test_isInsideMarkedCode_afterAClosedFencedBlock_isFalse() {
+        // #given a fenced block that was closed on an earlier line
+        let text = "Try this:\n```\ngit commit\n```\nThen recieve "
+
+        // #when / #then the caret is back in prose
+        XCTAssertFalse(CurrentWordExtractor.isInsideMarkedCode(text))
+    }
+
+    func test_isInsideMarkedCode_textWithNoBackticks_isFalse() {
+        XCTAssertFalse(CurrentWordExtractor.isInsideMarkedCode("We recieve the notes "))
     }
 }

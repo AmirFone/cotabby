@@ -1,0 +1,16 @@
+## Instructions for a coding assistant: paths, flags, code, brackets and capitals.
+Please look at `src/app/main.py` and find out why the job fails. Things I already tried:
+
+- running it with --verbose (no new output)
+- setting MAX_RETRIES=5 in config/settings.json
+- deleting node_modules/ and installing it agian from zero
+
+The error is: TypeError: cannot read property 'id' of undefined. I think it hapens when user.name is null, but I am not sure. Dont change the tests! Write the fix, then explain it in two or three sentances. Thanks
+=== EXPECT
+Please look at `src/app/main.py` and find out why the job fails. Things I already tried:
+
+- running it with --verbose (no new output)
+- setting MAX_RETRIES=5 in config/settings.json
+- deleting node_modules/ and installing it again from zero
+
+The error is: TypeError: cannot read property 'id' of undefined. I think it happens when user.name is null, but I am not sure. Don't change the tests! Write the fix, then explain it in two or three sentences. Thanks

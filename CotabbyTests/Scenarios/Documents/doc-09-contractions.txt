@@ -1,0 +1,4 @@
+## Apostrophes left out, typed, and curled.
+I dont think we can do this today, and it doesnt matter. We didn't plan it, they don’t need it, and she wouldnt mind. It's been a long week, hasn't it?
+=== EXPECT
+I don't think we can do this today, and it doesn't matter. We didn't plan it, they don’t need it, and she wouldn't mind. It's been a long week, hasn't it?

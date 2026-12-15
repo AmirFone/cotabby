@@ -1,0 +1,12 @@
+## A longer chat in an app that empties the box, with lists, marks and a correction.
+good morning! quick question about the dashbord page⟦send⟧do you know why the totals are diffrent from yesterday? I think it's the new filter⟦send⟧wait⟦send⟧I was wrong, it was the old⟦delete 3⟧wrong date (my bad)⟦send⟧anyway, can you ⟦pick send⟧me the link tommorow when you have a minute? no rush 🙂
+=== EXPECT
+Good morning! Quick question about the dashboard page
+⏎
+Do you know why the totals are different from yesterday? I think it's the new filter
+⏎
+wait
+⏎
+I was wrong, it was the wrong date (my bad)
+⏎
+Anyway, can you send me the link tomorrow when you have a minute? No rush 🙂

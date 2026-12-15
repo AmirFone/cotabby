@@ -1,0 +1,4 @@
+## Numbers, units, dates, prices, times, versions and formulas.
+On 2026-03-14 we sold 1,204 units at $19.99 each (up 12.5% from last week), so the total is about $24k. The call is at 9:30am, room 4B. If x = 3 and y = 2x + 1, then y = 7. Adress: 12 Main St, Apt 5. Version 2.10 is newer than 2.9, wich confuses everyone.
+=== EXPECT
+On 2026-03-14 we sold 1,204 units at $19.99 each (up 12.5% from last week), so the total is about $24k. The call is at 9:30am, room 4B. If x = 3 and y = 2x + 1, then y = 7. Address: 12 Main St, Apt 5. Version 2.10 is newer than 2.9, which confuses everyone.

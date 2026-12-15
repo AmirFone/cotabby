@@ -176,8 +176,8 @@ struct FocusSnapshotResolver {
             resolvedCandidate.textValue ?? "",
             joinersEndLines: InvisibleTextBreaks.joinersEndLines(bundleIdentifier: bundleIdentifier)
         )
-        // `NSRange` coming from AX is expressed in UTF-16 code units, which is why the code below
-        // uses `NSString` instead of slicing a native Swift `String` directly.
+        // `NSRange` coming from AX is expressed in UTF-16 code units, so the selection is checked
+        // against the UTF-16 length; `caretTextWindow` converts those offsets when it slices.
         guard selection.location <= value.utf16.count else {
             return FocusSnapshot(
                 applicationName: applicationName,
@@ -243,10 +243,7 @@ struct FocusSnapshotResolver {
         let observedCharWidth = caret.observedCharWidth
         let observedContentEdges = caret.observedContentEdges
 
-        let contextWindow = boundedContextWindow(text: value, selection: selection)
-        let nsValue = contextWindow.text as NSString
-        let safeSelectionLocation = min(contextWindow.selection.location, nsValue.length)
-        let trailingStart = min(contextWindow.selection.location + contextWindow.selection.length, nsValue.length)
+        let textWindow = Self.caretTextWindow(text: value, selection: selection)
         // Surface metadata (window title, field placeholder, page URL), captured once per field
         // session and frozen for its lifetime: re-reading per poll would add cross-process AX
         // round-trips to the hot path, and a retitling window mid-typing would change the prompt
@@ -328,9 +325,9 @@ struct FocusSnapshotResolver {
             caretQuality: caretQuality,
             observedCharWidth: observedCharWidth,
             observedContentEdges: observedContentEdges,
-            precedingText: nsValue.substring(to: safeSelectionLocation),
-            trailingText: nsValue.substring(from: trailingStart),
-            selection: contextWindow.selection,
+            precedingText: textWindow.precedingText,
+            trailingText: textWindow.trailingText,
+            selection: textWindow.selection,
             isSecure: resolvedCandidate.isSecure,
             isIntegratedTerminal: isIntegratedTerminal,
             isWebContentField: isWebContentField,
@@ -448,12 +445,18 @@ struct FocusSnapshotResolver {
         )
     }
 
-    /// Returns a caret-adjacent text window and rewrites `selection` into that window's coordinate
-    /// space. `NSRange` is UTF-16 based, so all slicing goes through `NSString`.
-    private func boundedContextWindow(text: String, selection: NSRange) -> (text: String, selection: NSRange) {
+    /// Cuts the text before and after the selection out of one field read, at most
+    /// `focusedTextContextWindowUTF16` units each way, and rewrites `selection` into the cut's
+    /// coordinate space. `NSRange` is UTF-16 based, so the edges are found through `NSString`
+    /// (which also widens them so no composed character is cut in half), but the two strings are
+    /// copied out natively by `nativeSlice`, never with `NSString.substring`.
+    ///
+    /// Internal and `nonisolated` because it is a pure function of the read, so tests can drive it
+    /// with a hand-made `CFString` instead of a live field.
+    nonisolated static func caretTextWindow(text: String, selection: NSRange) -> CaretTextWindow {
         let nsText = text as NSString
         guard nsText.length > 0 else {
-            return (text, NSRange(location: 0, length: 0))
+            return CaretTextWindow(precedingText: "", trailingText: "", selection: NSRange(location: 0, length: 0))
         }
 
         let safeLocation = min(max(selection.location, 0), nsText.length)
@@ -465,18 +468,71 @@ struct FocusSnapshotResolver {
         let afterEnd = min(nsText.length, safeEnd + Self.focusedTextContextWindowUTF16)
         let rawWindow = NSRange(location: beforeStart, length: afterEnd - beforeStart)
         let composedWindow = nsText.rangeOfComposedCharacterSequences(for: rawWindow)
-        let windowText = nsText.substring(with: composedWindow)
 
         let adjustedLocation = max(0, safeLocation - composedWindow.location)
         let adjustedLength = min(
             safeEnd - safeLocation,
             max(0, composedWindow.length - adjustedLocation)
         )
+        let caret = composedWindow.location + adjustedLocation
+        let windowEnd = composedWindow.location + composedWindow.length
 
-        return (
-            windowText,
-            NSRange(location: adjustedLocation, length: adjustedLength)
+        return CaretTextWindow(
+            precedingText: nativeSlice(of: text, utf16Range: composedWindow.location..<caret),
+            trailingText: nativeSlice(of: text, utf16Range: (caret + adjustedLength)..<windowEnd),
+            selection: NSRange(location: adjustedLocation, length: adjustedLength)
         )
+    }
+
+    /// Copies `utf16Range` of `text` into a new native Swift `String` (UTF-8 storage owned by Swift).
+    ///
+    /// Why this matters: a field's text arrives from Accessibility as a `CFString`, and
+    /// `NSString.substring` hands back another one. Bridged to Swift, such a string stays a thin
+    /// wrapper over the CF object. When the text holds any non-ASCII character (Chromium and
+    /// Electron report the space just typed as U+00A0; notes hold bullets and emoji) CF stores it
+    /// as UTF-16, and every `Character`-level operation (`count`, `hasPrefix`, `dropFirst`,
+    /// `split`) then decodes it through CF one piece at a time: on an 8,192-unit read, 7x to 55x
+    /// slower than the same call on a native string. Even an all-ASCII bridged string counts
+    /// about 7x slower. Every consumer of `precedingText` paid that again on every key. One copy
+    /// here, per capture, costs under 20 µs for a full window, a few percent of one slow `count`.
+    ///
+    /// Three ways to copy, fastest first: a contiguous UTF-8 source (native, or ASCII CF) is
+    /// copied byte for byte; a UTF-16 CF source is converted to UTF-8 by CF in one call; a range
+    /// that cuts a surrogate pair in half, which only a selection inside an emoji can ask for, is
+    /// decoded with repair, so the stray half reads as U+FFFD, one UTF-16 unit long, exactly what
+    /// Swift showed for it when it was sliced through `NSString`.
+    private nonisolated static func nativeSlice(of text: String, utf16Range: Range<Int>) -> String {
+        let utf16 = text.utf16
+        let start = String.Index(utf16Offset: utf16Range.lowerBound, in: text)
+        let end = String.Index(utf16Offset: utf16Range.upperBound, in: text)
+        let cutsSurrogatePair = [start, end].contains { $0 < utf16.endIndex && UTF16.isTrailSurrogate(utf16[$0]) }
+        if !cutsSurrogatePair {
+            if let copy = text.utf8[start..<end].withContiguousStorageIfAvailable({ bytes in
+                String(unsafeUninitializedCapacity: bytes.count) { $0.initialize(fromContentsOf: bytes) }
+            }) {
+                return copy
+            }
+            if let copy = utf8Copy(of: text as NSString as CFString, utf16Range: utf16Range) {
+                return copy
+            }
+        }
+        return String(decoding: utf16[start..<end], as: UTF16.self)
+    }
+
+    /// Converts a range of a CF string to UTF-8 straight into a new Swift string's storage. `nil`
+    /// when CF stops early, which it does at an unpaired surrogate (loss byte 0 means "do not
+    /// substitute"), so the caller can fall back to decoding with repair.
+    private nonisolated static func utf8Copy(of string: CFString, utf16Range: Range<Int>) -> String? {
+        let range = CFRange(location: utf16Range.lowerBound, length: utf16Range.count)
+        let encoding = CFStringBuiltInEncodings.UTF8.rawValue
+        var byteCount: CFIndex = 0
+        guard CFStringGetBytes(string, range, encoding, 0, false, nil, 0, &byteCount) == range.length else {
+            return nil
+        }
+        return String(unsafeUninitializedCapacity: byteCount) { buffer in
+            CFStringGetBytes(string, range, encoding, 0, false, buffer.baseAddress, byteCount, nil)
+            return byteCount
+        }
     }
 
     /// Enumerates the cheap nearby candidates: the focused node, up to two ancestors, and their
@@ -1034,6 +1090,15 @@ private struct FocusedElementReading {
 
 private struct AXTextSelection {
     let text: String
+    let selection: NSRange
+}
+
+/// What a snapshot keeps of one field read: native copies of the text on either side of the
+/// selection, and the selection in the coordinates of `precedingText`. Built by
+/// `FocusSnapshotResolver.caretTextWindow`.
+nonisolated struct CaretTextWindow: Equatable {
+    let precedingText: String
+    let trailingText: String
     let selection: NSRange
 }
 

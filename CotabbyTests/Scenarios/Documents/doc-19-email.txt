@@ -1,0 +1,26 @@
+## An email of several paragraphs, gone back into twice before it is done.
+Hi all,
+
+Thank you for the notes from the last meeting. I went through them yesterday and I have three questions:
+
+1) Who owns the weekly report now?
+2) Do we still need the second aproval step?
+3) When does the trial end (the 14th or the 15th)?
+
+For the first one, I beleive the answer is the data team, but I wanted to ask before I change anything. For the second, we never used it.⟦after from the ⟧very ⟦after have ⟧⟦pick about⟧⟦end⟧ Please let me know by Thursday.
+
+Best,
+Sam
+=== EXPECT
+Hi all,
+
+Thank you for the notes from the very last meeting. I went through them yesterday and I have about three questions:
+
+1) Who owns the weekly report now?
+2) Do we still need the second approval step?
+3) When does the trial end (the 14th or the 15th)?
+
+For the first one, I believe the answer is the data team, but I wanted to ask before I change anything. For the second, we never used it. Please let me know by Thursday.
+
+Best,
+Sam

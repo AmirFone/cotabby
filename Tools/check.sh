@@ -71,7 +71,12 @@ tool_suites() {
   local cli="$TOOL_DERIVED/Build/Products/Release/cotabby-spell" failed=0
   "$cli" --suite Tools/cotabby-spell/cases.txt > "$OUT/cases.log" 2>&1 || failed=1
   SECOND_JUDGE=1 "$cli" --suite Tools/cotabby-spell/cases-second-judge.txt > "$OUT/cases-second-judge.log" 2>&1 || failed=1
-  tail -n 1 "$OUT/cases.log"; grep -E "^FAIL" "$OUT/cases.log" | head -20
+  # Every everyday slip from a writer's record, and correct sentences that must stay as they are.
+  "$cli" --suite Tools/cotabby-spell/cases-everyday-slips.txt > "$OUT/cases-everyday-slips.log" 2>&1 || failed=1
+  "$cli" --suite Tools/cotabby-spell/cases-left-alone.txt > "$OUT/cases-left-alone.log" 2>&1 || failed=1
+  for log in cases cases-everyday-slips cases-left-alone; do
+    tail -n 1 "$OUT/$log.log"; grep -E "^FAIL" "$OUT/$log.log" | head -20
+  done
   "$cli" --sentences Tools/cotabby-spell/sentences.txt > "$OUT/sentences.log" 2>&1 || failed=1
   tail -n 1 "$OUT/sentences.log"; grep -E "^FAIL" "$OUT/sentences.log" | head -20
   # Speed is reported, not judged: it depends on what else the Mac is doing.

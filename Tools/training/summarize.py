@@ -149,7 +149,7 @@ def main():
             of_app = [how for name, how in routes if name == app]
             print(f"  {app}: at the key", share(of_app.count("atKey"), len(of_app)))
     for kind, title in (("pickMiss", "Picks that typed nothing, by reason"), ("fixMiss", "Fixes decided and not typed, by reason"),
-                        ("myWords", "My Words offers"),
+                        ("myWords", "My Words offers"), ("noStrip", "Words finished with no strip drawn, by the last reason it was taken down"),
                         ("pickTop", "Tabs that typed the first word for letters typed since the strip was drawn"), ("tap", "Keyboard taps switched off by macOS, and typing holds that ran full length (holdOverdue)")):
         # The spelling bar writes its misses as pickMiss too (`what`: `bar`). They are shown on
         # their own line, so the strip's line agrees with the strip's ratio below.

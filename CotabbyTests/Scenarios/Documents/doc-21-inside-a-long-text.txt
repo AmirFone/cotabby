@@ -1,0 +1,4 @@
+## Words typed in the middle of a paragraph that is already long, each with a slip or a pick.
+⟦paste The tool reads the file, checks every row, and writes a report. If a row has no date, it is skipped and counted (the count is in the last line). The report goes to the shared folder at night, and an alert is sent when the numbers look wrong. Nobody has to start it by hand.⟧⟦after The tool ⟧quikly ⟦after checks every ⟧⟦pick single⟧⟦after writes a ⟧shrot ⟦after (the ⟧⟦pick total⟧⟦after the shared ⟧team ⟦after when the ⟧daily ⟦end⟧ That is all you need to konw for now.
+=== EXPECT
+The tool quickly reads the file, checks every single row, and writes a short report. If a row has no date, it is skipped and counted (the total count is in the last line). The report goes to the shared team folder at night, and an alert is sent when the daily numbers look wrong. Nobody has to start it by hand. That is all you need to know for now.

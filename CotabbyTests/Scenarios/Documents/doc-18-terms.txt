@@ -1,0 +1,4 @@
+## Software names and unusual terms that are not slips.
+The pods run on kubernetes behind nginx, and the cache is redis. We use GitHub Actions, PostgreSQL and a small Python script (cron job) to sync the S3 bucket. The PR is in draft; CI is green. Run npm install, then npm run dev, and open localhost:3000 to see it.
+=== EXPECT
+The pods run on Kubernetes behind nginx, and the cache is redis. We use GitHub Actions, PostgreSQL and a small Python script (cron job) to sync the S3 bucket. The PR is in draft; CI is green. Run npm install, then npm run dev, and open localhost:3000 to see it.

@@ -219,8 +219,35 @@ enum CurrentWordExtractor {
         // them (`TypoCorrectionReplacementPlanner.plan` refuses). A word in front of them is
         // not offered a fix either: the bar came up, took the key that picked, and typed nothing.
         guard !punctuation.contains("--") else { return nil }
-        guard let result = extract(from: String(text)) else { return nil }
+        guard let found = extract(from: String(text)) else { return nil }
+        var result = found
+        if let opened = wordOfAnOpenQuotation(found, closedBy: punctuation) { result = opened }
         return TrailingWord(result: result, trailingSpace: space, trailingPunctuation: punctuation)
+    }
+
+    /// The quotes that open a quotation in front of a word.
+    static let openingQuotes: Set<Character> = ["\"", "“", "‘"]
+
+    /// The word without its opening quote, when the quotation is still open after it.
+    ///
+    /// `extract` keeps an opening quote with the word, because a word in quotes is often quoted for
+    /// how it is spelled (`it is called "adress"`), and a quote kept makes it no word to any
+    /// checker. But that word closes its quote. The first word of a quotation finished by a space
+    /// or a comma (`she said “recieve it`) is mostly the writer's own word, and a slip typed right
+    /// after an opening quote got no help at all. It is offered a fix (`opensAQuotation`). Nil when the quote closes, or there is none.
+    private static func wordOfAnOpenQuotation(_ found: Result, closedBy punctuation: String) -> Result? {
+        guard let first = found.word.first, openingQuotes.contains(first),
+              !punctuation.contains(where: { $0 == "\"" || $0 == "”" || $0 == "’" }) else { return nil }
+        let word = String(found.word.dropFirst())
+        guard isPlausibleNaturalWord(word) else { return nil }
+        return Result(word: word, characterCount: word.count, isJoined: found.isJoined)
+    }
+
+    /// Whether the trailing word stands right after an opening quote that is still open. Whether
+    /// the writer is quoting someone or showing a spelling cannot be told until the quote closes,
+    /// so the gate offers a fix there and leaves the word as it is.
+    static func opensAQuotation(_ precedingText: String) -> Bool {
+        textBeforeTrailingWord(in: precedingText)?.last.map(openingQuotes.contains) == true
     }
 
     /// Everything before the trailing word (and its punctuation and space), or nil when there is none.
@@ -255,6 +282,38 @@ enum CurrentWordExtractor {
         let word = text[start...].replacingOccurrences(of: "’", with: "'")
             .trimmingCharacters(in: .punctuationCharacters).lowercased()
         return word.isEmpty || !word.allSatisfy({ $0.isLetter || $0 == "'" }) ? nil : word
+    }
+
+    /// Whether the caret is inside text the writer marked as code with Markdown backticks: in a
+    /// fenced block (a line starting with three backticks opens one, the next such line closes
+    /// it), or after an odd number of backticks on the current line (`Run `git comit`).
+    ///
+    /// `extract` turns down a token with a backtick in it, so the first word of an inline span is
+    /// left alone; but once a space ended it, every later word of the span read as prose and a
+    /// slip-like command or flag was changed unasked. The spelling gate offers fixes inside code
+    /// and never makes one.
+    ///
+    /// Read as UTF-8 bytes: the backtick and the line feed are ASCII, which never occurs inside
+    /// another character's bytes, and this runs at every finished word over a field of up to
+    /// 8,192 units. Text with no backtick in it, nearly all of it, costs one scan for that byte.
+    static func isInsideMarkedCode(_ precedingText: String) -> Bool {
+        let backtick = UInt8(ascii: "`")
+        let bytes = precedingText.utf8
+        guard bytes.contains(backtick) else { return false }
+        let fence = Array("```".utf8)
+        let isFence = { (line: Substring.UTF8View.SubSequence) in
+            line.drop { $0 == UInt8(ascii: " ") || $0 == UInt8(ascii: "\t") }.starts(with: fence)
+        }
+        var isInFence = false
+        var currentLine = bytes[...]
+        for line in bytes[...].split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false) {
+            currentLine = line
+            if isFence(line) { isInFence.toggle() }
+        }
+        // On a fence's own line the caret is in its language name after an opening fence, and
+        // past the block after a closing one.
+        if isFence(currentLine) { return isInFence }
+        return isInFence || currentLine.lazy.filter { $0 == backtick }.count % 2 == 1
     }
 
     /// Filter out tokens that are not natural-language words so we never slap a "typo" flag onto the

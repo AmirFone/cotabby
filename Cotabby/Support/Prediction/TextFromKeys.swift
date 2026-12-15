@@ -198,6 +198,50 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         return true
     }
 
+    /// Puts the text typed since Return under the line it was typed below, when `read` shows that
+    /// Return added a line there. True when it did.
+    ///
+    /// Return is followed as if it emptied the field (`WordPredictionController.noteInTheKeys`),
+    /// so in a note or a document the keys hold only the new line while every read holds the text
+    /// above it too. No such read was ever one of the states here, and the first one was believed
+    /// as it stood. In an app that publishes late that read is a key or two old: the keys went
+    /// back to it, stayed those letters short for the rest of the line, and slips on it were not
+    /// fixed. Looked at line by line the read is placed exactly: the text above, a line break,
+    /// and then one of the states the new line passed through. The keys after that state are
+    /// still to come.
+    ///
+    /// An app may start the new line itself (`- `, `2. `), so a few characters that are not
+    /// letters may stand between the break and what was typed. The longest state that fits is
+    /// taken: a writer who types the `- ` themselves has it in their own text.
+    mutating func placeNewLine(in read: String, below line: String) -> Bool {
+        guard let typed = text else { return false }
+        let states = earlier + [typed]
+        let fits = states.indices.filter { read.hasSuffix(states[$0]) && Self.isNewLine(after: line, in: read.dropLast(states[$0].count)) }
+        guard let longest = fits.map({ states[$0].count }).max(), let shown = fits.first(where: { states[$0].count == longest }) else {
+            return false
+        }
+        let above = String(read.dropLast(longest))
+        // With the state this read shows: it is asked about again a moment later, and is then one
+        // the app has still to move on from.
+        earlier = states[shown...].dropLast().map { Self.end(of: above + $0) }
+        text = above + typed
+        return true
+    }
+
+    /// Whether `text` is `line`, a line break, and at most a list marker the app put there.
+    private static func isNewLine(after line: String, in text: Substring) -> Bool {
+        guard let lineBreak = text.lastIndex(where: \.isNewline) else { return false }
+        let marker = text[text.index(after: lineBreak)...]
+        guard marker.count <= longestListMarker, !marker.contains(where: \.isLetter) else { return false }
+        let above = end(of: line).trimmingCharacters(in: .whitespacesAndNewlines)
+        let shownAbove = text[..<lineBreak].suffix(comparedTailLength + longestListMarker)
+        return !above.isEmpty
+            && plain(Substring(String(shownAbove).trimmingCharacters(in: .whitespacesAndNewlines))).hasSuffix(plain(Substring(above)))
+    }
+
+    /// `12. ` with the indent in front of it.
+    private static let longestListMarker = 8
+
     /// Every count of `typed` that `read` can be showing, when `before` was read earlier in
     /// the same burst: `before` showed the first few of them (or none), and `read` is
     /// `before` with the next ones added.

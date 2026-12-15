@@ -1,0 +1,10 @@
+## A chat: several short messages, each sent with Return into an empty box.
+hey, did you get teh file?⟦send⟧I can send it agian if not⟦send⟧ok thanks, see you tommorow at noon!⟦send⟧btw the meeting is at 3:30 (not 4), becuase the room was taken
+=== EXPECT
+Hey, did you get the file?
+⏎
+I can send it again if not
+⏎
+Ok thanks, see you tomorrow at noon!
+⏎
+Btw the meeting is at 3:30 (not 4), because the room was taken

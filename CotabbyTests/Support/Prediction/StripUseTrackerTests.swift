@@ -44,6 +44,32 @@ final class StripUseTrackerTests: XCTestCase {
         ))
     }
 
+    func test_wordFinishedWithNoStrip_isReportedOnce() {
+        // #given a word typed out with no strip drawn for any of its letters
+        var tracker = StripUseTracker()
+        _ = tracker.typed("We met ")
+        _ = tracker.typed("We met ye")
+
+        // #when it is finished
+        _ = tracker.typed("We met yesterday ")
+
+        // #then it is reported once, and asking again finds nothing new
+        XCTAssertEqual([tracker.takeWordFinishedWithoutStrip(), tracker.takeWordFinishedWithoutStrip()], [true, false])
+    }
+
+    func test_wordFinishedWithAStrip_isNotReportedAsHavingNone() {
+        // #given a word with a strip drawn for it
+        var tracker = StripUseTracker()
+        _ = tracker.typed("We met ")
+        _ = tracker.shown(["you", "yesterday"], for: "We met ye")
+
+        // #when it is finished
+        _ = tracker.typed("We met yesterday ")
+
+        // #then it is not counted as a word with no strip
+        XCTAssertFalse(tracker.takeWordFinishedWithoutStrip())
+    }
+
     func test_slowestMomentsOfAWord_areKeptWithIt() {
         // #given a word whose second key waited 120 ms, whose strips took 3 and 40 ms, and a
         // field read of 95 ms on the way
@@ -191,6 +217,78 @@ final class StripUseTrackerTests: XCTestCase {
 
         let use = tracker.picked(slot: 0, word: "yesterday", shown: ["yesterday", "you"], textBefore: "We met ye")
 
+        XCTAssertEqual(use.draws.map(\.typed), ["", "ye"])
+    }
+
+    // MARK: - The sentence so far, by the strip's rule
+
+    func test_sentenceSoFar_goesOnPastAbbreviationsInitialsQuotesAndTrailingDots() {
+        // #given sentences that go on past a dot or a mark that ends nothing
+        // #then the whole sentence is kept, as the strip read it
+        XCTAssertEqual(StripUseTracker.sentenceSoFar("Bring snacks, e.g. fruit and "), "Bring snacks, e.g. fruit and")
+        XCTAssertEqual(StripUseTracker.sentenceSoFar("We met at 9 a.m. and "), "We met at 9 a.m. and")
+        XCTAssertEqual(StripUseTracker.sentenceSoFar("We moved to the U.S. last "), "We moved to the U.S. last")
+        XCTAssertEqual(StripUseTracker.sentenceSoFar("She asked \"Why?\" and "), "She asked \"Why?\" and")
+        XCTAssertEqual(StripUseTracker.sentenceSoFar("Wait... then we "), "Wait... then we")
+    }
+
+    func test_sentenceSoFar_startsAfterEveryKindOfLineBreak() {
+        // #given a line ended by each line break a field can hold
+        for lineBreak in ["\n", "\r\n", "\r", "\u{2028}", "\u{2029}"] {
+            // #then only the new line is the sentence so far
+            XCTAssertEqual(StripUseTracker.sentenceSoFar("Thanks for the notes" + lineBreak + "See you "), "See you")
+        }
+    }
+
+    func test_sentenceSoFar_findsAFullStopBehindALongRunOfSpaces() {
+        // #given a finished sentence, more spaces than the text kept, and a new sentence
+        let text = "It works." + String(repeating: " ", count: StripUseTracker.maximumBefore + 50) + "I think "
+
+        // #then the new sentence alone is kept
+        XCTAssertEqual(StripUseTracker.sentenceSoFar(text), "I think")
+    }
+
+    // MARK: - A text longer than the window read before the caret
+
+    /// The last `window` characters of `text`, as a reader that keeps only the end before the
+    /// caret hands it on: each key added at the end pushes one out at the front.
+    private static func read(_ text: String, window: Int = 600) -> String {
+        String(text.suffix(window))
+    }
+
+    private static let longNote = String(repeating: "We went over the plan for the week and agreed on it. ", count: 40)
+
+    func test_wordTypedOutInAWindowThatMovesWithEachKey_isReported() {
+        // #given a strip at the end of a long note, read through a window that starts one
+        // character later with every key
+        var tracker = StripUseTracker()
+        _ = tracker.typed(Self.read(Self.longNote + "I want "))
+        _ = tracker.shown(["to", "the"], for: Self.read(Self.longNote + "I want "))
+
+        // #when the word is typed out, each key followed by its read, and ended with a space
+        XCTAssertNil(tracker.typed(Self.read(Self.longNote + "I want t")))
+        XCTAssertNil(tracker.typed(Self.read(Self.longNote + "I want to")))
+        let use = tracker.typed(Self.read(Self.longNote + "I want to "))
+
+        // #then the word is reported with the strip shown before its first letter
+        XCTAssertEqual(use?.word, "to")
+        XCTAssertEqual(use?.shownFirst, ["to", "the"])
+        XCTAssertEqual(use?.before, "I want")
+    }
+
+    func test_pickInAWindowThatMovesWithEachKey_keepsTheStripsDrawnForTheWord() {
+        // #given strips drawn for a word at the end of a long note, read through a moving window
+        var tracker = StripUseTracker()
+        _ = tracker.shown(["the", "a"], for: Self.read(Self.longNote + "We met "))
+        _ = tracker.shown(["yesterday", "you"], for: Self.read(Self.longNote + "We met ye"))
+
+        // #when the word is picked, with the field read once more
+        let use = tracker.picked(
+            slot: 0, word: "yesterday", shown: ["yesterday", "you"], textBefore: Self.read(Self.longNote + "We met yes")
+        )
+
+        // #then the strips drawn on the way are kept with the pick
+        XCTAssertEqual(use.shownFirst, ["the", "a"])
         XCTAssertEqual(use.draws.map(\.typed), ["", "ye"])
     }
 }

@@ -23,6 +23,12 @@ struct SpellingEngineDependencies {
     /// The n-gram table's likelihood of a word after the text before it (see
     /// `NextWordPredictor.contextScore`); up to three words of context against the bigrams' one.
     var sentenceContextScore: ((_ textBefore: String, _ word: String) -> Double)?
+    /// The same score with the text read once: given the text before the word, a scorer for any
+    /// word there (see `NextWordPredictor.contextScorer`). The ranker scores about twenty
+    /// candidates against one text, and through `sentenceContextScore` each of them read the
+    /// whole sentence again: 20 ms for a slip at the end of a long message. Nil falls back to
+    /// `sentenceContextScore`, with the same answers.
+    var sentenceContextScorer: ((_ textBefore: String) -> (String) -> Double)?
     /// The writer's own words (names, jargon) close to a misspelling; see `PersonalVocabulary`.
     var personalWords: ((_ typo: String) -> [PersonalVocabulary.Match])?
     /// The trained auto-fix judge; nil falls back to the score-and-margin rule.
@@ -84,6 +90,8 @@ final class TypoGateInputs {
     /// to eight alternatives, each scored against the sentence) ran both times for every
     /// correctly spelled word, and the text it reads does not change in between.
     private var trainedRealWordByWord: [String: [SpellingCandidate]] = [:]
+    /// `sentenceContextScore()`, once it has been built for this cycle's text.
+    private var sentenceScorer: ((String) -> Double)?
     /// Lowercased personal word -> the casing the writer uses (`lindqvist` → Lindqvist).
     private var personalCasing: [String: String] = [:]
     private static let personalWordBaseLogCount = 8.0
@@ -105,13 +113,25 @@ final class TypoGateInputs {
         // The caret is inside a word (`brox|wn`, a letter being put right by hand): the letters
         // before it are not a word to judge, and a fix for them would be typed in front of the
         // letters after it (`brownwn`). A space typed there does finish a word, and is judged.
-        if let next = textAfter.first, next.isLetter || next.isNumber, TypoGate.isMidWord(precedingText) {
+        // A new word typed straight in front of another is judged like any word being typed.
+        if !settings.newWordInFrontOfText, wordGoesOnAfterTheCaret, TypoGate.isMidWord(precedingText) {
             return .proceed
+        }
+        // The caret is inside a longer token (`exmaple|.com/start`, `smiht|@example.com`,
+        // `retyr|_count`): what the letters before it belong to is the whole token, and a link,
+        // an address or an identifier is left alone, as it is with the caret at its end.
+        var isJoined = CurrentWordExtractor.extractTrailingWord(from: precedingText)?.result.isJoined == true
+        if TypoGate.isMidWord(precedingText), let joined = tokenAcrossTheCaret() {
+            guard let whole = CurrentWordExtractor.extract(from: joined) else { return .proceed }
+            isJoined = isJoined || whole.isJoined
         }
         // A word joined to another by a dot or a slash (`users.nmae`) may be a name or an identifier:
         // the writer is shown a fix and decides. Nothing is changed for them there, not even a
-        // capital, since a dot inside such a token is not the end of a sentence.
-        if CurrentWordExtractor.extractTrailingWord(from: precedingText)?.result.isJoined == true {
+        // capital, since a dot inside such a token is not the end of a sentence. The same holds
+        // for a word inside code the writer marked with backticks (`git comit`): the command may
+        // be meant as typed, so it is offered and never changed unasked. And for the first word of
+        // a quotation, which may be quoted for how it is spelled (`it is called "adress `).
+        if isJoined || CurrentWordExtractor.isInsideMarkedCode(precedingText) || CurrentWordExtractor.opensAQuotation(precedingText) {
             guard settings.offerTypoCorrections else { return .proceed }
             var offersOnly = TypoGate.Settings(
                 suppressCompletionsOnTypo: settings.suppressCompletionsOnTypo, offerTypoCorrections: true, automaticallyFixTypos: false
@@ -140,6 +160,29 @@ final class TypoGateInputs {
             autoFixConfidence: autoFixConfidence
         )
         return settings.automaticallyFixTypos ? capitalizingIfNeeded(decision) : decision
+    }
+
+    /// Whether the text after the caret carries on the word before it: a letter or a digit, or an
+    /// apostrophe with a letter after it (`wasn|'t`, `couldn|’t`). Without the apostrophe case the
+    /// stem of a contraction the writer went back into was judged as a finished slip, and taking
+    /// the fix typed `was` in front of `'t`.
+    private var wordGoesOnAfterTheCaret: Bool {
+        guard let next = textAfter.first else { return false }
+        if next.isLetter || next.isNumber { return true }
+        return (next == "'" || next == "’") && textAfter.dropFirst().first?.isLetter == true
+    }
+
+    /// The whole token the caret sits inside when what follows the caret is a mark with more of
+    /// the token after it (`.com/start`, `@example.com`, `_count`): the run of non-space text
+    /// before the caret and the one after it, put together. Nil when the caret is not inside such
+    /// a token. Marks with no letter or digit after them before a space (`recieve|. Thanks`,
+    /// `recieve|...`, `teh|).`) only end the word, and the word is judged as before.
+    private func tokenAcrossTheCaret() -> String? {
+        guard let next = textAfter.first, !next.isWhitespace, !next.isLetter, !next.isNumber else { return nil }
+        let rest = textAfter.prefix { !$0.isWhitespace }
+        guard rest.contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
+        let start = precedingText.lastIndex(where: \.isWhitespace).map { precedingText.index(after: $0) } ?? precedingText.startIndex
+        return String(precedingText[start...]) + rest
     }
 
     /// The settings without the automatic fix, for a capitalized word inside a sentence that is
@@ -285,12 +328,19 @@ final class TypoGateInputs {
     /// misspellings one letter before they became `debounce` and `cloudformation` (305 of the
     /// 1,067 bundled terms had such a start), and a kept name was flagged on its way to being
     /// typed in full.
+    ///
+    /// The `n't` contractions are a third such case. They sit at the end of the dictionary with a
+    /// count below the common-word floor, so no common word starts with `didn` or `weren`, and
+    /// one key before the apostrophe the stem got a bar offering `did` (taking it and typing on
+    /// gave `did't`). So letters that are the stem of a contraction in the dictionary are a word
+    /// in progress too.
     func isWordInProgress(_ word: String) -> Bool {
         // Asked on its own: `sources` also looks up every word a slip, a sound or a missing letter
         // away, a walk over thousands of dictionary words, and this runs for each letter of each
         // word as it is typed, where the answer is nearly always yes and the rest is thrown away.
         let lowered = word.lowercased()
-        if let language = language(for: word), dependencies.symSpellCorrector.isCommonWordPrefix(lowered, language: language) {
+        if let language = language(for: word), dependencies.symSpellCorrector.isCommonWordPrefix(lowered, language: language)
+            || dependencies.symSpellCorrector.isDictionaryWord(lowered + "'t", language: language) {
             return true
         }
         return dependencies.technicalTerms.contains { $0.hasPrefix(lowered) } || memory?.isStartOfKeptWord(lowered) == true
@@ -695,11 +745,16 @@ final class TypoGateInputs {
         return { bigrams.count(first: previousWord, second: $0) }
     }
 
+    /// The sentence model's score for a word at the caret, the text before it read once per cycle:
+    /// the ranker asks it for every candidate, and the gate ranks a word more than once.
     private func sentenceContextScore() -> ((String) -> Double)? {
+        if let sentenceScorer { return sentenceScorer }
         guard let score = dependencies.sentenceContextScore else { return nil }
         guard let textBefore = CurrentWordExtractor.textBeforeTrailingWord(in: precedingText),
               textBefore.contains(where: \.isLetter) else { return nil }
-        return { score(textBefore, $0) }
+        let scorer = dependencies.sentenceContextScorer?(textBefore) ?? { score(textBefore, $0) }
+        sentenceScorer = scorer
+        return scorer
     }
 
     private func personalContextCount() -> ((String) -> Int)? {

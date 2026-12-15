@@ -1,0 +1,4 @@
+## A sentence reworked again and again: clicks, words put in, words taken out.
+We will meet on Friday at noon. Bring the notes.⟦after will ⟧probably ⟦after Friday ⟧⟦deleteWord⟧Monday ⟦after the ⟧printed ⟦end⟧ If you cant come, tell me tommorow.⟦after meet ⟧⟦pick again⟧⟦end⟧ Thanks!
+=== EXPECT
+We will probably meet again on Monday at noon. Bring the printed notes. If you can't come, tell me tomorrow. Thanks!

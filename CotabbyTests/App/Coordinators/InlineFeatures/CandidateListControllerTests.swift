@@ -386,7 +386,7 @@ final class CandidateListControllerTests: XCTestCase {
         // #given a mid-word bar
         let harness = makeHarness(precedingText: "ask Kubernets")
         var announced: [String] = []
-        harness.controller.onPickTyped = { text, addedSpace in if addedSpace { announced.append(text) } }
+        harness.controller.onPickTyped = { text, addedSpace, _ in if addedSpace { announced.append(text) } }
         harness.controller.presentChoices(harness.barOffer(typo: "Kubernets", fixes: ["Kubernetes"]))
 
         // #when the quoted slot is picked
@@ -439,11 +439,25 @@ final class CandidateListControllerTests: XCTestCase {
         XCTAssertEqual(harness.inserter.replacements.map(\.text), ["dad "])
     }
 
+    func test_pickForANewWordTypedInFrontOfAnother_endsInASpace() {
+        // #given a slip typed as a new word straight in front of `and`, as the strip counted it
+        let harness = makeHarness(precedingText: "my dady", trailingText: "and more")
+        harness.controller.isNewWordTyped = { $0.hasSuffix("dady") }
+        harness.controller.presentChoices(harness.barOffer(typo: "dady", fixes: ["dad", "day"]))
+
+        // #when the best fix is picked
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the two words are kept apart: `my dad and more`
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["dad "])
+    }
+
     func test_pickWithTextAfterTheCaret_doesNotAnnounceASpaceItDidNotType() {
         // #given a listener for "the pick typed its own space" and a caret in front of a comma
         let harness = makeHarness(precedingText: "I saw my dady", trailingText: ", and left")
         var announced: [String] = []
-        harness.controller.onPickTyped = { text, addedSpace in if addedSpace { announced.append(text) } }
+        harness.controller.onPickTyped = { text, addedSpace, _ in if addedSpace { announced.append(text) } }
         harness.controller.presentChoices(harness.barOffer(typo: "dady", fixes: ["dad", "day"]))
 
         // #when the best fix is picked
@@ -459,7 +473,7 @@ final class CandidateListControllerTests: XCTestCase {
         let harness = makeHarness(precedingText: "I saw my dady ")
         var told: [String] = []
         var spaces: [Bool] = []
-        harness.controller.onPickTyped = { text, addedSpace in
+        harness.controller.onPickTyped = { text, addedSpace, _ in
             told.append(text)
             spaces.append(addedSpace)
         }
@@ -512,7 +526,7 @@ final class CandidateListControllerTests: XCTestCase {
         // #given a listener and a mid-word slip with an emoji earlier in the field
         let harness = makeHarness(precedingText: "👍🏽 my dady")
         var announced: [String] = []
-        harness.controller.onPickTyped = { text, addedSpace in if addedSpace { announced.append(text) } }
+        harness.controller.onPickTyped = { text, addedSpace, _ in if addedSpace { announced.append(text) } }
         harness.controller.presentChoices(harness.barOffer(typo: "dady", fixes: ["dad", "day"]))
 
         // #when the best fix is picked

@@ -1,0 +1,4 @@
+## Many words taken from the strip, some after slips, some before marks.
+I ⟦pick would⟧like to ⟦pick know⟧more ⟦pick about⟧the ⟦pick project⟧and ⟦pick who⟧is ⟦pick working⟧on it. ⟦pick Please⟧send me the ⟦pick document⟧when you ⟦pick can⟧, and ⟦pick tell⟧the ⟦pick others⟧too.
+=== EXPECT
+I would like to know more about the project and who is working on it. Please send me the document when you can, and tell the others too.

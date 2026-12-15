@@ -1,0 +1,4 @@
+## Words put in front of other words, with and without a space, after the text is written.
+My name Sam and I work on the data team. The build broke last night (again) and we fixed it.⟦after My ⟧⟦pick first⟧⟦after name ⟧is ⟦after the ⟧new ⟦after broke ⟧becuase of a bad file ⟦end⟧ It should be fine now.
+=== EXPECT
+My first name is Sam and I work on the new data team. The build broke because of a bad file last night (again) and we fixed it. It should be fine now.

@@ -524,7 +524,10 @@ extension SuggestionCoordinator {
     }
 
     /// The gate's thresholds for this writer right now: the auto-fix bar rises with their undo rate.
-    private func typoGateSettings() -> TypoGate.Settings {
+    /// `precedingText`: the text the decision is for, to ask the strip whether its last letters
+    /// are a new word typed in front of other text. Asked when the decision is made, not when
+    /// its inputs were prepared: those are made at the key, before the strip has heard it.
+    private func typoGateSettings(before precedingText: String? = nil) -> TypoGate.Settings {
         var gateSettings = TypoGate.Settings(
             suppressCompletionsOnTypo: settingsSnapshot.suppressCompletionsOnTypo,
             offerTypoCorrections: settingsSnapshot.offerTypoCorrections,
@@ -540,6 +543,9 @@ extension SuggestionCoordinator {
                 autoApplied: qualityMetricsStore.counters.correctionsAutoApplied,
                 reverted: qualityMetricsStore.counters.correctionsAutoReverted
             )
+        }
+        if let precedingText {
+            gateSettings.newWordInFrontOfText = wordPredictionPresenter?.isNewWordTyped(before: precedingText) ?? false
         }
         return gateSettings
     }
@@ -610,7 +616,7 @@ extension SuggestionCoordinator {
         guard settingsSnapshot.suppressCompletionsOnTypo else { return nil }
         let inputs = TypoGateInputs(dependencies: spellingEngineDependencies, precedingText: precedingText, textAfter: textAfter)
         // A bar that is held back takes nothing from the strip, so the strip draws for this key.
-        let decision = inputs.decide(settings: typoGateSettings())
+        let decision = inputs.decide(settings: typoGateSettings(before: precedingText))
         isSpellingPendingForLastKey = decision != .proceed && !holdsBack(decision, precedingText: precedingText)
         preparedTypoGate = PreparedTypoGate(precedingText: precedingText, textAfter: textAfter, inputs: inputs)
         traceTyping("prepared")
@@ -667,7 +673,7 @@ extension SuggestionCoordinator {
             CotabbyLogger.suggestion.debug("Fix from the keys not typed: this word's fix is still awaited")
             return false
         }
-        let decision = prepared.inputs.decide(settings: typoGateSettings())
+        let decision = prepared.inputs.decide(settings: typoGateSettings(before: prepared.precedingText))
         guard case let .applyCorrection(word, correctedWord) = decision else { return false }
         // This text has been looked at; the read that shows it later must not start over.
         typedTextCheck = TypedTextCheck(field: field, pollGeneration: hostPublishPollGeneration, checkedPrecedingText: text)
@@ -727,7 +733,7 @@ extension SuggestionCoordinator {
         noticeSelfCorrections(precedingText: context.precedingText)
         // Settling may just have found that the writer undid this very fix (`dismissedTypo`).
         guard dismissedTypo == nil else { return false }
-        let decision = prepared.inputs.decide(settings: typoGateSettings())
+        let decision = prepared.inputs.decide(settings: typoGateSettings(before: prepared.precedingText))
         // Asked last, because asking records this text as looked at. The normal route asks again
         // for the same text when this lane stands down, and gets the same answer. A bar that is
         // held back is nothing to hurry: it goes the normal route, which takes the prepared work.
@@ -779,7 +785,7 @@ extension SuggestionCoordinator {
                 precedingText: rawContext.precedingText,
                 textAfter: rawContext.trailingText
             )
-        let decision = inputs.decide(settings: typoGateSettings())
+        let decision = inputs.decide(settings: typoGateSettings(before: rawContext.precedingText))
         traceTyping("decided")
         return carryOut(decision, inputs: inputs, rawContext: rawContext, workID: workID)
     }
@@ -1164,6 +1170,9 @@ extension SuggestionCoordinator {
             },
             sentenceContextScore: nextWordModel.map { model in
                 { NextWordPredictor.contextScore(of: $1, after: $0, model: model) }
+            },
+            sentenceContextScorer: nextWordModel.map { model in
+                { NextWordPredictor.contextScorer(after: $0, model: model) }
             },
             personalWords: personalVocabulary.map { vocabulary in { vocabulary.matches(for: $0) } },
             autoFixModel: autoFixModel,

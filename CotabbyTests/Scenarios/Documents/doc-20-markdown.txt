@@ -1,0 +1,36 @@
+## A page in Markdown: headings, bold, a table, a fence of code, links and check boxes.
+# How to run it
+
+First read **this part**, becuase it is short. Then:
+
+```
+git clone https://example.com/repo.git
+cd repo && make teh_target
+```
+
+| name | size |
+| --- | --- |
+| small | 10 |
+
+- [x] write the _first_ test
+- [ ] ask for a reveiw of the code
+
+See [the guide](https://example.com/guide) for more, or ask somone in the chat.
+=== EXPECT
+# How to run it
+
+First read **this part**, because it is short. Then:
+
+```
+git clone https://example.com/repo.git
+cd repo && make teh_target
+```
+
+| name | size |
+| --- | --- |
+| small | 10 |
+
+- [x] write the _first_ test
+- [ ] ask for a review of the code
+
+See [the guide](https://example.com/guide) for more, or ask someone in the chat.

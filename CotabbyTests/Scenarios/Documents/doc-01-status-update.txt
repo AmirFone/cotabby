@@ -1,0 +1,18 @@
+## A long status message: slips fixed at the space, picks, a link, brackets, a list.
+Quick update on the report (see https://example.com/docs/page?id=7 for the draft): the first version was wrong becuase two of the tables were never loaded. I will definately have the new one ready by tommorow, and I would like to ⟦pick share⟧it with the team before we meet.
+
+What changed:
+- The totals [page 4] now match the summary, which they did not untill today.
+- We removed the “old” column; it was seperate from the rest and nobody used it.
+- The chart is 30% smaller (about 12 KB) and it loads in under 2 seconds!
+
+Please let me know if you recieve any errors. Thanks 🎉
+=== EXPECT
+Quick update on the report (see https://example.com/docs/page?id=7 for the draft): the first version was wrong because two of the tables were never loaded. I will definitely have the new one ready by tomorrow, and I would like to share it with the team before we meet.
+
+What changed:
+- The totals [page 4] now match the summary, which they did not until today.
+- We removed the “old” column; it was separate from the rest and nobody used it.
+- The chart is 30% smaller (about 12 KB) and it loads in under 2 seconds!
+
+Please let me know if you receive any errors. Thanks 🎉

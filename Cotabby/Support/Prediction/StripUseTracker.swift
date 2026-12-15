@@ -80,6 +80,16 @@ nonisolated struct StripUseTracker {
     private var draws: [StripUse.Draw] = []
     /// Nil until something was timed for the current word.
     private var timing: StripUse.Timing?
+    /// A word was finished since the last `takeWordFinishedWithoutStrip` with no strip drawn for
+    /// any of its letters. Such a word used to leave nothing in the record, so a day of "the strip
+    /// did not show up" could not be told from a day of typing where none was needed.
+    private var wordFinishedWithoutStrip = false
+
+    /// Whether a word was finished with no strip since the last call; asking clears it.
+    mutating func takeWordFinishedWithoutStrip() -> Bool {
+        defer { wordFinishedWithoutStrip = false }
+        return wordFinishedWithoutStrip
+    }
 
     /// A key of the current word reached Cotabby `milliseconds` after it was pressed.
     mutating func note(keyHeardAfter milliseconds: Int) {
@@ -153,7 +163,7 @@ nonisolated struct StripUseTracker {
             base = textBase
             return nil
         }
-        guard textBase != previous else { return nil }
+        guard !Self.haveTheSameEnd(textBase, previous) else { return nil }
         defer {
             base = textBase
             first = []
@@ -162,11 +172,11 @@ nonisolated struct StripUseTracker {
             draws = []
             timing = nil
         }
-        guard textBase.hasPrefix(previous) else { return nil }
-        let added = textBase.dropFirst(previous.count)
-        let word = added.prefix { Self.isWordCharacter($0) }
-        guard !word.isEmpty, !added.dropFirst(word.count).contains(where: Self.isWordCharacter),
-              !first.isEmpty || !last.isEmpty else { return nil }
+        guard let word = Self.wordFinished(after: previous, toMake: textBase) else { return nil }
+        guard !first.isEmpty || !last.isEmpty else {
+            wordFinishedWithoutStrip = true
+            return nil
+        }
         return StripUse(
             before: Self.sentenceSoFar(previous), word: String(word),
             shownFirst: first, shownLast: last, lettersTyped: lastLetters, pickedSlot: nil, draws: draws,
@@ -178,10 +188,11 @@ nonisolated struct StripUseTracker {
     /// in the letters typed so far).
     mutating func picked(slot: Int?, word: String, shown: [String], textBefore: String) -> StripUse {
         let (textBase, prefix) = Self.split(textBefore)
+        let sameWord = base.map { Self.haveTheSameEnd(textBase, $0) } ?? false
         let use = StripUse(
             before: Self.sentenceSoFar(textBase), word: word,
-            shownFirst: base == textBase ? first : [], shownLast: shown,
-            lettersTyped: prefix.count, pickedSlot: slot, draws: base == textBase ? draws : [],
+            shownFirst: sameWord ? first : [], shownLast: shown,
+            lettersTyped: prefix.count, pickedSlot: slot, draws: sameWord ? draws : [],
             timing: timing
         )
         reset()
@@ -212,24 +223,55 @@ nonisolated struct StripUseTracker {
         character.isLetter || character == "'" || character == "’"
     }
 
+    /// Whether two texts before the caret are the same, judged by their last characters.
+    ///
+    /// The focus reader keeps only the last 8,192 UTF-16 units before the caret, so in a long
+    /// note every key pushes a character out at the front and no two reads are equal as wholes.
+    /// Compared whole, every read looked like a new text: the word's strips were wiped on each
+    /// key, and no word typed past that point was ever recorded. The same tail length as
+    /// `TextFromKeys` uses, for the same reason.
+    private static func haveTheSameEnd(_ one: some StringProtocol, _ other: some StringProtocol) -> Bool {
+        one.suffix(TextFromKeys.comparedTailLength) == other.suffix(TextFromKeys.comparedTailLength)
+    }
+
+    /// The word that turned `previous` into `textBase`, when one word and the marks after it are
+    /// all that was added; nil after any other change.
+    ///
+    /// Read from the end, so only the added part and a bounded tail are looked at: `textBase` ends
+    /// in the marks after the word (a base never ends in a letter), in front of them is the word,
+    /// and what is left must end as `previous` does. Taking `previous` off the front instead
+    /// needed the two to start at the same character, which a long note's reads never do, and
+    /// counted every character of the field at each finished word.
+    private static func wordFinished(after previous: String, toMake textBase: String) -> Substring? {
+        let wordEnd = textBase.reversed().drop { !isWordCharacter($0) }.startIndex.base
+        let beforeWord = textBase[..<wordEnd].reversed().drop(while: isWordCharacter).startIndex.base
+        let word = textBase[beforeWord..<wordEnd]
+        guard !word.isEmpty, haveTheSameEnd(textBase[..<beforeWord], previous) else { return nil }
+        return word
+    }
+
     /// The part of `text` after its last sentence end, without the space that follows it.
     ///
-    /// A dot ends a sentence only with a space after it. Cut at any dot, the text before a word
-    /// typed after a web address began at the address's last dot (`com/team/page and`), which no
-    /// longer looked like an address to the rule that keeps addresses out of the training record
-    /// (`TrainingLog.isProse`), so the path was saved with the word.
+    /// Where a sentence ends is `NextWordPredictor`'s rule, so the record says the strip predicted
+    /// from the sentence it did: cut at the dot of `e.g.`, the record began a new sentence where
+    /// the strip saw none. A dot ends a sentence only with a space after it here. Cut at any dot,
+    /// the text before a word typed after a web address began at the address's last dot
+    /// (`com/team/page and`), which no longer looked like an address to the rule that keeps
+    /// addresses out of the training record (`TrainingLog.isProse`), so the path was saved with
+    /// the word.
+    ///
+    /// Only the end of the text is searched. Nothing more than `maximumBefore` characters back can
+    /// be in the result, and walking back to the sentence start in a long message with no full
+    /// stop counted the whole field at every finished word. The search reaches back over white
+    /// space past that, so a sentence end hidden in it is still found.
     static func sentenceSoFar(_ text: String) -> String {
-        var end = text.endIndex
-        var start = text.startIndex
-        while let mark = text[..<end].lastIndex(where: { ".!?\n".contains($0) }) {
-            let next = text.index(after: mark)
-            if text[mark] != "." || (next < text.endIndex && text[next].isWhitespace) {
-                start = next
-                break
-            }
-            end = mark
-        }
-        let sentence = text[start...].drop { $0.isWhitespace }
+        let body = Substring(text)
+        var floor = body.index(body.endIndex, offsetBy: -(maximumBefore + 1), limitedBy: body.startIndex) ?? body.startIndex
+        while floor > body.startIndex, body[floor].isWhitespace { floor = body.index(before: floor) }
+        // With no end found, the sentence began at or before `floor`, whose character is not
+        // white space: the sentence is longer than what is kept and is cut below.
+        let start = NextWordPredictor.lastSentenceEnd(in: body, notBefore: floor, dotNeedsASpace: true) ?? floor
+        let sentence = body[start...].drop { $0.isWhitespace }
         var tail = sentence.suffix(maximumBefore)
         // Cut back to a whole word: cut by count alone, a long line with no full stop could
         // begin in the middle of a web address, and the half that was left no longer looked

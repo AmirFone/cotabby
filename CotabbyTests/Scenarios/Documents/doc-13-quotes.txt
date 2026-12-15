@@ -1,0 +1,4 @@
+## Quotes of every kind, nested marks, dashes and dots.
+She said "we should wait" and then left... I asked why — twice — and got no anwser. The sign read 'closed', but the door was open?! Odd. (Maybe they forgot [again].) Anyway, my friend called it “a good day”; I would not go that far.
+=== EXPECT
+She said "we should wait" and then left... I asked why — twice — and got no answer. The sign read 'closed', but the door was open?! Odd. (Maybe they forgot [again].) Anyway, my friend called it “a good day”; I would not go that far.

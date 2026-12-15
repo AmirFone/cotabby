@@ -76,7 +76,7 @@ final class NextWordPredictorTests: XCTestCase {
 
     private func withRecent(_ recent: String?, common: Set<String> = ["the", "that"]) -> NextWordPredictor.Sources {
         var sources = sources()
-        sources.recentWord = { _ in recent }
+        sources.recentWords = { _ in recent.map { [$0] } ?? [] }
         sources.isCommonWord = { common.contains($0) }
         return sources
     }
@@ -157,6 +157,19 @@ final class NextWordPredictorTests: XCTestCase {
         XCTAssertFalse(NextWordPredictor.isAnotherForm("plan", "place"))
     }
 
+    func test_isAnotherForm_takesAnEndingAfterADoubledLetterOrAFinalE() {
+        // #then a longer word whose extra letters are an ending, so spelled, is a form
+        XCTAssertTrue(NextWordPredictor.isAnotherForm("plan", "planned"))
+        XCTAssertTrue(NextWordPredictor.isAnotherForm("maker", "make"))
+        XCTAssertTrue(NextWordPredictor.isAnotherForm("studying", "studied"))
+    }
+
+    func test_isAnotherForm_aLongerWordThatOnlyStartsWithTheOther_isNot() {
+        // #then extra letters that are no ending make another word
+        XCTAssertFalse(NextWordPredictor.isAnotherForm("invent", "inventory"))
+        XCTAssertFalse(NextWordPredictor.isAnotherForm("art", "article"))
+    }
+
     func test_neverSuggestedWord_leavesTheStrip_fromAnyList() {
         // #given a strip holding a word the writer said never to suggest, which is also recent
         var sources = withRecent("inventory")
@@ -172,13 +185,79 @@ final class NextWordPredictorTests: XCTestCase {
     func test_predict_withARecentWord_leadsTheStrip() {
         // #given the table prefers another word for these letters
         var recentSources = withRecent("greenhouse")
-        recentSources.recentWord = { $0 == "gre" ? "greenhouse" : nil }
+        recentSources.recentWords = { $0 == "gre" ? ["greenhouse"] : [] }
 
         // #when the letters are typed
         let prediction = NextWordPredictor.predict(textBefore: "I want to gre", sources: recentSources)
 
         // #then the recent word is the Tab word
         XCTAssertEqual(prediction?.words.first, "greenhouse")
+    }
+
+    private func withRecentDictionaryWord(_ recent: String) -> NextWordPredictor.Sources {
+        var sources = withRecent(recent)
+        sources.isDictionaryWord = { ["financial", "fine", "final", "finished"].contains($0) }
+        return sources
+    }
+
+    func test_recentDictionaryWord_notInTheStrip_leavesTheTabSlotAlone() {
+        // #given a recent dictionary word the model did not rank for this sentence
+        let sources = withRecentDictionaryWord("financial")
+
+        // #when the strip is ordered
+        let words = NextWordPredictor.withRecentWordFirst(["fine", "finished", "final"], prefix: "fin", written: nil, sources: sources)
+
+        // #then the model's order stands: recency alone is too weak a sign among English words
+        XCTAssertEqual(words, ["fine", "finished", "final"])
+    }
+
+    func test_recentDictionaryWord_inTheStrip_takesTheTabSlot() {
+        // #given a recent dictionary word the model ranked lower in the strip
+        let sources = withRecentDictionaryWord("financial")
+
+        // #when the strip is ordered
+        let words = NextWordPredictor.withRecentWordFirst(["fine", "financial", "final"], prefix: "fin", written: nil, sources: sources)
+
+        // #then it comes forward
+        XCTAssertEqual(words, ["financial", "fine", "final"])
+    }
+
+    func test_recentTermTheDictionaryLacks_notInTheStrip_takesTheTabSlot() {
+        // #given a recent term no dictionary has, which the model could not rank
+        let sources = withRecentDictionaryWord("finops")
+
+        // #when the strip is ordered
+        let words = NextWordPredictor.withRecentWordFirst(["fine", "finished", "final"], prefix: "fin", written: nil, sources: sources)
+
+        // #then it leads all the same: that rescue is what the list is for
+        XCTAssertEqual(words.first, "finops")
+    }
+
+    private func withRecentIdentifier() -> NextWordPredictor.Sources {
+        var sources = withRecent("getperson")
+        sources.recentDisplay = { $0 == "getperson" ? "GetPerson" : nil }
+        return sources
+    }
+
+    func test_predict_recentWordWithInnerCapitals_isShownAsWritten() {
+        // #when the start of a recent identifier is typed, with the table alone
+        let prediction = NextWordPredictor.predict(textBefore: "I want to GetPe", sources: withRecentIdentifier())
+
+        // #then it is offered with its capitals, not as `Getperson`
+        XCTAssertEqual(prediction?.words.first, "GetPerson")
+    }
+
+    func test_predict_withTheLanguageModel_recentWordWithInnerCapitals_isShownAsWritten() {
+        // #given a language model answer that does not know the identifier
+        var sources = withRecentIdentifier()
+        let answer = LanguageModelFixture.scores(textBefore: "I want to GetPe", ["get": 0.5, "getting": 0.2])
+        sources.languageModel = { _ in answer }
+
+        // #when its start is typed
+        let prediction = NextWordPredictor.predict(textBefore: "I want to GetPe", sources: sources)
+
+        // #then it is offered with its capitals
+        XCTAssertEqual(prediction?.words.first, "GetPerson")
     }
 
     // MARK: - Reading the end of a long text
@@ -1162,6 +1241,92 @@ final class NextWordPredictorTests: XCTestCase {
 
         // #then a new sentence starts
         XCTAssertEqual(Set(prediction?.words.prefix(2) ?? []), ["I", "The"])
+    }
+
+    func test_initialOrDottedAcronym_doesNotStartASentence() {
+        // #given texts whose last dot ends an initial or a dotted acronym
+        for text in ["We want it in the U.S. ", "We want J. "] {
+            let prediction = NextWordPredictor.predict(textBefore: text, sources: sources())
+
+            // #then the next word continues the sentence in lowercase, as the capitalizer reads it
+            XCTAssertEqual(prediction?.words.first, "the", text)
+        }
+    }
+
+    func test_numberWithAFullStop_isNoInitial_andEndsTheSentence() {
+        // #given a sentence that ends on a one-digit number
+        let prediction = NextWordPredictor.predict(textBefore: "We want step 5. ", sources: sources())
+
+        // #then the next word starts a sentence
+        XCTAssertEqual(Set(prediction?.words.prefix(2) ?? []), ["I", "The"])
+    }
+
+    func test_closingQuoteAndASpace_doNotStartASentence() {
+        // #given a quoted sentence closed by a straight or a curly quote, and the narration going on
+        for text in ["She asked \"Why?\" ", "She said “Stop.” "] {
+            let prediction = NextWordPredictor.predict(textBefore: text, sources: sources())
+
+            // #then the next word continues the sentence in lowercase
+            XCTAssertEqual(prediction?.words.first, "the", text)
+        }
+    }
+
+    // MARK: - Line breaks
+
+    func test_everyKindOfLineBreak_startsASentence() {
+        // #given a line ended by each line break a field can hold
+        for lineBreak in ["\n", "\r\n", "\r", "\u{2028}", "\u{2029}"] {
+            let prediction = NextWordPredictor.predict(textBefore: "We want it" + lineBreak, sources: sources())
+
+            // #then the strip offers sentence openers, with their capital
+            let name = lineBreak.unicodeScalars.map { String($0.value, radix: 16) }.joined()
+            XCTAssertEqual(Set(prediction?.words.prefix(2) ?? []), ["I", "The"], name)
+        }
+    }
+
+    // MARK: - The sentence start, read from the end of a long text
+
+    func test_sentenceEndAtAnyDistanceFromTheCaret_isFoundAfterALongRunOnLine() {
+        // #given a long line with no full stop, then a sentence end, then sentences of every length
+        // up to well past the part of the text that is searched first
+        let runOn = String(repeating: "and then we talked about the plan ", count: 200)
+        let words = ["we", "e.g.", "Sam", "12", "going", "want", "to"]
+        for length in stride(from: 0, through: 70, by: 3) {
+            let sentence = (0..<length).map { words[($0 * 5 + length) % words.count] }.joined(separator: " ") + " "
+
+            // #when the strip is drawn at the end of it
+            let afterRunOn = NextWordPredictor.predict(textBefore: runOn + "Done. " + sentence, sources: sources())
+
+            // #then it reads the same sentence as when nothing came before the end
+            XCTAssertEqual(afterRunOn, NextWordPredictor.predict(textBefore: "Done. " + sentence, sources: sources()), "length \(length)")
+        }
+    }
+
+    func test_sentenceStartBehindAnEndWithTooFewWords_isStillFound() {
+        // #given a sentence of two words and a long run of dashes, longer than the end searched first
+        let text = "We left. I want " + String(repeating: "-", count: 300) + " "
+
+        // #when the strip is drawn
+        let prediction = NextWordPredictor.predict(textBefore: text, sources: sources())
+
+        // #then the dashes hold no word, and the sentence before them is the context
+        XCTAssertEqual(prediction, NextWordPredictor.predict(textBefore: "We left. I want ", sources: sources()))
+    }
+
+    // MARK: - The sentence start for saved text
+
+    func test_sentenceStartForSavedText_passesAbbreviationsAndDotsInsideAToken() {
+        // #given finished sentences as a learner or the training record reads them
+        let abbreviated: Substring = "Bring snacks, e.g. fruit or nuts"
+        let addressed: Substring = "Done. See report.txt for more"
+
+        // #when their start is asked for, with a dot needing a space after it to end a sentence
+        let first = NextWordPredictor.sentenceStart(of: abbreviated, dotNeedsASpace: true)
+        let second = NextWordPredictor.sentenceStart(of: addressed, dotNeedsASpace: true)
+
+        // #then `e.g.` and the dot of the file name end nothing
+        XCTAssertEqual(abbreviated[first...], "Bring snacks, e.g. fruit or nuts")
+        XCTAssertEqual(addressed[second...], " See report.txt for more")
     }
 
     // MARK: - A word begun after an opening single quote

@@ -497,6 +497,78 @@ final class TextFromKeysTests: XCTestCase {
         XCTAssertTrue(keys.holds("the report "))
     }
 
+    // MARK: - Return that added a line
+
+    func test_aReadShowingTheNewLineUnderTheOldOne_isPlacedAmongTheKeys() {
+        // #given a line typed after Return, followed as if the field had been emptied
+        var keys = typed("untill", after: "")
+
+        // #when a read shows the whole note, one key behind
+        XCTAssertTrue(keys.placeNewLine(in: "First line.\nuntil", below: "First line."))
+
+        // #then the keys hold the note with every letter, and that read is only behind
+        XCTAssertEqual(keys.text, "First line.\nuntill")
+        XCTAssertTrue(keys.isEarlierState("First line.\nuntil"))
+        XCTAssertFalse(keys.isEarlierState("First line.\nunt"), "a state from before that read is not one to wait out")
+    }
+
+    func test_aReadTwoKeysBehind_leavesTheStatesStillToCome() {
+        // #given a word typed on the new line
+        var keys = typed("report", after: "")
+
+        // #when the read has four of its letters
+        XCTAssertTrue(keys.placeNewLine(in: "ok\nrepo", below: "ok"))
+
+        // #then the one between is a state the app has still to show
+        XCTAssertTrue(keys.isEarlierState("ok\nrepor"))
+        XCTAssertTrue(keys.holds("ok\nreport"))
+    }
+
+    func test_aReadOfTheEmptyNewLine_isBehindTheFirstLetter() {
+        // #given the first character of a new line
+        var keys = typed("-", after: "")
+
+        // #when the app shows the line break and not yet the character
+        XCTAssertTrue(keys.placeNewLine(in: "ok\n", below: "ok"))
+
+        // #then that read is waited out, not taken for the text
+        XCTAssertEqual(keys.text, "ok\n-")
+        XCTAssertTrue(keys.isEarlierState("ok\n"))
+    }
+
+    func test_aListMarkerTheAppPutThere_staysInTheText() {
+        // #given an editor that goes on with the list by itself
+        var keys = typed("milk", after: "")
+
+        // #when the read shows its marker in front of the typed letters
+        XCTAssertTrue(keys.placeNewLine(in: "- eggs\n- mil", below: "- eggs"))
+
+        // #then
+        XCTAssertEqual(keys.text, "- eggs\n- milk")
+    }
+
+    func test_aMarkerTheWriterTyped_isNotCountedTwice() {
+        // #given a writer who types the marker
+        var keys = typed("- milk", after: "")
+
+        // #when
+        XCTAssertTrue(keys.placeNewLine(in: "- eggs\n- milk", below: "- eggs"))
+
+        // #then
+        XCTAssertEqual(keys.text, "- eggs\n- milk")
+    }
+
+    func test_aReadThatIsNotTheOldLineAndANewOne_isNotPlaced() {
+        // #given a line typed after Return
+        var keys = typed("then", after: "")
+
+        // #then the emptied field, another text and the line going on are not taken for it
+        XCTAssertFalse(keys.placeNewLine(in: "the", below: "See you"))
+        XCTAssertFalse(keys.placeNewLine(in: "Something else\nthe", below: "See you"))
+        XCTAssertFalse(keys.placeNewLine(in: "See you the", below: "See you"))
+        XCTAssertEqual(keys.text, "then")
+    }
+
     func test_inALongDocument_textsAreComparedByTheirEnds() {
         // #given a document longer than the part compared, read through a window that slid by one
         // character when a key was typed

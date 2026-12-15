@@ -170,17 +170,42 @@ final class TrainingLog {
     /// What the word strip showed for a word the writer has finished or picked.
     /// `preview`: the two-word preview's word for after this one (`NextWordPreview`), asked for
     /// only when the record is on, so a writer who keeps it off pays nothing for the trial.
+    ///
+    /// The words shown are not the writer's text: the strip offers listed usernames and addresses
+    /// from the third letter (`MyWords.token(startingWith:)`), so an address the writer never
+    /// typed could stand in every list of a line about `sample`. An address or a link among them
+    /// is kept by its outline (`RecentWords.shape(of:)`), which holds its slot, so where the
+    /// word meant stood is still counted, and nothing to read it back from.
     func noteStrip(_ use: StripUse, preview: (StripUse) -> NextWordPreview? = { _ in nil }) {
         guard isRecording, Self.isProse(use.before, use.word) else { return }
-        var use = use
+        var use = Self.withAddressesOutlined(use)
         use.preview = preview(use)
         append(.strip(use))
     }
 
+    /// `use` with every shown word that is an address, a link or code replaced by its outline.
+    private static func withAddressesOutlined(_ use: StripUse) -> StripUse {
+        func outlined(_ words: [String]) -> [String] {
+            words.map { FinishedSentenceExtractor.looksMachineReadable($0) ? RecentWords.shape(of: $0) : $0 }
+        }
+        return StripUse(
+            before: use.before, word: use.word, shownFirst: outlined(use.shownFirst), shownLast: outlined(use.shownLast),
+            lettersTyped: use.lettersTyped, pickedSlot: use.pickedSlot,
+            draws: use.draws.map { StripUse.Draw(typed: $0.typed, shown: outlined($0.shown)) },
+            timing: use.timing, preview: use.preview
+        )
+    }
+
     /// How Cotabby's own machinery behaved around a word (`TrainingNote`). Saved under the same
     /// rule as the word's other events: nothing from the middle of an address or code.
+    ///
+    /// A word that is already an outline (`a.a@a.a`, which the My Words notes give for an
+    /// address) is not tested as prose: it holds no text, and read as an address it threw away
+    /// the very note it was made to keep. The text before it still is.
     func note(_ note: TrainingNote) {
-        guard isRecording, Self.isProse(note.before, note.word) else { return }
+        guard isRecording else { return }
+        let word = note.word == RecentWords.shape(of: note.word) ? "" : note.word
+        guard Self.isProse(note.before, word) else { return }
         append(.note(note))
     }
 

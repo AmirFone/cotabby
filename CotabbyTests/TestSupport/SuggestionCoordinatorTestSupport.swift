@@ -256,7 +256,9 @@ func makeCoordinatorRig(
     overlayState: OverlayState = .hidden(reason: "initial"),
     lowPowerModeEnabled: Bool = false,
     settingsSnapshot: SuggestionSettingsSnapshot = CotabbyTestFixtures.settingsSnapshot(debounceMilliseconds: 1),
-    symSpellCorrector: SymSpellCorrector = SymSpellCorrector(preloadLanguage: nil)
+    symSpellCorrector: SymSpellCorrector = SymSpellCorrector(preloadLanguage: nil),
+    focusModel: (any SuggestionFocusProviding)? = nil,
+    suggestionInserter: (any SuggestionInserting)? = nil
 ) -> CoordinatorRig {
     let focusSnapshot = FocusSnapshot(
         applicationName: snapshot.applicationName,
@@ -279,10 +281,10 @@ func makeCoordinatorRig(
     let coordinator = SuggestionCoordinator(
         permissionManager: permissionProvider,
         lowPowerModeProvider: lowPowerModeProvider,
-        focusModel: focusProvider,
+        focusModel: focusModel ?? focusProvider,
         inputMonitor: inputMonitor,
         overlayController: overlayController,
-        suggestionInserter: inserter,
+        suggestionInserter: suggestionInserter ?? inserter,
         suggestionEngine: engine,
         suggestionSettings: settingsProvider,
         clipboardContextProvider: clipboardProvider,

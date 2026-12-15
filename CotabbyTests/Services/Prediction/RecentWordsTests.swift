@@ -177,6 +177,153 @@ final class RecentWordsTests: XCTestCase {
         XCTAssertNil(finished)
     }
 
+    func test_display_keepsTheWritersInnerCapitals() {
+        // #given an identifier with a capital inside it
+        let recent = makeList()
+        recent.note("GetPerson")
+
+        // #then the strip can show it as written
+        XCTAssertEqual(recent.display(of: "getperson"), "GetPerson")
+    }
+
+    func test_newest_staysTheLowercaseKey_forAWordWithCapitals() {
+        // #given an identifier with a capital inside it
+        let recent = makeList()
+        recent.note("GetPerson")
+
+        // #then the key the strip compares with is lowercase
+        XCTAssertEqual(recent.newest(startingWith: "GetP"), "getperson")
+    }
+
+    func test_display_isNothing_forACapitalAtTheStartOnly() {
+        // #given a word finished at a sentence's start
+        let recent = makeList()
+        recent.note("Agreement")
+
+        // #then that capital is not kept: it said where the word stood, not how it is written
+        XCTAssertNil(recent.display(of: "agreement"))
+    }
+
+    func test_display_isNothing_afterTheWordIsForgotten() {
+        // #given an identifier, then forgotten
+        let recent = makeList()
+        recent.note("GetPerson")
+        recent.forget("getperson")
+
+        // #then its spelling went with it
+        XCTAssertNil(recent.display(of: "getperson"))
+    }
+
+    func test_display_isNothing_afterTheWordDropsOut() {
+        // #given an identifier pushed out by fifty newer words
+        let recent = makeList()
+        recent.note("GetPerson")
+        for index in 0..<RecentWords.capacity { recent.note("word" + String(repeating: "x", count: index + 1)) }
+
+        // #then its spelling went with it
+        XCTAssertNil(recent.display(of: "getperson"))
+    }
+
+    func test_display_isNothing_afterClear() {
+        // #given an identifier, then the list cleared
+        let recent = makeList()
+        recent.note("GetPerson")
+        recent.clear()
+
+        // #then its spelling went with it
+        XCTAssertNil(recent.display(of: "getperson"))
+    }
+
+    func test_tokenFinished_numbersDashesAndBracketedWords_areNothing() {
+        // #given a number, a dash, and words in brackets or quotes, each ended by a space
+        let cases = [
+            ("in 2026", "in 2026 "), ("see -", "see - "), ("a (hello)", "a (hello) "), ("a [note", "a [note "),
+            ("say \"hi\"", "say \"hi\" ")
+        ]
+
+        // #when each is read
+        let finished = cases.compactMap { RecentWords.tokenFinished(before: $0.0, now: $0.1) }
+
+        // #then none is a username or an address to remember
+        XCTAssertEqual(finished, [])
+    }
+
+    func test_tokenFinished_aUsernameInBrackets_isTheUsername() {
+        // #given a username in brackets, ended by a space
+        let finished = RecentWords.tokenFinished(before: "ping (sam_rivera", now: "ping (sam_rivera) ")
+
+        // #then the brackets are trimmed off
+        XCTAssertEqual(finished, "sam_rivera")
+    }
+
+    /// A read the way the focus resolver builds one: a Core Foundation string of UTF-16 units,
+    /// cut with `NSString.substring`, so Swift sees a lazily bridged `NSString`.
+    private func bridgedRead(_ text: String) -> String {
+        let units = Array(text.utf16)
+        let cfString = CFStringCreateWithCharacters(nil, units, units.count) as NSString
+        return cfString.substring(to: cfString.length)
+    }
+
+    func test_tokenFinished_onALongBridgedRead_withANonBreakingSpace_isTheSameAsOnItsTail() {
+        // #given an 8,192-unit field ending in an address and the non-breaking space Chromium types
+        let handle = "dev_" + sampleAddress
+        let filler = String(repeating: "lorem ipsum ", count: 1_000)
+        let long = String(filler.prefix(8_192 - handle.utf16.count - 2)) + " "
+        let before = bridgedRead(long + handle), now = bridgedRead(long + handle + "\u{00A0}")
+
+        // #when it is read whole and as its last 300 characters
+        let whole = RecentWords.tokenFinished(before: before, now: now)
+        let tail = RecentWords.tokenFinished(before: String(before.suffix(300)), now: String(now.suffix(301)))
+
+        // #then both give the same token
+        XCTAssertEqual(whole, tail)
+    }
+
+    func test_tokenFinished_onALongBridgedRead_withANonBreakingSpace_isTheToken() {
+        // #given an 8,192-unit field ending in a username and a non-breaking space
+        let filler = String(repeating: "lorem ipsum ", count: 1_000)
+        let long = String(filler.prefix(8_192 - 12)) + " "
+        let before = bridgedRead(long + "sam_rivera"), now = bridgedRead(long + "sam_rivera\u{00A0}")
+
+        // #when it is read
+        let finished = RecentWords.tokenFinished(before: before, now: now)
+
+        // #then the username comes out
+        XCTAssertEqual(finished, "sam_rivera")
+    }
+
+    func test_tokenFinished_whenTheTextBeforeChanged_isNothing() {
+        // #given a read whose last letters differ from the one before, not only lengthen it
+        let finished = RecentWords.tokenFinished(before: "ping sam_rivera", now: "ping sam_riveru ")
+
+        // #then it is not taken as the same text with a break added
+        XCTAssertNil(finished)
+    }
+
+    func test_tokenFinished_whenBothReadsAreTheSameFullWindow_isTheToken() {
+        // #given two reads of a long note's window, the second slid on by the space just typed
+        let window = 8_192
+        let text = String(repeating: "We went over the plan. ", count: 400) + "see release-notes"
+        let before = String(text.suffix(window))
+        let now = String((text + " ").suffix(window))
+
+        // #when the space is noticed, the two reads being of equal length
+        let finished = RecentWords.tokenFinished(before: before, now: now)
+
+        // #then the token is found all the same
+        XCTAssertEqual(finished, "release-notes")
+    }
+
+    func test_tokenFinished_whenTheFullWindowChangedNearTheCaret_isNothing() {
+        // #given two full windows whose last letters differ, not only slide on
+        let text = String(repeating: "We went over the plan. ", count: 400)
+        let before = String((text + "ping sam_rivera").suffix(8_192))
+        let now = String((text + "ping sam_riveru ").suffix(8_192))
+
+        // #then it is not taken as the same text with a break added
+        XCTAssertNil(RecentWords.tokenFinished(before: before, now: now))
+    }
+
     func test_shape_isTheOutlineNotTheText() {
         // #given an address and a username with digits
         // #then only their outline remains

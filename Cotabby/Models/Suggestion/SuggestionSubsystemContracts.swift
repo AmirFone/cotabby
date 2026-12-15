@@ -428,9 +428,13 @@ protocol WordPredictionPresenting: AnyObject {
     /// the presenter still needs to know, to start following the keys from an empty field and
     /// to let go of what it remembered about the text that was there.
     func noteFieldHasNoText()
+    /// The letters at the end of `precedingText` were all typed in a row where the caret stands,
+    /// since it last moved by other means: a new word, also when text follows the caret.
+    func isNewWordTyped(before precedingText: String) -> Bool
 }
 
 extension WordPredictionPresenting {
+    func isNewWordTyped(before precedingText: String) -> Bool { false }
     func isOffering(_ word: String) -> Bool { false }
     var isSilencedForThisWord: Bool { false }
     func noteFieldHasNoText() {}

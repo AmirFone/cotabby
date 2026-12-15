@@ -1,0 +1,4 @@
+## Deleting, retyping, picking again: the strip and the fixes must follow every step.
+I think we should go with the second plan⟦delete 4⟧option. It is cheaper and⟦deleteWord⟧, as far as I can tell, also ⟦pick faster⟧to build. My friend said the same thing last week, but teh⟦delete 3⟧his reasons were different. We can ⟦pick start⟧⟦deleteWord⟧⟦pick begin⟧on Monday if everyone agrees.
+=== EXPECT
+I think we should go with the second option. It is cheaper , as far as I can tell, also faster to build. My friend said the same thing last week, but his reasons were different. We can begin on Monday if everyone agrees.
