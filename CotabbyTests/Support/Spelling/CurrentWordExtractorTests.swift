@@ -484,4 +484,44 @@ final class CurrentWordExtractorTests: XCTestCase {
     func test_isInsideMarkedCode_textWithNoBackticks_isFalse() {
         XCTAssertFalse(CurrentWordExtractor.isInsideMarkedCode("We recieve the notes "))
     }
+
+    func test_planBehindTheNextWord_onlyForAFewLettersOnTheSameLine() {
+        let cases: [(text: String, typed: String?)] = [
+            ("I think wich ho", "which ho"), ("I think wich, ho", "which, ho"), ("(wich ho", "which ho"), ("wich a b", "which a b"),
+            // Inside another word, joined to it, on the line above, too far back, or a dash of unknown length.
+            ("sandwich ho", nil), ("a-wich ho", nil), ("wichever ho", nil), ("wich\nho", nil), ("wich and then the", nil), ("wich -- h", nil),
+            // Nothing begun yet: that is the plan for the word at the caret.
+            ("I think wich", nil), ("no such word", nil)
+        ]
+        for (text, typed) in cases {
+            // #when
+            let plan = TypoCorrectionReplacementPlanner.planBehindTheNextWord(precedingText: text, expectedTypo: "wich", correctedWord: "which")
+            // #then
+            XCTAssertEqual(plan?.replacementText, typed, text)
+        }
+    }
+
+    func test_aMissedSpaceAfterAComma_readsTheWordBehindTheMark() {
+        // #then the word at the caret is the one after the mark, joined to what is before it
+        for (text, word) in [("was,from", "from"), ("great,thnaks", "thnaks"), ("ok;recieve", "recieve"), ("what?then", "then"), ("no!dont", "dont")] {
+            let result = CurrentWordExtractor.extract(from: text)
+            XCTAssertEqual(result?.word, word, text)
+            XCTAssertEqual(result?.isJoined, true, text)
+        }
+        // Lists of numbers and code are still no words.
+        for text in ["1,000", "a,b", "foo(x,y", "x=1,teh", ",teh"] { XCTAssertNil(CurrentWordExtractor.extract(from: text), text) }
+    }
+
+    func test_planForTheGrownWord_onlyWhileTheLettersLeadToThePickedWord() {
+        let plan = { (text: String, typo: String, word: String) in
+            TypoCorrectionReplacementPlanner.planForTheGrownWord(precedingText: text, expectedTypo: typo, correctedWord: word)
+        }
+        // #then the whole word is replaced when the letters typed since lead to the word picked
+        XCTAssertEqual(plan("I will definate", "definat", "definitely"), TypoCorrectionReplacement(backspaceCount: 8, replacementText: "definitely"))
+        XCTAssertEqual(plan("did you recieve", "recie", "receive"), TypoCorrectionReplacement(backspaceCount: 7, replacementText: "receive"))
+        // and not when they lead somewhere else, or the word did not grow
+        XCTAssertNil(plan("in wichita", "wich", "which"))
+        XCTAssertNil(plan("I think wich", "wich", "which"))
+        XCTAssertNil(plan("I think with", "wich", "which"))
+    }
 }

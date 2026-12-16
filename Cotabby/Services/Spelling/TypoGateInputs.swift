@@ -159,7 +159,37 @@ final class TypoGateInputs {
             realWordCandidates: realWordCandidates,
             autoFixConfidence: autoFixConfidence
         )
-        return settings.automaticallyFixTypos ? capitalizingIfNeeded(decision) : decision
+        let named = writingNamesInCapitals(decision)
+        return settings.automaticallyFixTypos ? capitalizingIfNeeded(named) : named
+    }
+
+    /// Gives a fix that is a name its capital: `tuseday` becomes Tuesday, as `tuesday` typed right
+    /// always has. The candidates come from a word list in lowercase, so a slip in a name used to
+    /// end as a second mistake, `on tuesday`, unasked or picked from the bar.
+    ///
+    /// The system checker says which words are names, by the same test the typed word gets
+    /// (`SpellingCandidateRanker.properNounCasing`): it rejects the word in lowercase and its first
+    /// guess is the same letters with a capital. A name that is also a word (`march`, `bill`) passes
+    /// in lowercase and is left alone, and so is a word the writer keeps in lowercase.
+    private func writingNamesInCapitals(_ decision: TypoGateDecision) -> TypoGateDecision {
+        func all(_ candidates: [SpellingCandidate]) -> [SpellingCandidate] {
+            candidates.map { SpellingCandidate(term: nameInCapitals($0.term) ?? $0.term, score: $0.score) }
+        }
+        switch decision {
+        case let .applyCorrection(typo, fix): return .applyCorrection(word: typo, correctedWord: nameInCapitals(fix) ?? fix)
+        case let .offerCorrection(typo, fix): return .offerCorrection(word: typo, correctedWord: nameInCapitals(fix) ?? fix)
+        case let .offerRankedCorrection(typo, candidates): return .offerRankedCorrection(word: typo, candidates: all(candidates))
+        case let .offerChoices(typo, candidates): return .offerChoices(word: typo, candidates: all(candidates))
+        case .proceed, .suppress, .offerRealWordFix: return decision
+        }
+    }
+
+    private func nameInCapitals(_ word: String) -> String? {
+        guard word == word.lowercased(), word.count > 2, word.allSatisfy(\.isLetter), !isWrittenInLowercase(word), isTypo(word) else {
+            return nil
+        }
+        let guesses = dependencies.spellChecker.nativeCorrections(for: word, language: language(for: word)?.rawValue)
+        return SpellingCandidateRanker.properNounCasing(of: word, native: guesses)
     }
 
     /// Whether the text after the caret carries on the word before it: a letter or a digit, or an
@@ -486,7 +516,25 @@ final class TypoGateInputs {
         confidenceByFinishedWord[word] = ordered.first.map { first in
             max(first.element.probability, secondOpinion(on: first.offset, ranked: ranked, features: features, from: model) ?? 0)
         }
-        return ordered.map(\.element.candidate)
+        let candidates = ordered.map(\.element.candidate)
+        // Asked and not made: whatever the judge says, it is under the threshold.
+        if Self.mayBeTwoWordsRunTogether(candidates) { confidenceByFinishedWord[word] = 0 }
+        return candidates
+    }
+
+    /// Whether the slip may be two words with the space between them missed, while the first
+    /// candidate is one other word: `contactus` read as `contacts`, `canagain` as `canadian`.
+    ///
+    /// The judge was trained on misspellings of single words, so to it the two words are only a
+    /// weak rival, and it was sure enough to type the wrong one. A missed space is an ordinary slip
+    /// for a fast writer, and a changed word is harder to notice afterwards than two words without
+    /// their space. So the bar shows both and the writer picks.
+    ///
+    /// Only for two words the pair table knows to follow each other (it counts 0 for the rest),
+    /// which hardly any misspelling of one word divides into by chance.
+    private static func mayBeTwoWordsRunTogether(_ ranked: [RankedSpellingCandidate]) -> Bool {
+        guard let first = ranked.first, first.signals.splitPairLog == nil else { return false }
+        return ranked.dropFirst().contains { ($0.signals.splitPairLog ?? 0) > 0 }
     }
 
     /// What the keyboard judge adds for the candidate the first judge put first: its own

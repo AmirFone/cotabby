@@ -60,6 +60,12 @@ final class SentenceProofreadingTests: XCTestCase {
         XCTAssertEqual(SentenceCapitalization.capitalized("i'm", textBefore: "then "), "I'm")
     }
 
+    func test_capitalization_leavesALetterWhoseCapitalIsTwoLetters() {
+        // #then one character copied from a PDF does not become `FI`
+        XCTAssertNil(SentenceCapitalization.capitalized("\u{FB01}ne", textBefore: ""))
+        XCTAssertNil(SentenceCapitalization.capitalized("\u{DF}traight", textBefore: ""))
+    }
+
     func test_capitalization_seesASentenceStartBehindAnOpeningBracket() {
         // #then a bracket in front of the word hides neither the start of the text nor a full stop
         XCTAssertEqual(SentenceCapitalization.capitalized("the", textBefore: "("), "The")

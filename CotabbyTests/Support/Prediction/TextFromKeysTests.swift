@@ -97,11 +97,89 @@ final class TextFromKeysTests: XCTestCase {
         // #when the app shows the first c, which is also the text now
         keys.settle(on: "abc")
 
-        // #then the Delete it has still to show is a state to wait out, and once the app has
-        // caught up nothing is left to wait for
+        // #then the Delete it has still to show is a state to wait out, however often the app is
+        // read before it moves on
         XCTAssertTrue(keys.isEarlierState("ab"))
         keys.settle(on: "abc")
+        XCTAssertTrue(keys.isEarlierState("ab"))
+
+        // #and once it shows a text that was not there before, nothing is left to wait for
+        keys.apply { $0 + "d" }
+        keys.settle(on: "abcd")
         XCTAssertFalse(keys.isEarlierState("ab"))
+    }
+
+    func test_appThatCapitalizes_itsOldStatesAreKnownForWhatTheyAre() {
+        // #given `al` typed and replaced by a pick, in an app that shows it as `Al`
+        var keys = TextFromKeys()
+        keys.settle(on: "")
+        for letter in "al" { keys.apply { $0 + String(letter) } }
+        keys.jump(to: "Always ", through: ["a", "", "A", "Al", "Alw", "Alwa", "Alway", "Always"])
+
+        // #then the read from before the pick is no news for its capital
+        XCTAssertTrue(keys.isEarlierState("AL"))
+
+        // #and the text now with another capital is news, not the past
+        XCTAssertFalse(keys.isEarlierState("always "))
+    }
+
+    func test_appThatCapitalizes_theLineFromBeforeATab_isNoNews() {
+        // #given `to` typed, shown as `To`, and a Tab that may have gone anywhere
+        var keys = TextFromKeys()
+        keys.settle(on: "")
+        for letter in "to" { keys.apply { $0 + String(letter) } }
+        keys.apply { _ in nil }
+
+        // #then
+        XCTAssertTrue(keys.isFromBeforeTheUnknown("To"))
+        XCTAssertFalse(keys.isFromBeforeTheUnknown("To\t"))
+    }
+
+    func test_heldDelete_intoLettersTypedSinceAClick_leavesThemAGuess() {
+        // #given a click, `friend` typed, and Delete held over it: three repeats sent, two acted on
+        var keys = TextFromKeys()
+        keys.settle(on: nil)
+        for letter in "friend" { keys.apply { $0 + String(letter) } }
+        for _ in 0..<3 { keys.apply { String($0.dropLast()) } }
+        keys.settleAfterAHeldKey()
+
+        // #then a read that ends like the guess is no better than one that does not
+        XCTAssertTrue(keys.isShortOfTheKeys("my fri"))
+        XCTAssertTrue(keys.isShortOfTheKeys("my frie"))
+    }
+
+    func test_slipPutRightInsideABurst_isStillToBeShown_whenTwoReadsTellTheText() {
+        // #given a click, and `dons`, Delete, `t` typed into an app that is behind
+        var keys = TextFromKeys()
+        keys.settle(on: nil)
+        for letter in "dons" { keys.apply { $0 + String(letter) } }
+        keys.apply { String($0.dropLast()) }
+        keys.apply { $0 + "t" }
+
+        // #when two reads grow by the first letters and tell the text
+        XCTAssertFalse(keys.catchUp(with: "I d"))
+        XCTAssertTrue(keys.catchUp(with: "I do"))
+
+        // #then the slip, which the app shows on its way there, is no news
+        XCTAssertEqual(keys.text, "I dont")
+        XCTAssertTrue(keys.isEarlierState("I dons"))
+    }
+
+    func test_slipPutRightBeforeTheFieldWentAway_isStillToBeShown() {
+        // #given the same slip put right, and the field gone for a moment right after
+        var keys = TextFromKeys()
+        keys.settle(on: "I ")
+        for letter in "dons" { keys.apply { $0 + String(letter) } }
+        keys.apply { String($0.dropLast()) }
+        keys.apply { $0 + "t" }
+        keys.loseTheField()
+
+        // #when two reads of the new box tell the text
+        XCTAssertFalse(keys.catchUp(with: "I d"))
+        XCTAssertTrue(keys.catchUp(with: "I do"))
+
+        // #then
+        XCTAssertTrue(keys.isEarlierState("I dons"))
     }
 
     func test_aReadOfTheTextNow_thatIsNew_forgetsEveryState() {
@@ -587,5 +665,481 @@ final class TextFromKeysTests: XCTestCase {
         // #then the oldest are forgotten and the newest kept
         XCTAssertFalse(keys.isEarlierState("b"))
         XCTAssertTrue(keys.isEarlierState("b" + String(repeating: "a", count: TextFromKeys.mostEarlierStates + 9)))
+    }
+
+    func test_theFieldGoneForAMoment_aReadFromBeforeTheLastKeys_isStillShortOfThem() {
+        // #given a word typed, and the app redrawing its box right after
+        var keys = typed("tomm", after: "see you ")
+        keys.loseTheField()
+
+        // #then the new box is believed once it shows every letter typed, not before
+        XCTAssertTrue(keys.isShortOfTheKeys("see you to"))
+        XCTAssertFalse(keys.isShortOfTheKeys("see you tomm"))
+    }
+
+    func test_theFieldGoneForAMoment_withNothingTyped_isBelievedAsItIsRead() {
+        // #given a field that was only read
+        var keys = TextFromKeys()
+        keys.settle(on: "see you ")
+        keys.loseTheField()
+
+        // #then the same text in the new box is the text
+        XCTAssertFalse(keys.isShortOfTheKeys("see you "))
+        XCTAssertFalse(keys.isFromBeforeTheUnknown("see you "))
+    }
+
+    func test_afterAnArrow_theLineFromBeforeIt_isNoNews() {
+        // #given text typed, and then an arrow key, which leaves the caret nobody knows where
+        var keys = typed("now", after: "right ")
+        keys.apply { _ in nil }
+
+        // #then a read of the line as it was can be from before the arrow, and any other cannot
+        XCTAssertTrue(keys.isFromBeforeTheUnknown("right now"))
+        XCTAssertTrue(keys.isFromBeforeTheUnknown("right no"))
+        XCTAssertFalse(keys.isFromBeforeTheUnknown("righ"))
+    }
+
+    func test_unknownOnceMore_afterKeysTypedIntoTheUnknown_everyReadCanBeFromBefore() {
+        // #given a click, a word typed before any read, and then a key that tells nothing (Return)
+        var keys = typedWithTheTextUnknown("good")
+        keys.apply { _ in nil }
+
+        // #then a read from the middle of that word is not taken for where the caret is now
+        XCTAssertTrue(keys.isFromBeforeTheUnknown("was. goo"))
+
+        // #when the field was quiet long enough to be read
+        keys.settle(on: "was. good\n")
+
+        // #then nothing is left over for the next time
+        keys.apply { _ in nil }
+        XCTAssertFalse(keys.isFromBeforeTheUnknown("was. goo"))
+    }
+
+    func test_aDeleteInsideABurstIntoTheUnknown_leavesTheLongerTextToCome() {
+        // #given a click, `slip ` typed, and the space deleted again
+        var keys = typedWithTheTextUnknown("slip ")
+        keys.apply { String($0.dropLast()) }
+
+        // #when the app, a few keys behind, shows the word for the first time
+        keys.settle(on: "a slip")
+
+        // #then the text with the space is a state it has still to pass through, not news
+        XCTAssertTrue(keys.isEarlierState("a slip "))
+        XCTAssertTrue(keys.holds("a slip"))
+    }
+
+    func test_aTextThatEveryReadContradicts_isStartedAgainFromTheLettersTyped() {
+        // #given keys that went on from an old line, because a frozen app still showed it after a click
+        var keys = typed("adr", after: "the old line ")
+
+        // #when the app shows another line, two letters of the three typed there
+        keys.doubt(with: "house time, ad")
+
+        // #then the wrong text is dropped, and that read is known to be a letter short
+        XCTAssertNil(keys.text)
+        XCTAssertTrue(keys.isShortOfTheKeys("house time, ad"))
+        XCTAssertFalse(keys.isShortOfTheKeys("house time, adr"))
+    }
+
+    func test_aContradictingReadWithEveryLetterTyped_isTheText() {
+        // #given
+        var keys = typed("adr", after: "the old line ")
+
+        // #when
+        keys.doubt(with: "house time, adr")
+
+        // #then
+        XCTAssertEqual(keys.text, "house time, adr")
+    }
+
+    func test_aReadThatIsOnlyLateOrAhead_castsNoDoubt() {
+        // #given
+        var keys = typed("adr", after: "house time, ")
+
+        // #when the app is a letter behind, has caught up, or shows a key not heard here yet
+        for read in ["house time, ad", "house time, adr", "house time, adre"] { keys.doubt(with: read) }
+
+        // #then the text stands
+        XCTAssertEqual(keys.text, "house time, adr")
+    }
+
+    func test_deleteIntoTheUnknown_leavesNoReadToBelieveUntilThePause() {
+        // #given Return, followed as an empty text, and then Delete
+        var keys = typed("", after: "good")
+        keys.settle(on: "")
+        keys.deleteIntoTheUnknown()
+
+        // #then the old line is not taken for the text: a second Delete may be on its way
+        XCTAssertNil(keys.text)
+        XCTAssertTrue(keys.isShortOfTheKeys("good"))
+    }
+
+    func test_letterAfterReturnIntoUnknownText_onlyCountsAtTheStartOfALine() {
+        // #given text nobody knows (Delete was held down), Return, and an `i`
+        var keys = TextFromKeys()
+        keys.settle(on: nil)
+        keys.noteReturnIntoTheUnknown()
+        keys.apply { $0 + "i" }
+
+        // #then the old line, on its way out, is not the new one for ending in an `i`
+        XCTAssertTrue(keys.isShortOfTheKeys("a question, really fri"))
+
+        // #and a box just emptied, a new line, and a list item the app began itself are
+        XCTAssertFalse(keys.isShortOfTheKeys("i"))
+        XCTAssertFalse(keys.isShortOfTheKeys("a question\ni"))
+        XCTAssertFalse(keys.isShortOfTheKeys("- a question\n- i"))
+    }
+
+    func test_spaceAfterAnArrow_readOfTheOldLineEndingInASpace_isShortOfTheKeys() {
+        // #given a line ending in a space, an arrow, and a Space
+        var keys = TextFromKeys()
+        keys.settle(on: "they should ")
+        keys.apply { _ in nil }
+        keys.apply { $0 + " " }
+
+        // #then the old line is from before the Space, and one with more in it is not
+        XCTAssertTrue(keys.isShortOfTheKeys("they should "))
+        XCTAssertFalse(keys.isShortOfTheKeys("they should 👩‍👩‍👧‍👦 "))
+    }
+
+    func test_aLongRunOfOneMarkIntoUnknownText_waitsForTheNextOtherLetter() {
+        // #given more dashes than are kept, typed after a click, in an app a few keys behind
+        var keys = TextFromKeys()
+        let dashes = String(repeating: "-", count: 140)
+        for dash in dashes { keys.apply { $0 + String(dash) } }
+
+        // #then a read of any number of them says nothing about how many have arrived
+        XCTAssertTrue(keys.isShortOfTheKeys("notes" + dashes.dropLast(4)))
+        XCTAssertTrue(keys.isShortOfTheKeys("notes" + dashes))
+
+        // #when another letter follows, a read that ends with it has caught up
+        keys.apply { $0 + "x" }
+        XCTAssertFalse(keys.isShortOfTheKeys("notes" + dashes + "x"))
+        XCTAssertTrue(keys.isShortOfTheKeys("notes" + dashes))
+    }
+
+    func test_aDividerOfDashesIntoUnknownText_isBelievedOnceItIsWhole() {
+        // #given the forty dashes of a divider, typed after a click
+        var keys = TextFromKeys()
+        let dashes = String(repeating: "-", count: 40)
+        for dash in dashes { keys.apply { $0 + String(dash) } }
+
+        // #then every one of them is waited for, and nothing more
+        XCTAssertTrue(keys.isShortOfTheKeys("notes\n" + dashes.dropLast(4)))
+        XCTAssertFalse(keys.isShortOfTheKeys("notes\n" + dashes))
+    }
+
+    func test_aRunLongerThanWhatIsCompared_keepsTheCountOfTheKeys() {
+        // #given 250 dashes typed into an empty field
+        var keys = TextFromKeys()
+        keys.settle(on: "")
+        for _ in 0..<250 { keys.apply { $0 + "-" } }
+
+        // #when the app, four keys behind, is read: its last characters are those of the text now
+        keys.settle(on: String(repeating: "-", count: 246))
+
+        // #then
+        XCTAssertEqual(keys.text?.count, 250)
+    }
+
+    // MARK: - Each rule by itself
+
+    private static let arrow: (String) -> String? = { _ in nil }
+
+    private func keys(on text: String?, typing letters: String = "") -> TextFromKeys {
+        var keys = TextFromKeys()
+        keys.settle(on: text)
+        for letter in letters { keys.apply { $0 + String(letter) } }
+        return keys
+    }
+
+    func test_letterDeletedRightAfterTheBoxIsRedrawn_theNewBoxWithThatLetter_isNotBelieved() {
+        // #given a letter typed, the box redrawn, and the letter deleted at once
+        var keys = keys(on: "I ", typing: "t")
+        keys.loseTheField()
+        keys.apply { String($0.dropLast()) }
+
+        // #then a read of the new box that still has the letter may be from before the Delete
+        XCTAssertTrue(keys.isFromBeforeTheUnknown("I t"))
+        // #and one without it shows the Delete
+        XCTAssertFalse(keys.isFromBeforeTheUnknown("We "))
+    }
+
+    func test_letterTypedAndDeletedAfterAClick_isStillToBeShown() {
+        // #given a click, `a` typed and deleted, and a read that shows neither key or both
+        var keys = keys(on: nil, typing: "a")
+        keys.apply { String($0.dropLast()) }
+        XCTAssertFalse(keys.isFromBeforeTheUnknown("fo"))
+        keys.settle(on: "fo")
+
+        // #then the letter, when the app shows it after all, is on its way out
+        XCTAssertTrue(keys.isEarlierState("foa"))
+    }
+
+    func test_boxRedrawnAfterAPick_aStateOfThatPick_isNotBelieved() {
+        // #given a pick typed over `re`, and the box redrawn right after it
+        var keys = keys(on: "the ", typing: "re")
+        keys.jump(to: "the report ", through: ["the r", "the ", "the r", "the re", "the rep"])
+        keys.loseTheField()
+
+        // #then the new box can show the pick half typed, and the whole of it is believed
+        XCTAssertTrue(keys.isFromBeforeTheUnknown("the rep"))
+        XCTAssertFalse(keys.isFromBeforeTheUnknown("the report "))
+    }
+
+    func test_twoArrows_theReadAfterThem_isBelieved() {
+        // #given two arrows, nothing typed between them
+        var keys = keys(on: "the report")
+        keys.apply(Self.arrow)
+        keys.apply(Self.arrow)
+
+        // #then the old place is no news, and a new one is
+        XCTAssertTrue(keys.isFromBeforeTheUnknown("the report"))
+        XCTAssertFalse(keys.isFromBeforeTheUnknown("the repo"))
+    }
+
+    func test_fieldLostOnceMoreWithLettersTypedIntoIt_noReadIsBelievedAtOnce() {
+        // #given a click, two letters typed, and the text unknown once more for another reason
+        var byAClick = keys(on: nil, typing: "ab"), byAnArrow = keys(on: nil, typing: "ab")
+        byAClick.settle(on: nil)
+        byAnArrow.apply(Self.arrow)
+
+        // #then any read can be one of the states nobody knew
+        XCTAssertTrue(byAClick.isFromBeforeTheUnknown("the a"))
+        XCTAssertTrue(byAnArrow.isFromBeforeTheUnknown("the a"))
+    }
+
+    func test_lineDeletedAfterAnArrow_noReadIsBelievedAtOnce() {
+        // #given an arrow, and Command+Delete before any read of the new place
+        var keys = keys(on: "the report")
+        keys.apply(Self.arrow)
+        keys.apply(keepingStatesWhenUnknown: true, Self.arrow)
+
+        // #then the line at the new place can still be on its way out
+        XCTAssertTrue(keys.isShortOfTheKeys("the re"))
+    }
+
+    func test_lineDeletedThenUndone_theOldLine_isNotShortOfTheKeys() {
+        // #given Command+Delete, then a key that may have brought the line back
+        var keys = keys(on: "the report")
+        keys.apply(keepingStatesWhenUnknown: true, Self.arrow)
+        XCTAssertTrue(keys.isShortOfTheKeys("the report"))
+
+        // #when
+        keys.settle(on: nil)
+
+        // #then
+        XCTAssertFalse(keys.isShortOfTheKeys("the report"))
+    }
+
+    func test_returnThenAnArrow_whatIsTypedNext_needNotStartALine() {
+        // #given Return into unknown text, and an arrow after it
+        var keys = keys(on: nil)
+        keys.noteReturnIntoTheUnknown()
+        keys.apply(Self.arrow)
+        keys.apply { $0 + "a" }
+
+        // #then
+        XCTAssertFalse(keys.isShortOfTheKeys("in the middle of a"))
+    }
+
+    func test_returnThenALongLine_isStillBelievedOnceItIsWhole() {
+        // #given Return into unknown text and more typed than is kept
+        var keys = keys(on: nil)
+        keys.noteReturnIntoTheUnknown()
+        let line = String(repeating: "a long line ", count: 12)
+        for letter in line { keys.apply { $0 + String(letter) } }
+
+        // #then where the line began cannot be asked any more
+        XCTAssertFalse(keys.isShortOfTheKeys("above\n" + line))
+    }
+
+    func test_returnThenALetter_onlyAMarkMayStandInFrontOfIt() {
+        // #given Return into unknown text, and a letter
+        var keys = keys(on: nil)
+        keys.noteReturnIntoTheUnknown()
+        keys.apply { $0 + "a" }
+
+        // #then a list marker is the app's own, and letters or a row of dashes are the old line
+        XCTAssertFalse(keys.isShortOfTheKeys("above\n  12. a"))
+        XCTAssertTrue(keys.isShortOfTheKeys("above\nof a"))
+        XCTAssertTrue(keys.isShortOfTheKeys("above\n---------a"))
+    }
+
+    func test_newLine_isOnlyPlacedBelowItsOwnLine() {
+        // #given `a` typed on the line below `above`
+        let typed = keys(on: "", typing: "a")
+        func places(_ read: String, below line: String) -> Bool {
+            var keys = typed
+            return keys.placeNewLine(in: read, below: line)
+        }
+
+        // #then a list marker may stand in front of it; letters, a row of dashes, another line may not
+        XCTAssertTrue(places("above\n- a", below: "above"))
+        XCTAssertFalse(places("above\nof a", below: "above"))
+        XCTAssertFalse(places("above\n---------a", below: "above"))
+        XCTAssertFalse(places("something\na", below: "above"))
+        XCTAssertFalse(places("something\na", below: "  "))
+    }
+
+    func test_returnTakenBackAndPressedAgain_theLineWithoutItsBreak_isNoNews() {
+        // #given a new line with `x` on it, both deleted, Return again and `a`
+        var keys = keys(on: "above\n", typing: "x")
+        keys.apply { String($0.dropLast()) }
+        keys.apply { String($0.dropLast()) }
+        keys.jump(to: "")
+        keys.apply { $0 + "a" }
+
+        // #when the app shows the first Return
+        XCTAssertTrue(keys.placeNewLine(in: "above\n", below: "above"))
+        XCTAssertEqual(keys.text, "above\na")
+
+        // #then the letter and the Deletes are still to be shown
+        XCTAssertTrue(keys.isEarlierState("above\nx"))
+        XCTAssertTrue(keys.isEarlierState("above"))
+    }
+
+    func test_newLine_isNotMeasuredByTextsFromBeforeReturn() {
+        // #given a message that began with a space, Return, and `a` in an app that starts a list
+        var keys = keys(on: "", typing: " x")
+        keys.jump(to: "")
+        keys.apply { $0 + "a" }
+
+        // #when the app shows its list marker and not the letter
+        XCTAssertTrue(keys.placeNewLine(in: " x\n- ", below: " x"))
+
+        // #then the marker's space is the app's, not that first one
+        XCTAssertEqual(keys.text, " x\n- a")
+    }
+
+    func test_heldDelete_onlyALongerReadOfTheSameText_isShort() {
+        // #given Delete held over `the report`, let go at `the`
+        var keys = keys(on: "the report")
+        for _ in 0..<7 { keys.apply { String($0.dropLast()) } }
+        keys.settleAfterAHeldKey()
+
+        // #then
+        XCTAssertTrue(keys.isShortOfTheKeys("the rep"))
+        XCTAssertFalse(keys.isShortOfTheKeys("another box"))
+    }
+
+    func test_doubt_hasOnlyTheLettersTypedLastToGoBy() {
+        // #given `report` typed and cut with Option+Delete
+        var cut = keys(on: "the ", typing: "report")
+        cut.apply { _ in "the " }
+        // #then nothing typed stands at the caret, and a strange read changes nothing
+        cut.doubt(with: "something else")
+        XCTAssertEqual(cut.text, "the ")
+
+        // #given a letter deleted, and Escape, which changes no text
+        var deleted = keys(on: "the ", typing: "rep")
+        deleted.apply { String($0.dropLast()) }
+        deleted.apply { $0 }
+        // #then the letters left are found again in another text
+        deleted.doubt(with: "a longer text re")
+        XCTAssertEqual(deleted.text, "a longer text re")
+    }
+
+    func test_doubt_ofTheTextItself_forgetsNothing() {
+        // #given
+        var keys = keys(on: "the ", typing: "re")
+
+        // #when the read is the text
+        keys.doubt(with: "the re")
+
+        // #then the states on the way are still known
+        XCTAssertTrue(keys.isEarlierState("the r"))
+    }
+
+    func test_stateSeenWhileTheTextIsUnknown_isNotKept() {
+        // #given a read noted while nothing is known
+        var keys = keys(on: nil)
+        keys.alsoPassed("the old text")
+
+        // #when Cotabby types something
+        keys.jump(to: "new ")
+
+        // #then
+        XCTAssertFalse(keys.isEarlierState("the old text"))
+    }
+
+    func test_catchUp_inARunOfOneLetter_takesNoReadForAnother() {
+        // #given more of one letter than is compared, and `ab` typed after a click
+        var keys = keys(on: nil, typing: "ab")
+        let run = String(repeating: "a", count: 240)
+
+        // #when the same text is read twice
+        XCTAssertFalse(keys.catchUp(with: run))
+
+        // #then that tells nothing
+        XCTAssertFalse(keys.catchUp(with: run))
+        XCTAssertNil(keys.text)
+    }
+
+    func test_catchUp_inABurstLongerThanIsKept_remembersWhatIsStillToCome() {
+        // #given 140 letters typed after a click, the last three not shown yet
+        let letters = (0..<140).map { String(UnicodeScalar(0x4E00 + $0)!) }
+        var keys = keys(on: nil, typing: letters.joined())
+
+        // #when two reads tell the text
+        XCTAssertFalse(keys.catchUp(with: "x" + letters[..<136].joined()))
+        XCTAssertTrue(keys.catchUp(with: "x" + letters[..<137].joined()))
+
+        // #then
+        XCTAssertEqual(keys.text, "x" + letters.joined())
+        XCTAssertTrue(keys.isEarlierState("x" + letters[..<138].joined()))
+        XCTAssertTrue(keys.isEarlierState("x" + letters[..<139].joined()))
+    }
+
+    func test_readThatEndsWithAllThatWasTyped_doesNotStopInTheMiddle() {
+        // #given `haha` after a click: its end is its beginning too
+        let keys = keys(on: nil, typing: "haha")
+
+        // #then
+        XCTAssertFalse(keys.stopsInTheMiddleOfTheTyped("she said haha"))
+        XCTAssertTrue(keys.stopsInTheMiddleOfTheTyped("she said hah"))
+    }
+
+    func test_onceTheTextIsKnown_noReadStopsInTheMiddleOfWhatWasTyped() {
+        // #given `abc` after a click, and the text known again: by two reads, and by an edit
+        var byReads = keys(on: nil, typing: "abc"), byAnEdit = keys(on: nil, typing: "abc")
+        _ = byReads.catchUp(with: "x")
+        XCTAssertTrue(byReads.catchUp(with: "xa"))
+        byAnEdit.jump(to: "xabc")
+
+        // #then
+        XCTAssertFalse(byReads.stopsInTheMiddleOfTheTyped("xab"))
+        XCTAssertFalse(byAnEdit.stopsInTheMiddleOfTheTyped("xab"))
+    }
+
+    func test_wordRetypedWithACapital_theOldOneIsAnEarlierState() {
+        // #given `w` deleted and `W` typed in its place
+        var keys = keys(on: "", typing: "w")
+        keys.apply { String($0.dropLast()) }
+        keys.apply { $0 + "W" }
+
+        // #then the small one is what the app showed before
+        XCTAssertTrue(keys.isEarlierState("w"))
+    }
+
+    func test_caretInFrontOfLettersDeletedBeforeIt_isWhereItSays() {
+        // #given `wro` typed in front of `old`, and two letters deleted again
+        var keys = keys(on: "", typing: "wro")
+        keys.apply { String($0.dropLast()) }
+        keys.apply { String($0.dropLast()) }
+
+        // #then `wr` in front of `old` is the first Delete shown, not a caret behind its text
+        XCTAssertFalse(keys.isCaretBehindItsText(before: "wr", after: "old"))
+    }
+
+    func test_readTrustedForBeingQuiet_thatLacksTheLetters_hasNoStatesToShow() {
+        // #given a word finished and its Space deleted after a click, in an app that took the keys for
+        // something else
+        var keys = keys(on: nil, typing: "begining ")
+        keys.apply { String($0.dropLast()) }
+        keys.settle(on: "x")
+
+        // #then the word is no state of that text
+        XCTAssertFalse(keys.isEarlierState("begining "))
     }
 }

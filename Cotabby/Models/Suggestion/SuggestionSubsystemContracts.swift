@@ -389,6 +389,11 @@ protocol WordPredictionPresenting: AnyObject {
     /// so it is the one that can tell; the coordinator asks before it takes a read of the field
     /// for the text those keys left.
     func isBehindTheKeys(_ precedingText: String) -> Bool
+    /// Whether the writer's keys allow `read` to be the text in front of the caret at this moment,
+    /// so that Backspaces counted on it delete what they are meant to. Stricter than the question
+    /// above, with no limit of time: an edit nobody asked for is better left out than typed at a
+    /// place the caret has left, and an app that has frozen can be behind for seconds.
+    func canPlaceAnEdit(on read: String) -> Bool
     /// The line Return was pressed on, while the field has not yet said what Return did. A
     /// field that then reads as empty was emptied by sending that line, and not by Select
     /// All and Delete or a redraw. Nil when the keys did not know the text at the Return.
@@ -436,6 +441,7 @@ protocol WordPredictionPresenting: AnyObject {
 extension WordPredictionPresenting {
     func isNewWordTyped(before precedingText: String) -> Bool { false }
     func isOffering(_ word: String) -> Bool { false }
+    func canPlaceAnEdit(on read: String) -> Bool { !isBehindTheKeys(read) }
     var isSilencedForThisWord: Bool { false }
     func noteFieldHasNoText() {}
     var lineSentByReturn: String? { nil }

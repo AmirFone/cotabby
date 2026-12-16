@@ -30,24 +30,50 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     private(set) var text: String?
     /// The ends of the states the text passed through since the last read, oldest first.
     private var earlier: [String] = []
-    /// While `text` is unknown: what the keys have typed since it became so. The text is then
-    /// "something, and then these characters", which is enough to tell a read that has caught
-    /// up with the keys from one that has not (`isShortOfTheKeys`).
-    private var typedSinceUnknown = ""
-    /// While `text` is unknown: a Delete went past everything typed since, into text nobody
-    /// knows. How much of that a read shows cannot be told from the read.
-    private var hasDeletedIntoTheUnknown = false
-    /// While `text` is unknown: the read `catchUp` was last given. The next read is measured
-    /// against it.
-    private var readWhileUnknown: String?
-    /// While `text` is unknown after a deleting shortcut, with nothing typed since: the last
-    /// few texts from before it, which an app that is behind may still show (`apply`).
-    private var statesBeforeAShortcut: [String] = []
-    /// As many of those as an app is ever keys behind.
+    /// What is known while `text` is not. Always cleared whole: nothing of it outlives the moment the
+    /// text is known again, or is unknown for a new reason.
+    private var unknown = Unknown()
+
+    private struct Unknown: Equatable, Sendable {
+        /// What the keys have typed since the text became unknown. The text is then "something, and
+        /// then these characters", which is enough to tell a read that has caught up with the keys
+        /// from one that has not (`isShortOfTheKeys`).
+        var typed = ""
+        /// What `typed` held at each key since then, oldest first.
+        var passed: [String] = []
+        /// A Delete went past everything typed since, into text nobody knows. How much of that a
+        /// read shows cannot be told from the read.
+        var isDeletedInto = false
+        /// The read `catchUp` was last given. The next read is measured against it.
+        var lastRead: String?
+        /// After a deleting shortcut, with nothing typed since: the last few texts from before it,
+        /// which an app that is behind may still show (`apply`).
+        var statesBeforeAShortcut: [String] = []
+        /// After a held Delete was let go: the text its repeats added up to (`settleAfterAHeldKey`).
+        var textTheRepeatsLeft: String?
+        /// The states up to the moment the text became unknown: what an app that is behind still shows
+        /// after an arrow or a click.
+        var statesBefore: [String] = []
+        /// The text was unknown already, with keys typed into it, when it became unknown once more
+        /// (Delete in a box just sent, `was good`, Return). What the app shows on its way through
+        /// those keys was never known here, so no read can be told from one of them.
+        var anyReadCanBeFromBefore = false
+        /// Return was pressed, and what was typed since starts a line.
+        var startsALine = false
+
+        /// A key that tells nothing, or a field that went away, came on top of what is here.
+        var andUnknownOnceMore: Unknown {
+            Unknown(statesBefore: statesBefore, anyReadCanBeFromBefore: anyReadCanBeFromBefore || !typed.isEmpty || isDeletedInto)
+        }
+    }
+
+    /// As many of `statesBeforeAShortcut` as an app is ever keys behind.
     private static let mostStatesBeforeAShortcut = 4
-    /// While `text` is unknown after a held Delete was let go: the text its repeats added up
-    /// to (`settleAfterAHeldKey`).
-    private var textTheRepeatsLeft: String?
+
+    /// The last characters typed one after the other up to now, while `text` is known. Empty when the
+    /// last thing to happen was something else (a Delete past them, an edit by Cotabby, a read
+    /// that was believed). What is left to go by when the text turns out to be wrong (`doubt`).
+    private var typedTail = ""
 
     /// Texts are compared by their last characters: the focus reader keeps only the last few
     /// thousand characters before the caret, so in a long document one typed key pushes a
@@ -55,13 +81,13 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// compared whole.
     static let comparedTailLength = 200
     /// More states than a writer types keys in the longest time a host is waited for.
-    static let mostEarlierStates = 64
-    /// Stands for the unknown text in front of `typedSinceUnknown` when a key is applied to
+    static let mostEarlierStates = 128
+    /// Stands for the unknown text in front of the letters typed since when a key is applied to
     /// it. A key that removes it (a Delete with nothing typed since) reached into text nobody
     /// knows, and nothing is known again.
     private static let unknownText: Character = "\u{0}"
     /// As many of the last typed characters as a read is compared against.
-    private static let mostTypedSinceUnknown = 32
+    private static let mostTypedSinceUnknown = 128
 
     /// The field was read and holds `text`; nil when no field is known.
     ///
@@ -70,16 +96,48 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// an app a few keys behind: the read `abc` is the first `c`, not the second, and the app
     /// has still to show the Delete. Forgetting everything made that next read (`ab`) the
     /// truth, the keys went back to `ab`, and a strip was drawn for it under the writer's
-    /// `abc`. The states after the first visit stay states to wait out.
+    /// `abc`. The states after the first visit stay states to wait out, and the visit stays with
+    /// them: an app still two keys behind is often read twice before it moves on, and the second
+    /// read of the same text then found no visit and forgot them after all.
     mutating func settle(on text: String?) {
-        let stillToShow = Self.statesAfterFirstVisit(to: text, in: earlier, textNow: self.text)
-        self.text = text
+        let stillToShow = self.text == nil
+            ? text.map(statesStillToShow(behind:)) ?? []
+            : Self.statesFromTheFirstVisit(to: text, in: earlier, textNow: self.text)
+        if text.map(holds) != true { typedTail = "" }
+        if text != nil {
+            unknown = Unknown()
+        } else if let last = self.text {
+            unknown = Unknown(statesBefore: earlier + [Self.end(of: last)])
+        } else {
+            unknown = unknown.andUnknownOnceMore
+        }
+        // In a run of one character longer than what is compared, a late read looks like the text
+        // now and is some characters short. The keys have counted them.
+        let keepsItsOwnCount = text.map { holds($0) && Set(Self.end(of: $0)).count == 1 && $0.count >= Self.comparedTailLength } ?? false
+        if !keepsItsOwnCount { self.text = text }
         earlier = stillToShow
-        typedSinceUnknown = ""
-        hasDeletedIntoTheUnknown = false
-        readWhileUnknown = nil
-        textTheRepeatsLeft = nil
-        statesBeforeAShortcut = []
+    }
+
+    /// Return was pressed while the text is unknown. Whether it sent the line or began a new one,
+    /// what is typed next stands at the start of a line, and a read that shows it anywhere else is of
+    /// the old line. Delete held down, Return, and `i`, in an app 400 ms behind: the old line on its
+    /// way out ends in `fri` for a moment, and the strip offered `friday` for the new one.
+    mutating func noteReturnIntoTheUnknown() {
+        unknown.startsALine = true
+    }
+
+    /// The field went away without a key or a click: the app redrew its box, or a read of it failed
+    /// for a moment. The text is unknown until the next read, and that read may still be a few keys
+    /// behind, so the last characters typed are kept for it to show (`isShortOfTheKeys`). They used
+    /// to be forgotten with the text: the first read of the new box was believed however old it was,
+    /// and a fix counted on it deleted the wrong letters (`tommtomorrow`).
+    mutating func loseTheField() {
+        guard let current = text else { return }
+        let typed = typedTail, passed = statesOfTheBurst(behind: current.dropLast(typed.count))
+        let before = earlier.filter { $0 != Self.end(of: current) }
+        settle(on: nil)
+        // Without the text now: the new box may hold the very same one, which is then no old state.
+        unknown = Unknown(typed: typed, passed: passed, statesBefore: before)
     }
 
     /// A held key was let go. What its repeats added up to is a guess (an app need not act on
@@ -89,12 +147,23 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// to be believed, the keys went on from a text several letters too long, and the first
     /// letters typed after a held Delete were counted against letters about to go.
     mutating func settleAfterAHeldKey() {
-        // Held with the text already unknown (after a click): what is known of that, a Delete
-        // into the unknown text or the letters typed since, is all there is, and stays.
-        guard text != nil else { return }
-        let guess = text
+        // Held with the text already unknown (after a click): what is left of the letters typed
+        // since is a guess as well. An app that acted on two of three repeats showed a letter more
+        // than that, and the read from before that letter was typed ended just like the guess. It
+        // is a Delete into text nobody knows, and waits for the pause.
+        guard let guess = text else { return deleteIntoTheUnknown() }
+        let before = earlier.filter { $0 != Self.end(of: guess) }
         settle(on: nil)
-        textTheRepeatsLeft = guess
+        unknown = Unknown(textTheRepeatsLeft: guess, statesBefore: before)
+    }
+
+    /// A Delete took something nobody knows. Asked for one right after a Return whose effect is not
+    /// known yet: in a note it takes the line break back, in a chat box just emptied it does nothing.
+    /// Followed as a Delete in an empty text it changed nothing here, the next Delete neither, and the
+    /// old line was then taken for the text a letter too long (`goodTogether`).
+    mutating func deleteIntoTheUnknown() {
+        settle(on: nil)
+        unknown.isDeletedInto = true
     }
 
     /// A key did `change` to the text: the new text, or nil when the key alone does not tell.
@@ -113,36 +182,77 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// leaves.
     mutating func apply(keepingStatesWhenUnknown: Bool = false, _ change: (String) -> String?) {
         guard let current = text else {
-            let next = change(String(Self.unknownText) + typedSinceUnknown)
-            let isStillBehindTheUnknown = next?.first == Self.unknownText
-            let typedBefore = typedSinceUnknown
-            let typedNow = isStillBehindTheUnknown ? String((next ?? "").dropFirst()) : ""
-            typedSinceUnknown = String(typedNow.suffix(Self.mostTypedSinceUnknown))
-            // A read is only measured against keys typed after it. A Delete, or a key that
-            // tells nothing, makes the read kept for that a read of some other text.
+            let next = change(String(Self.unknownText) + unknown.typed)
+            guard let next, next.first == Self.unknownText else {
+                unknown = unknown.andUnknownOnceMore
+                // The Delete that took the marker took a character of the unknown text with it, and a
+                // deleting shortcut took some part of it.
+                unknown.isDeletedInto = next != nil || keepingStatesWhenUnknown
+                return
+            }
+            let typedBefore = unknown.typed, typedNow = String(next.dropFirst())
+            unknown.typed = String(typedNow.suffix(Self.mostTypedSinceUnknown))
+            unknown.passed = (unknown.passed + [typedBefore]).suffix(Self.mostTypedSinceUnknown)
+            // A read is only measured against keys typed after it. A Delete makes the read kept for
+            // that a read of some other text.
             //
             // Asked of the whole text typed, not of the kept last characters: once a burst is
             // longer than those, every key drops one from the front, they no longer start with
             // what they were, and each key threw the read away. Two reads with no key between
             // them never come in such an app, so the strip stayed down from the 33rd key of a
             // long burst until the writer paused.
-            if !typedNow.hasPrefix(typedBefore) { readWhileUnknown = nil }
-            statesBeforeAShortcut = []
-            // A key that tells nothing (an arrow) starts over. A Delete that took the marker
-            // took a character of the unknown text with it.
-            if !isStillBehindTheUnknown { hasDeletedIntoTheUnknown = next != nil }
+            if !typedNow.hasPrefix(typedBefore) { unknown.lastRead = nil }
             return
         }
         guard let next = change(current) else {
             let passed = (earlier + [Self.end(of: current)]).suffix(Self.mostStatesBeforeAShortcut)
             settle(on: nil)
             if keepingStatesWhenUnknown {
-                statesBeforeAShortcut = passed.filter { !$0.isEmpty && $0.last?.isNewline != true }
+                unknown.statesBeforeAShortcut = passed.filter { !$0.isEmpty && $0.last?.isNewline != true }
             }
             return
         }
         move(from: current, to: next)
+        if next.count == current.count + 1, let last = next.last {
+            typedTail = String((typedTail + String(last)).suffix(Self.mostTypedSinceUnknown))
+        } else if next.count == current.count - 1 {
+            typedTail = String(typedTail.dropLast())
+        } else if next != current {
+            typedTail = ""
+        }
     }
+
+    /// `read` is neither the text the keys left nor any state on the way to it: the text was wrong
+    /// to begin with, or something else changed the field.
+    ///
+    /// Why this matters: the text is started from a read (after a click, once the field has been
+    /// quiet), and an app that had frozen answers that read with the line from before the click.
+    /// Every later read then contradicted the text, and it was kept all the same, with each key
+    /// added to it, until one of those late reads was believed as it stood: a key or two old, and
+    /// the next fix deleted that many letters too few (`aaddress`).
+    ///
+    /// The letters typed are still known. A read that ends with all of them has caught up and is
+    /// the text. Any other is taken up like the first read after a click: the next one to grow by
+    /// the same letters tells how far the app has got (`catchUp`).
+    mutating func doubt(with read: String) {
+        guard let current = text, !holds(read), !isEarlierState(read), !typedTail.isEmpty else { return }
+        // The app showing a key or two that are still on their way here contradicts nothing.
+        for count in 1 ... Self.mostKeysDuringOneRead where Self.isSameText(String(read.dropLast(count)), current) { return }
+        let typed = typedTail
+        settle(on: nil)
+        unknown.typed = typed
+        if isShortOfTheKeys(read) { unknown.lastRead = read } else { settle(on: read) }
+    }
+
+    /// The field showed `read` on its way here, which the keys could not have told: an edit that lost
+    /// a Backspace, and the writer deleting since. Read again, it is the app being behind.
+    mutating func alsoPassed(_ read: String) {
+        guard text != nil else { return }
+        remember(read)
+    }
+
+    /// The characters typed since the text became unknown, when that is all that happened since.
+    var typedIntoTheUnknown: String? { text == nil && !unknown.isDeletedInto ? unknown.typed : nil }
 
     /// Cotabby typed something itself and the field will hold `next`, passing through `steps` on
     /// the way (a pick deletes the letters typed and types the word, a key at a time).
@@ -150,9 +260,8 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         if let current = text { remember(current) }
         steps.forEach { remember($0) }
         text = next
-        typedSinceUnknown = ""
-        hasDeletedIntoTheUnknown = false
-        readWhileUnknown = nil
+        typedTail = ""
+        unknown = Unknown()
     }
 
     /// Works the text out from two reads that grew by the keys typed since it became unknown,
@@ -178,23 +287,14 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// Not when more than one point fits (`aa` added to a text that ends in `a`), and not
     /// when the read already shows every key: that one is believed the ordinary way.
     mutating func catchUp(with read: String) -> Bool {
-        guard text == nil else { return false }
-        let before = readWhileUnknown
-        readWhileUnknown = read
-        let typed = Array(typedSinceUnknown)
-        guard let before, typed.count >= 2 else { return false }
+        let before = unknown.lastRead, typed = Array(unknown.typed)
+        unknown.lastRead = read
+        guard let before else { return false }
         let shownCounts = Self.countsShown(of: typed, in: read, after: before)
         guard shownCounts.count == 1, let shown = shownCounts.first, shown < typed.count else { return false }
-        earlier = []
-        var state = read
-        for character in typed[shown...] {
-            remember(state)
-            state.append(character)
-        }
-        text = state
-        typedSinceUnknown = ""
-        hasDeletedIntoTheUnknown = false
-        readWhileUnknown = nil
+        statesPassed(from: String(typed[..<shown]), shownBy: read).forEach { remember($0) }
+        text = read + String(typed[shown...])
+        unknown = Unknown()
         return true
     }
 
@@ -215,7 +315,9 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// taken: a writer who types the `- ` themselves has it in their own text.
     mutating func placeNewLine(in read: String, below line: String) -> Bool {
         guard let typed = text else { return false }
-        let states = earlier + [typed]
+        // The states up to the line itself are whole texts, those after it are of the new line alone.
+        let sent = earlier.lastIndex(of: Self.end(of: line)).map { $0 + 1 } ?? 0
+        let beforeReturn = earlier[..<sent], states = earlier[sent...] + [typed]
         let fits = states.indices.filter { read.hasSuffix(states[$0]) && Self.isNewLine(after: line, in: read.dropLast(states[$0].count)) }
         guard let longest = fits.map({ states[$0].count }).max(), let shown = fits.first(where: { states[$0].count == longest }) else {
             return false
@@ -223,7 +325,10 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         let above = String(read.dropLast(longest))
         // With the state this read shows: it is asked about again a moment later, and is then one
         // the app has still to move on from.
-        earlier = states[shown...].dropLast().map { Self.end(of: above + $0) }
+        // After Return, Delete, Return the break shown can be the first one, and the app has still to
+        // take it back.
+        let sinceTheFirstVisit = beforeReturn.firstIndex(of: Self.end(of: read)).map { beforeReturn[$0...] } ?? []
+        earlier = sinceTheFirstVisit + states[shown...].dropLast().map { Self.end(of: above + $0) }
         text = above + typed
         return true
     }
@@ -231,8 +336,7 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// Whether `text` is `line`, a line break, and at most a list marker the app put there.
     private static func isNewLine(after line: String, in text: Substring) -> Bool {
         guard let lineBreak = text.lastIndex(where: \.isNewline) else { return false }
-        let marker = text[text.index(after: lineBreak)...]
-        guard marker.count <= longestListMarker, !marker.contains(where: \.isLetter) else { return false }
+        guard canBeAListMarker(text[text.index(after: lineBreak)...]) else { return false }
         let above = end(of: line).trimmingCharacters(in: .whitespacesAndNewlines)
         let shownAbove = text[..<lineBreak].suffix(comparedTailLength + longestListMarker)
         return !above.isEmpty
@@ -242,6 +346,10 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// `12. ` with the indent in front of it.
     private static let longestListMarker = 8
 
+    private static func canBeAListMarker(_ text: some Collection<Character>) -> Bool {
+        text.count <= longestListMarker && !text.contains(where: \.isLetter)
+    }
+
     /// Every count of `typed` that `read` can be showing, when `before` was read earlier in
     /// the same burst: `before` showed the first few of them (or none), and `read` is
     /// `before` with the next ones added.
@@ -249,11 +357,10 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         let readEnd = plain(read.suffix(comparedTailLength))
         let beforeEnd = plain(before.suffix(comparedTailLength))
         guard readEnd != beforeEnd else { return [] }
-        let typedPlain = Array(plain(Substring(String(typed))))
-        // A host that changes the count of characters as it lowercases is not measured.
-        guard typedPlain.count == typed.count else { return [] }
+        // Letter by letter, since one can become two as it is lowercased.
+        let typedPlain = typed.map { plain(Substring(String($0))) }
         var counts: Set<Int> = []
-        for shownBefore in 0..<typed.count where beforeEnd.hasSuffix(String(typedPlain[..<shownBefore])) {
+        for shownBefore in 0..<typed.count where beforeEnd.hasSuffix(typedPlain[..<shownBefore].joined()) {
             var grown = beforeEnd
             for shown in (shownBefore + 1)...typed.count {
                 grown.append(typedPlain[shown - 1])
@@ -285,15 +392,67 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// too long, and the doubled letter was back. Such a read waits for the pause too.
     func isShortOfTheKeys(_ read: String) -> Bool {
         guard text == nil else { return false }
-        guard !typedSinceUnknown.isEmpty else {
-            if statesBeforeAShortcut.contains(Self.end(of: read)) { return true }
+        guard !unknown.typed.isEmpty else {
+            if unknown.statesBeforeAShortcut.contains(Self.end(of: read)) { return true }
             // Compared the way typed letters are below: an app shows the guess's last space as
             // a no-break one, or its first letter as a capital.
-            if let guess = textTheRepeatsLeft, read.count > guess.count,
+            if let guess = unknown.textTheRepeatsLeft, read.count > guess.count,
                Self.plain(Substring(read)).hasPrefix(Self.plain(Substring(guess))) { return true }
-            return hasDeletedIntoTheUnknown
+            return unknown.isDeletedInto
         }
-        return !Self.plain(read.suffix(typedSinceUnknown.count + 4)).hasSuffix(Self.plain(Substring(typedSinceUnknown)))
+        if isLongRunOfOneMark { return true }
+        // After an arrow and a Space the line from before both can end in a space too. It was believed
+        // in an app 400 ms behind, and the Tab on the next word then found another text. Asked of a
+        // Space only: a word cut and typed again ends in the same letters, and is then the text now.
+        if unknown.typed == " ", unknown.statesBefore.contains(Self.end(of: read)) { return true }
+        if unknown.startsALine, !Self.startsALine(in: read, with: unknown.typed) { return true }
+        return !Self.ends(read, with: unknown.typed)
+    }
+
+    /// Whether nothing but a line break, or a list marker the app put after one, stands in front of
+    /// the last characters of `read`, as many as `typed` has.
+    private static func startsALine(in read: String, with typed: String) -> Bool {
+        // As many as are kept say nothing about where the line began.
+        guard typed.count < mostTypedSinceUnknown else { return true }
+        let front = read.dropLast(typed.count)
+        return canBeAListMarker(front.suffix(longestListMarker + 1).reversed().prefix { !$0.isNewline })
+    }
+
+    /// Whether `read` ends with `typed` as an app may show it: a capital, a curled quote or a space
+    /// that does not break are the same letters.
+    static func ends(_ read: String, with typed: String) -> Bool {
+        let end = typed.suffix(comparedTailLength)
+        return plain(read.suffix(end.count + 4)).hasSuffix(plain(end))
+    }
+
+    /// Whether `read` stops in the middle of what was typed since the text became unknown: it shows
+    /// `untill w` where `untill wi` was typed. An app that is behind looks just so. One that took a
+    /// key for something else mostly does not, which is why such a read is waited out for longer.
+    func stopsInTheMiddleOfTheTyped(_ read: String) -> Bool {
+        guard !Self.ends(read, with: unknown.typed) else { return false }
+        return (1 ..< unknown.typed.count).contains { Self.ends(read, with: String(unknown.typed.dropLast($0))) }
+    }
+
+    /// The letters kept are all one letter, and there were more: a divider of dashes, `soooo` held
+    /// down. A read from any number of keys ago ends with them just as well as one from now, so none
+    /// says how many have arrived, and an edit counted on such a read was that many letters short.
+    /// It waits for the pause, or for the first other letter.
+    private var isLongRunOfOneMark: Bool {
+        unknown.typed.count == Self.mostTypedSinceUnknown && Set(unknown.typed).count == 1
+    }
+
+    /// True when the text is not known and nothing was typed since it became so: an arrow, a click,
+    /// a shortcut was the last thing to happen. No read can then be told from one taken before it.
+    var isWaitingForAnyRead: Bool { text == nil && unknown.typed.isEmpty }
+
+    /// True when `read` can be from before the arrow or the click that made the text unknown, or, when
+    /// letters were typed and deleted again since, from before those Deletes. An app redraws its box,
+    /// the writer deletes a letter, and the new box is read with that letter still in it: believed,
+    /// the text was a letter too long and the next fix deleted one too many.
+    func isFromBeforeTheUnknown(_ read: String) -> Bool {
+        guard isWaitingForAnyRead else { return false }
+        return unknown.anyReadCanBeFromBefore || Self.holds(Self.end(of: read), among: unknown.statesBefore)
+            || unknown.passed.contains { !$0.isEmpty && Self.ends(read, with: $0) }
     }
 
     private static func plain(_ text: Substring) -> String {
@@ -317,7 +476,24 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     func isEarlierState(_ read: String) -> Bool {
         let end = Self.end(of: read)
         guard let text, Self.end(of: text) != end else { return false }
-        return earlier.contains(end)
+        if earlier.contains(end) { return true }
+        // The text now with a capital of the app's own is news. Any state before it is not.
+        return !Self.isSpelledAlike(Self.end(of: text), end) && Self.holds(end, among: earlier)
+    }
+
+    /// Whether one of `states` is `end` as an app may show it. An app that gives a sentence its capital
+    /// shows `To` where the keys left `to`, and every old state of it was taken for news: a Tab
+    /// pressed twice there typed a tab, and the pick behind it finished the word across that.
+    ///
+    /// The last characters are compared first: nearly every two states differ there, and the rest is
+    /// two hundred characters to go through, for each state at each read.
+    private static func holds(_ end: String, among states: [String]) -> Bool {
+        let last = plain(end.suffix(1))
+        return states.contains { $0 == end || plain($0.suffix(1)) == last && isSpelledAlike($0, end) }
+    }
+
+    private static func isSpelledAlike(_ one: String, _ other: String) -> Bool {
+        plain(Substring(one)) == plain(Substring(other))
     }
 
     /// Whether `read` is the text now with `typed` after it: a field that shows a key this model
@@ -383,10 +559,48 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         text = next
     }
 
-    private static func statesAfterFirstVisit(to read: String?, in earlier: [String], textNow: String?) -> [String] {
+    /// `read` ends with everything typed since the text became unknown. Where a Delete brought that
+    /// back to what it had been before, the app has the longer states still to show, and they are
+    /// given back as whole texts. Type `begining ` after an arrow and Delete the space, in an app
+    /// that is behind: the read `begining` was believed with nothing to come, the next one
+    /// (`begining `) was then news, and a fix was typed over a text two Deletes shorter.
+    private func statesStillToShow(behind read: String) -> [String] {
+        let typed = unknown.typed
+        guard let first = unknown.passed.firstIndex(of: typed), Self.ends(read, with: typed) else { return [] }
+        let base = read.dropLast(typed.count)
+        return unknown.passed[first...].map { Self.end(of: base + $0) }
+    }
+
+    /// What stood behind `base` in each of the states passed, for those that had it: the text is about
+    /// to be unknown but for the letters typed last, and the states are kept the same way.
+    private func statesOfTheBurst(behind base: Substring) -> [String] {
+        earlier.compactMap { state -> String? in
+            for count in 0...min(state.count, Self.mostTypedSinceUnknown) {
+                let typed = String(state.suffix(count))
+                if Self.end(of: base + typed) == state { return typed }
+            }
+            return nil
+        }
+    }
+
+    /// The texts the keys passed through since `read`, which shows `part` of what was typed into the
+    /// unknown text. With the letters typed and deleted again on the way: left out, `doesnt` with two
+    /// slips put right inside it was one slip behind when the app showed the other one.
+    private func statesPassed(from part: String, shownBy read: String) -> [String] {
+        let base = read.dropLast(part.count)
+        // In a burst longer than what is kept, the states no longer begin at the same place and `part` is
+        // none of them. The letters still there are then all that can be put behind the read.
+        guard let first = unknown.passed.firstIndex(of: part) else {
+            let rest = unknown.typed.dropFirst(part.count)
+            return (0..<rest.count).map { read + rest.prefix($0) } + statesStillToShow(behind: read + rest)
+        }
+        return unknown.passed[first...].map { base + $0 }
+    }
+
+    private static func statesFromTheFirstVisit(to read: String?, in earlier: [String], textNow: String?) -> [String] {
         guard let read, let textNow, end(of: read) == end(of: textNow),
               let first = earlier.firstIndex(of: end(of: read)) else { return [] }
-        return Array(earlier[(first + 1)...])
+        return Array(earlier[first...])
     }
 
     private mutating func remember(_ state: String) {

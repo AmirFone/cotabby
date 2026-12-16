@@ -307,7 +307,7 @@ auto:course	of cors |
 # The typos near the new terms are still fixed, and `setver` again is
 auto:request	the requst |
 auto:request	a reuqest |
-auto:tokyo	in tokoy |
+auto:Tokyo	in tokoy |
 auto:serve	I will serev |
 auto:next	the nxet |
 auto:server	the setver |
@@ -392,3 +392,35 @@ bar:self-service	a self-servcie |
 # The half before the hyphen is judged when the hyphen finishes it, as before.
 bar:the	it is hte-|
 auto:the	it was done—teh |
+
+## Two words run together where one other word is near: never turned into that word unasked
+auto:contact us	you can contactus |
+bar-has:can again	we canagain |
+bar-has:for the	forthe |
+bar-has:not on	noton |
+auto:title is	the titleis |
+auto:write an	I will writean |
+auto:any other	to see anyother |
+auto:is used	it isused |
+auto:for the	it is forthe |
+auto:in the	we are inthe |
+
+## A missed space after a comma: the word behind the comma is the one read, offered and never changed
+proceed	I was,from |
+proceed	yes,maybe |
+proceed	fine,thanks |
+bar:thanks	Great,thnaks |
+bar:receive	ok,recieve |
+proceed	a,b |
+
+## A slip in a name ends as the name, with its capital; a name that is also a word stays as it is
+auto:America	going to amercia |
+auto:Tuesday	on tuseday |
+auto:January	in janury |
+auto:Spanish	speak spansh |
+auto:California	in califronia |
+auto:William	he met wiliam |
+bar-has:Texas	near texs |
+bar-has:Boston	flying to bostn |
+bar-has:march	the marh |
+auto:kubernetes	run kuberntes |

@@ -263,6 +263,51 @@ final class CandidateListControllerTests: XCTestCase {
         XCTAssertEqual(harness.inserter.replacements.first?.text, "which ")
     }
 
+    func test_spellingBar_everyKeyThatPicks_isKeptFromTheApp() {
+        let tab = Self.key(48), afterAnArrow = Self.key(36)
+        let optionTwo = CapturedInputEvent(kind: .textMutation, keyCode: 19, characters: "\u{2122}", flags: .maskAlternate)
+        for (name, keys) in [("Tab", [tab]), ("Return", [Self.key(124), afterAnArrow]), ("Option+2", [optionTwo])] {
+            // #given the bar up over a slip
+            let harness = makeHarness(precedingText: "I think wich ")
+            harness.controller.presentChoices(harness.barOffer(typo: "wich", fixes: ["which", "with"]))
+
+            // #when it is picked from
+            for key in keys { _ = harness.controller.observe(key) }
+            let decision = harness.controller.decideCaptureKey(InputMonitorKeyEvent(keyCode: keys[keys.count - 1].keyCode))
+
+            // #then the app does not get the key too: a Return there sends the message
+            XCTAssertEqual(decision, .consume, name)
+        }
+    }
+
+    func test_spellingBar_aKeyTakenAndNeverAskedAbout_doesNotTakeTheNextOne() {
+        // #given a Tab that picked, with nobody asking whether to keep it
+        let harness = makeHarness(precedingText: "I think wich ")
+        harness.controller.presentChoices(harness.barOffer(typo: "wich", fixes: ["which", "with"]))
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #when Tab is pressed again with the bar gone
+        _ = harness.controller.observe(Self.key(48))
+
+        // #then that one is the app's
+        XCTAssertEqual(harness.controller.decideCaptureKey(InputMonitorKeyEvent(keyCode: 48)), .notHandled)
+    }
+
+    func test_spellingBar_tabWithTheNextWordBegun_fixesTheWordAndKeepsTheLetters() {
+        // #given a bar for a word, and two letters of the next one typed before the bar went
+        let harness = makeHarness(precedingText: "I think wich ho")
+        harness.controller.presentChoices(harness.barOffer(typo: "wich", fixes: ["which", "with"]))
+
+        // #when Tab picks
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the word is fixed and the two letters are typed again behind it, with no space of the pick's own
+        XCTAssertEqual(harness.inserter.replacements.first?.deleteCount, 7)
+        XCTAssertEqual(harness.inserter.replacements.first?.text, "which ho")
+    }
+
     func test_spellingBar_leftAndRightMoveAlongTheBar() {
         // #given a bar opened on the middle slot
         let harness = makeHarness(precedingText: "I think wich ")

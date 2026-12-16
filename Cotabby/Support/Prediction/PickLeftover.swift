@@ -82,6 +82,12 @@ nonisolated enum PickLeftover {
     /// What `read` says about `pick`, with `tail` the characters the writer's own keys have added
     /// since the edit ("" when none).
     static func landing(of pick: Pick, in read: String, followedBy tail: String = "") -> Landing {
+        // The text from before the edit can read as the word with letters left in front of it: when
+        // `quealways think` gives way to `always think`, the old text is `que` and then the new one.
+        // Taken for a leftover, those letters were deleted twice (`ausase. always` became
+        // `ausasalways`). With no key typed since, it is the app not showing the edit yet.
+        if tail.isEmpty, pick.prefix != pick.typed,
+           TextFromKeys.isSameText(read, pick.stem + pick.prefix) { return .onItsWay }
         for typedOn in stride(from: tail.count, through: 0, by: -1) {
             let end = pick.typed + tail.prefix(typedOn)
             let isAll = typedOn == tail.count

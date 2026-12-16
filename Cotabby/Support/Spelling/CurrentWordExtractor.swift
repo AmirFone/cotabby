@@ -61,12 +61,26 @@ enum CurrentWordExtractor {
             guard let last = joinedWords(in: token)?.last, isPlausibleNaturalWord(String(last)) else { return nil }
             return Result(word: String(last), characterCount: last.count, isJoined: true)
         }
+        // Two clauses with the space after the comma missed (`great,thnaks`). Read as one token they
+        // were no word to any checker, and the bar offered one word for both (`waveform` for
+        // `was,from`). The word at the caret is the one after the mark. It is offered a fix and
+        // never changed unasked, like the words above: a comma with no space is also how code and
+        // lists of codes are written.
+        if let mark = token.lastIndex(where: clauseMarks.contains) {
+            let last = String(token[token.index(after: mark)...])
+            guard token[..<mark].last?.isLetter == true, isPlausibleNaturalWord(last) else { return nil }
+            return Result(word: last, characterCount: last.count, isJoined: true)
+        }
         let word = String(token)
         guard isPlausibleNaturalWord(word) else {
             return nil
         }
         return Result(word: word, characterCount: word.count)
     }
+
+    /// The marks a writer puts between two words and a space after. When the space is missed, the
+    /// next word starts right behind the mark.
+    private static let clauseMarks: Set<Character> = [",", ";", "!", "?"]
 
     /// Punctuation that can follow a word without being part of it. Apostrophes are excluded because
     /// they belong to contractions and possessives (`dogs'`). A slash or a hyphen right after a
@@ -465,4 +479,50 @@ enum TypoCorrectionReplacementPlanner {
             replacementText: normalizedCorrection + preserved
         )
     }
+
+    /// The same edit when the writer has already begun the next word: `definately ho` becomes
+    /// `definitely ho`. What was typed since is deleted with the word and typed again.
+    ///
+    /// The spelling bar stays on screen until the app has told of the next keys, so a fast writer
+    /// sees it, presses Tab on it and has two letters of the next word typed by then. That Tab was
+    /// taken from the app and typed nothing, and the slip stayed.
+    ///
+    /// Nil when more than a few letters were typed, or a line was ended: the caret is then not where
+    /// the writer was looking, and a long run deleted and retyped is seen as a flicker.
+    static func planBehindTheNextWord(
+        precedingText: String, expectedTypo: String, correctedWord: String
+    ) -> TypoCorrectionReplacement? {
+        let correction = correctedWord.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !correction.isEmpty, correction != expectedTypo,
+              let found = precedingText.range(of: expectedTypo, options: [.backwards, .literal]) else { return nil }
+        let since = precedingText[found.upperBound...]
+        let wordBefore = precedingText[..<found.lowerBound].last
+        let spaces = CurrentWordExtractor.wordFinishingSpaces
+        guard let next = since.first, spaces.contains(next) || CurrentWordExtractor.trailingPunctuation.contains(next),
+              since.contains(where: spaces.contains),
+              since.count <= longestRunTypedSince, !since.contains(where: \.isNewline), !since.contains("--"),
+              wordBefore.map({ $0.isWhitespace || CurrentWordExtractor.leadingOpeners.contains($0) }) ?? true,
+              let backspaceCount = BackspaceKeyCount.deleting(precedingText[found.lowerBound...]) else { return nil }
+        return TypoCorrectionReplacement(backspaceCount: backspaceCount, replacementText: correction + since)
+    }
+
+    /// The same edit when the writer has typed more letters of the word since the bar was drawn for
+    /// it: the bar for `definat` says `definitely`, and by the time of the Tab there is `definate`.
+    /// The whole word as it stands is replaced, as long as those letters brought it no further from
+    /// the word picked. `wich` offered as `which` and grown to `wichita` is another word.
+    static func planForTheGrownWord(
+        precedingText: String, expectedTypo: String, correctedWord: String
+    ) -> TypoCorrectionReplacement? {
+        guard let word = CurrentWordExtractor.extract(from: precedingText)?.word,
+              word.count > expectedTypo.count, word.hasPrefix(expectedTypo) else { return nil }
+        let distance = { (typed: String) in
+            let edits = SymSpell.damerauOSA(Array(typed.lowercased()), Array(correctedWord.lowercased()), maxDistance: longestRunTypedSince)
+            return edits < 0 ? Int.max : edits
+        }
+        guard distance(word) <= distance(expectedTypo), distance(word) < Int.max else { return nil }
+        return plan(precedingText: precedingText, expectedTypo: word, correctedWord: correctedWord, requiresTrailingSpace: false)
+    }
+
+    /// What fits between a word and a Tab pressed for it, in an app that is slow to tell of keys.
+    private static let longestRunTypedSince = 12
 }

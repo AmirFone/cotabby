@@ -490,6 +490,10 @@ nonisolated enum NextWordPredictor {
         if let written = wordJustWritten(parsed: parsed, textBefore: textBefore) {
             words.removeAll { $0.lowercased() == written }
         }
+        // A word that is fixed the moment it is written (`whats`, `thats`) is no word to offer. The
+        // lists have them from text written without apostrophes, and a pick of one was changed
+        // under the writer's eyes to what the next slot had said.
+        words.removeAll { KnownMisspellings.fix(for: $0) != nil }
         guard !words.isEmpty else { return nil }
         let atSentenceStart = parsed.context.last == NextWordModel.sentenceStart
         let capitals = capitalsInUse(textBefore, typedPrefix: parsed.prefix, usualCapitals: usualCapitals)

@@ -47,7 +47,9 @@ nonisolated enum SentenceCapitalization {
         textBefore: String,
         isLeftAsTyped: (String) -> Bool = { _ in false }
     ) -> String? {
-        guard let first = word.first, first.isLowercase else { return nil }
+        // `ﬁ` (one character in text copied from a PDF) and `ß` have a capital of two letters. A
+        // writer who sees `FIne` sees a word Cotabby broke.
+        guard let first = word.first, first.isLowercase, first.uppercased().count == 1 else { return nil }
         let lowered = word.lowercased()
         if lowered == "i" || lowered.hasPrefix("i'") || lowered.hasPrefix("i’") {
             return "I" + word.dropFirst()

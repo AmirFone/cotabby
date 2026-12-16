@@ -39,7 +39,7 @@ auto:move	I think mvoe |
 auto:moved	I think mvoed |
 auto:nothing	I think nothng |
 auto:notes	I think notoes |
-auto:patrick	I think patick |
+auto:Patrick	I think patick |
 auto:reading	I think readding |
 auto:reality	I think relaity |
 auto:remove	I think removie |

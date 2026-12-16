@@ -7,7 +7,8 @@ import AppKit
 ///
 /// The test script talks to it through three files in the same cache folder, so it needs no
 /// Accessibility grant of its own: `doc.txt` and `field.txt` mirror the two texts (rewritten within
-/// 30 ms of any change, whoever made it), and each line appended to `host-commands.txt` is one of
+/// 30 ms of any change, whoever made it), `received.txt` gets a line with the key code of every Tab,
+/// Return and Option+digit the text view is given, and each line appended to `host-commands.txt` is one of
 /// `focus-text`, `focus-field`, `clear-field`, `light`, `dark`, `busy`, `tear-read`, `late <ms>`,
 /// `slow <ms>`, `stall <ms> <every ms>`, `nudge-frame`, `autocorrect on|off`, `self-type <text>`.
 final class HostDelegate: NSObject, NSApplicationDelegate {
@@ -240,6 +241,26 @@ final class HostDelegate: NSObject, NSApplicationDelegate {
 /// this class afterwards, so it can hold nothing of its own.
 final class TearingTextView: NSTextView {
     static var tornSelectionReads = 0
+
+    /// Writes down the keys that pick a word, when this app is given one. The text alone cannot show
+    /// that: a pick replaces everything back to the word, the tab or line break of a key that got
+    /// through included, so `doc.txt` came out right for months while the spelling bar's Tab and
+    /// Return went to the app as well. In a chat box that Return sends the message.
+    override func keyDown(with event: NSEvent) {
+        let isOptionDigit = event.modifierFlags.contains(.option) && [18, 19, 20, 21, 23].contains(event.keyCode)
+        if [48, 36].contains(event.keyCode) || isOptionDigit {
+            let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("CotabbyE2E/received.txt")
+            if !FileManager.default.fileExists(atPath: file.path) { try? Data().write(to: file) }
+            if let handle = try? FileHandle(forWritingTo: file) {
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: Data("\(event.keyCode)\n".utf8))
+                try? handle.close()
+            }
+        }
+        super.keyDown(with: event)
+    }
+
     private static var countIsFromBeforeTheKey = false
     private static let charactersDeleted = 4
 

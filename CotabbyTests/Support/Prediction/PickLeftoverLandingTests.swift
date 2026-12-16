@@ -104,6 +104,29 @@ final class PickLeftoverLandingTests: XCTestCase {
         XCTAssertEqual(PickLeftover.landing(of: fix, in: "I said the "), .landed)
     }
 
+    func test_landing_isOnItsWay_whenTheOldTextEndsInTheNewOne() {
+        // #given a word changed behind the next one, where the old text is `que` and then the new text
+        let pick = PickLeftover.Pick(stem: "ausase. ", prefix: "quealways think thi", typed: "always think thi")
+
+        // #then a read of the old text is the app not showing the edit yet, not three letters left over
+        XCTAssertEqual(PickLeftover.landing(of: pick, in: "ausase. quealways think thi"), .onItsWay)
+        XCTAssertEqual(PickLeftover.landing(of: pick, in: "ausase. qalways think thi"), .leftover(1))
+    }
+
+    func test_landing_isOnItsWay_whenAWordPutInIsNotShownYet() {
+        // #given a word typed with no letters replaced
+        // #then the text without it is the app not showing it yet
+        XCTAssertEqual(PickLeftover.landing(of: bare, in: "I saw the "), .onItsWay)
+    }
+
+    func test_landing_isLanded_whenTheWordReplacedItself() {
+        // #given a pick of the word as it stood
+        let same = PickLeftover.Pick(stem: "I saw the ", prefix: "report ", typed: "report ")
+
+        // #then the old text is the new one too
+        XCTAssertEqual(PickLeftover.landing(of: same, in: "I saw the report "), .landed)
+    }
+
     func test_landing_isOther_whenTheReadEndsInTheWordButHasOtherTextInFront() {
         // #given text of the writer's own that happens to end in the picked word
         // #then it is neither landed nor a leftover

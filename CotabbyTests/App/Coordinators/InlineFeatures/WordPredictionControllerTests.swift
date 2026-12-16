@@ -379,6 +379,25 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.inserter.replacements.last?.text, ". ")
     }
 
+    func test_punctuationAfterAPick_withTheNextLetterAlreadyTyped_keepsThatLetter() {
+        // #given "to " was just picked, and a period typed after it
+        let harness = makeHarness(precedingText: "I want ")
+        harness.note("I want ")
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        harness.focus.setPrecedingText("I want to ")
+        _ = harness.controller.observe(CapturedInputEvent(kind: .textMutation, keyCode: 47, characters: ".", flags: []))
+
+        // #when the writer types on before the period is in
+        _ = harness.controller.observe(Self.typed("w"))
+        harness.focus.setPrecedingText("I want to w")
+        wait(0.2)
+
+        // #then the space goes from in front of the letter, and the letter is typed again
+        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 2)
+        XCTAssertEqual(harness.inserter.replacements.last?.text, ". w")
+    }
+
     func test_punctuationAfterAPick_inAFieldThatGrewALine_isStillTyped() {
         // #given "to " was just picked, and a period typed after it
         let harness = makeHarness(precedingText: "I want ")
@@ -485,6 +504,26 @@ final class WordPredictionControllerTests: XCTestCase {
 
         // #then the first would be a second space and is kept from the app; the next is typed
         XCTAssertEqual(taken, [true, false])
+    }
+
+    func test_spaceRightBehindAMark_beforeTheMarkIsMoved_losesNeither() {
+        // #given "to " was just picked
+        let harness = makeHarness(precedingText: "I want ")
+        harness.note("I want ")
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+        harness.focus.setPrecedingText("I want to ")
+
+        // #when a comma and a Space follow within a few milliseconds
+        let comma = CapturedInputEvent(kind: .textMutation, keyCode: 43, characters: ",", flags: [])
+        let space = CapturedInputEvent(kind: .textMutation, keyCode: 49, characters: " ", flags: [])
+        let taken = [harness.controller.observe(comma), harness.controller.observe(space)]
+        wait(0.2)
+
+        // #then both are kept from the app, and the comma takes the place of the pick's space
+        XCTAssertEqual(taken, [true, true])
+        XCTAssertEqual(harness.inserter.replacements.last?.text, ", ")
+        XCTAssertEqual(harness.inserter.replacements.last?.deleteCount, 1)
     }
 
     func test_closingBracketRightAfterAPick_goesBeforeThePickedSpace() {
@@ -3402,14 +3441,58 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertNil(harness.controller.textAfterKeys(typing: "a"))
     }
 
-    func test_clickAfterEscape_endsTheSilence() {
-        // #given a strip dismissed with Escape
+    func test_rightAfterAClick_theLineFromBeforeIt_placesNoEdit() {
+        // #given a line typed, and a click somewhere else in it
         let harness = makeHarness(precedingText: "I want to g")
         harness.note("I want to g")
+        harness.panel.onClickOutside?()
+        harness.controller.notePointerDown()
+
+        // #then a read of the old line is not where the next edit goes
+        XCTAssertFalse(harness.controller.canPlaceAnEdit(on: "I want to g"))
+        XCTAssertTrue(harness.controller.isBehindTheKeys("I want to g"))
+    }
+
+    func test_twoDeletesRightAfterReturn_doNotBringTheOldLineBack() {
+        // #given a line ended with Return
+        let harness = makeHarness(precedingText: "that is good")
+        harness.note("that is good")
+        _ = harness.controller.observe(Self.key(36))
+
+        // #when Delete takes the line break and the last letter, and the app shows only the first
+        (0..<2).forEach { _ in _ = harness.controller.observe(Self.backspace) }
+        harness.focus.setPrecedingText("that is good")
+
+        // #then no edit is placed on the line one letter too long
+        XCTAssertFalse(harness.controller.canPlaceAnEdit(on: "that is good"))
+    }
+
+    func test_twoLinesTypedIntoASlowApp_aReadOfTheFirstPlacesNoEditOnTheSecond() {
+        // #given a note, a line typed under it, Return, and a word on the line after
+        let harness = makeHarness(precedingText: "Really necessary ")
+        harness.note("Really necessary ")
+        _ = harness.controller.observe(Self.key(36))
+        "on after".forEach { _ = harness.controller.observe(Self.typed(String($0))) }
+        _ = harness.controller.observe(Self.key(36))
+        "could ".forEach { _ = harness.controller.observe(Self.typed(String($0))) }
+
+        // #then the app showing the first line is behind, and nothing may be typed for it
+        XCTAssertFalse(harness.controller.canPlaceAnEdit(on: "Really necessary \non "))
+        XCTAssertTrue(harness.controller.isBehindTheKeys("Really necessary \non "))
+        // and a read that ends with the new line is the one to go by
+        XCTAssertTrue(harness.controller.canPlaceAnEdit(on: "Really necessary \non after\ncould "))
+    }
+
+    func test_clickAfterEscape_endsTheSilence() {
+        // #given a strip dismissed with Escape
+        let harness = makeHarness(precedingText: "I want to ")
+        harness.note("I want to ")
         _ = harness.controller.observe(Self.key(53))
 
         // #when the writer clicks somewhere and types there
         harness.controller.notePointerDown()
+        _ = harness.controller.observe(Self.typed("g"))
+        harness.focus.setPrecedingText("I want to g")
         harness.note("I want to g")
 
         // #then the word typed there has a strip
@@ -3445,6 +3528,191 @@ final class WordPredictionControllerTests: XCTestCase {
         _ = harness.controller.observe(Self.typed("g"))
 
         // #then the strip is for the letter after the text the field held last
+        XCTAssertEqual(harness.panel.words.first, "go")
+    }
+
+    func test_deleteThenReturnAtOnce_theLineOneLetterLonger_doesNotSayWhatReturnDid() {
+        // #given a letter deleted and Return pressed, in an app that still shows that letter
+        let harness = makeHarness(precedingText: "we could")
+        harness.note("we could")
+        _ = harness.controller.observe(Self.backspace)
+        _ = harness.controller.observe(Self.key(36))
+
+        // #when the spelling side asks what the keys left
+        XCTAssertNil(harness.controller.textAfterKeys(typing: ""))
+
+        // #then Return is still unconfirmed, and a Delete reaches into text nobody knows
+        XCTAssertEqual(harness.controller.lineSentByReturn, "we coul")
+        _ = harness.controller.observe(Self.backspace)
+        XCTAssertFalse(harness.controller.canPlaceAnEdit(on: "we coul"))
+        XCTAssertNil(harness.controller.textAfterKeys(typing: ""))
+    }
+
+    func test_clickAfterASlip_noEditIsPlacedUntilTheNextKey() {
+        // #given a slip with its Space, then a click, in an app that froze before the click
+        let harness = makeHarness(precedingText: "the calende")
+        harness.note("the calende")
+        _ = harness.controller.observe(Self.typed("r"))
+        _ = harness.controller.observe(Self.typed(" "))
+        harness.controller.notePointerDown()
+        harness.focus.setPrecedingText("the calender ")
+        wait(0.6)
+
+        // #then the text it shows may be the text before the click, however quiet it is
+        XCTAssertFalse(harness.controller.canPlaceAnEdit(on: "the calender "))
+
+        // #and the writer typing on ends that
+        _ = harness.controller.observe(Self.typed("i"))
+        harness.focus.setPrecedingText("the calender i")
+        XCTAssertTrue(harness.controller.canPlaceAnEdit(on: "the calender i"))
+    }
+
+    func test_appFrozenInTheMiddleOfAWord_isNotTrustedForBeingQuiet() {
+        // #given an arrow, then letters typed into an app that stops before the last of them
+        let harness = makeHarness(precedingText: "should please")
+        harness.note("should please")
+        _ = harness.controller.observe(Self.key(123))
+        "untill wi".forEach { _ = harness.controller.observe(Self.typed(String($0))) }
+        harness.focus.setPrecedingText("should puntill w")
+
+        // #when nothing happens for longer than a quiet field is waited for
+        wait(0.6)
+
+        // #then no edit is counted on what it shows: the `i` is still on its way
+        XCTAssertFalse(harness.controller.canPlaceAnEdit(on: "should puntill w"))
+        XCTAssertTrue(harness.controller.isBehindTheKeys("should puntill w"))
+
+        // #and it is trusted once it shows the last letter, and the keys go on from there
+        harness.focus.setPrecedingText("should puntill wi")
+        wait(0.6)
+        XCTAssertTrue(harness.controller.canPlaceAnEdit(on: "should puntill wi"))
+    }
+
+    func test_appThatNeverShowsTheLastLetter_isTrustedInTheEnd() {
+        // #given an app that takes a letter for something else and never shows it
+        let harness = makeHarness(precedingText: "should please")
+        harness.note("should please")
+        _ = harness.controller.observe(Self.key(123))
+        "untill wi".forEach { _ = harness.controller.observe(Self.typed(String($0))) }
+        harness.focus.setPrecedingText("should puntill w")
+
+        // #then, once no app can still be behind, what it shows is the text
+        wait(1.9)
+        XCTAssertTrue(harness.controller.canPlaceAnEdit(on: "should puntill w"))
+    }
+
+    func test_wordSelectedAndDeleted_nothingBeforeItIsCountedAsDeleted() {
+        // #given a word selected with a double click, and the field read while it is
+        let harness = makeHarness(precedingText: "our calendar today")
+        harness.note("our calendar today")
+        harness.controller.notePointerDown()
+        harness.focus.select("today", after: "our calendar ")
+        harness.note("our calendar ")
+        XCTAssertTrue(harness.panel.isHidden)
+
+        // #when Delete takes the selection, and a word is begun in its place
+        _ = harness.controller.observe(Self.backspace)
+        harness.focus.setPrecedingText("our calendar ")
+        wait(0.5)
+        _ = harness.controller.observe(Self.typed("a"))
+
+        // #then the text is the one before the selection and the letter
+        XCTAssertTrue(harness.controller.canPlaceAnEdit(on: "our calendar a"))
+        XCTAssertFalse(harness.controller.canPlaceAnEdit(on: "our calendar "))
+    }
+
+    func test_deleteHeld_thenReturnAndALetterAtOnce_readOfTheOldLine_isBehind() {
+        // #given Delete held through part of a line, then Return and an `i` within the hold's last moment
+        let harness = makeHarness(precedingText: "a question, really friends")
+        harness.note("a question, really friends")
+        var repeated = Self.backspace
+        repeated.isRepeat = true
+        (0..<5).forEach { _ in _ = harness.controller.observe(repeated) }
+        _ = harness.controller.observe(Self.key(36))
+        _ = harness.controller.observe(Self.typed("i"))
+        wait(0.2)
+
+        // #then the old line on its way out is behind, although it ends in an `i`
+        harness.focus.setPrecedingText("a question, really fri")
+        XCTAssertTrue(harness.controller.isBehindTheKeys("a question, really fri"))
+
+        // #and the new line is not
+        harness.focus.setPrecedingText("i")
+        XCTAssertFalse(harness.controller.isBehindTheKeys("i"))
+    }
+
+    func test_fixThatLeftALetter_isNotFixedOnceMoreFromAnOldRead() {
+        // #given a fix in an app that loses one of its Backspaces, and a Delete right after it
+        let harness = makeHarness(precedingText: "it acheive")
+        harness.note("it acheive")
+        harness.controller.noteFixTyped("achieve ", replacing: "acheive", after: "it ")
+        _ = harness.controller.observe(Self.backspace)
+        wait(0.2)
+        harness.focus.setPrecedingText("it aachieve ")
+        harness.note("it aachieve ")
+
+        // #then the spelling side may not count an edit on the read that shows the leftover
+        XCTAssertFalse(harness.controller.canPlaceAnEdit(on: "it aachieve "))
+        XCTAssertTrue(harness.controller.canPlaceAnEdit(on: "it achieve"))
+    }
+
+    func test_letterTypedBehindAWordEndingInIt_readFromBeforeTheLetter_isBehind() {
+        // #given the caret moved with an arrow to the end of `right`, in an app that is behind
+        let harness = makeHarness(precedingText: "the righ")
+        harness.focus.setTrailingText("t one")
+        harness.note("the righ")
+        _ = harness.controller.observe(Self.key(124))
+
+        // #when a `t` is typed there, and the app shows only the arrow
+        _ = harness.controller.observe(Self.typed("t"))
+        harness.focus.setPrecedingText("the right")
+        harness.focus.setTrailingText(" one")
+
+        // #then that read is from before the letter, although it ends in it
+        XCTAssertTrue(harness.controller.isBehindTheKeys("the right"))
+        XCTAssertFalse(harness.controller.canPlaceAnEdit(on: "the right"))
+
+        // #and the read that shows the letter is the text now
+        harness.focus.setPrecedingText("the rightt")
+        harness.focus.setTrailingText(" one")
+        XCTAssertFalse(harness.controller.isBehindTheKeys("the rightt"))
+    }
+
+    func test_waitBegunForAnOlderKey_doesNotTrustAReadFromBeforeTheNewest() {
+        // #given an arrow, a read that tells the text, and a letter typed a moment later
+        let harness = makeHarness(precedingText: "I want it")
+        harness.controller.start()
+        harness.note("I want it")
+        _ = harness.controller.observe(Self.key(123))
+        wait(0.2)
+        harness.focus.setPrecedingText("I want to ")
+        harness.note("I want to ")
+        wait(0.1)
+        _ = harness.controller.observe(Self.typed("g"))
+
+        // #when the field is gone for one poll as the arrow's wait ends, and comes back without the letter
+        harness.focus.loseTheField()
+        harness.focus.textAtTheNextRefresh = "I want to "
+        harness.focus.tellsOfRefreshes = true
+        wait(0.15)
+
+        // #then that read is still taken for one that is behind
+        XCTAssertFalse(harness.controller.canPlaceAnEdit(on: "I want to "))
+        XCTAssertTrue(harness.controller.isBehindTheKeys("I want to "))
+    }
+
+    func test_quietFieldNotReadSinceTheKey_isReadBeforeItIsTrusted() {
+        // #given a key that changed the text, on a Mac too busy to read the field after it
+        let harness = makeHarness(precedingText: "I want it")
+        harness.note("I want it")
+        _ = harness.controller.observe(Self.key(123))
+        harness.focus.textAtTheNextRefresh = "I want to "
+
+        // #when the field has been quiet long enough, and a letter follows
+        wait(0.5)
+        _ = harness.controller.observe(Self.typed("g"))
+
+        // #then the letter is counted on what the field holds, not on the read from before the key
         XCTAssertEqual(harness.panel.words.first, "go")
     }
 
@@ -3874,6 +4142,8 @@ final class StripFocus: SuggestionFocusProviding {
     /// last snapshot is not what the field holds (a read the app answered in part).
     var textAtTheNextRefresh: String?
     private(set) var refreshes = 0
+    /// Whether a read on demand reaches the subscribers too, as the tracker's does.
+    var tellsOfRefreshes = false
     /// The snapshot is one the tracker kept because it did not believe its latest read.
     var lastReadWasNotBelieved = false
 
@@ -3882,6 +4152,7 @@ final class StripFocus: SuggestionFocusProviding {
         guard let text = textAtTheNextRefresh else { return }
         textAtTheNextRefresh = nil
         setPrecedingText(text)
+        if tellsOfRefreshes { subject.send(snapshot) }
     }
 
     func invalidateTransientCaretCaches() {}
@@ -3898,6 +4169,17 @@ final class StripFocus: SuggestionFocusProviding {
         )
     }
 
+    /// `selected` is selected, with `text` in front of it.
+    func select(_ selected: String, after text: String) {
+        snapshot = FocusSnapshot(
+            applicationName: "TestApp", bundleIdentifier: "com.test.app", capability: .supported,
+            context: CotabbyTestFixtures.focusedInputSnapshot(
+                bundleIdentifier: bundleIdentifier, elementIdentifier: "field-1", role: role, precedingText: text,
+                selection: NSRange(location: (text as NSString).length, length: (selected as NSString).length), focusChangeSequence: 1
+            )
+        )
+    }
+
     /// Puts `text` after the caret and leaves the text before it as it is.
     func setTrailingText(_ text: String) {
         snapshot = Self.make(
@@ -3907,6 +4189,15 @@ final class StripFocus: SuggestionFocusProviding {
             role: role,
             bundleIdentifier: bundleIdentifier
         )
+    }
+
+    /// One poll that finds no text field, as happens between two good reads.
+    func loseTheField() {
+        snapshot = FocusSnapshot(
+            applicationName: "TestApp", bundleIdentifier: "com.test.app",
+            capability: .unsupported("not a text field just now"), context: nil
+        )
+        subject.send(snapshot)
     }
 
     /// Another field unless `sameElement` says the field only got a new number (its frame changed).

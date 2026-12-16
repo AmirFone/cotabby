@@ -1356,7 +1356,7 @@ extension SuggestionCoordinator {
             } ?? rawContext.precedingText
             // The writer has typed on and the field does not show it yet. The fix's Backspaces
             // would be counted on this read and land after those keys, on other characters.
-            guard wordPredictionPresenter?.isBehindTheKeys(livePrecedingText) != true else {
+            guard wordPredictionPresenter?.canPlaceAnEdit(on: livePrecedingText) != false else {
                 noteFixNotTyped("writerTypedOn", typoWord: typoWord, precedingText: livePrecedingText)
                 return false
             }

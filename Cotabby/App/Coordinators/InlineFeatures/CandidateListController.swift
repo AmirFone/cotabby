@@ -525,11 +525,16 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
             keep(typo: typo, offer: offer, precedingText: precedingText)
             return
         case .spelling(let typo):
-            guard let plan = TypoCorrectionReplacementPlanner.plan(
+            let atTheCaret = TypoCorrectionReplacementPlanner.plan(
                 precedingText: precedingText,
                 expectedTypo: typo,
                 correctedWord: choice,
                 requiresTrailingSpace: false
+            ) ?? TypoCorrectionReplacementPlanner.planForTheGrownWord(
+                precedingText: precedingText, expectedTypo: typo, correctedWord: choice
+            )
+            guard let plan = atTheCaret ?? TypoCorrectionReplacementPlanner.planBehindTheNextWord(
+                precedingText: precedingText, expectedTypo: typo, correctedWord: choice
             ) else {
                 typeAgainOrGiveUp(choice: choice, from: offer, pickedRunnerUp: pickedRunnerUp, attempt: attempt)
                 return
@@ -538,7 +543,8 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
             // writer would otherwise have to add. Not when the plan already ends in the space the
             // writer typed (which may be a non-breaking one), and not in front of text that is
             // already there.
-            let addsSpace = plan.replacementText.last?.isWhitespace != true
+            // Nor when the next word is already begun: the space stands behind the picked word.
+            let addsSpace = atTheCaret != nil && plan.replacementText.last?.isWhitespace != true
                 && spaceIsNeededAfterPick(precedingText)
             let text = addsSpace ? plan.replacementText + " " : plan.replacementText
             // Refused, most often because an edit of Cotabby's own from a moment ago is still
@@ -606,12 +612,17 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
 
     // MARK: - Lifecycle
 
+    ///
+    /// The answer for the key being heard (`pendingDecision`) stays. A pick takes its key and closes
+    /// the list in one go, and this used to forget the key was taken: Tab, Return or Option+digit
+    /// on the bar typed the word and went on to the app as well. In a chat box that Return sent the
+    /// message, and that Tab moved to the next control. `observe` starts every key with no answer,
+    /// so one that nobody asked for cannot pass to a later key.
     private func teardown() {
         let wasCapturing = isCapturing
         phase = .idle
         selectedIndex = 0
         hasNavigated = false
-        pendingDecision = nil
         shownElement = nil
         panel.hide()
         if wasCapturing {

@@ -22,6 +22,7 @@
 #   E2E_ONLY=speed          only time fixes: misspelled words typed at E2E_PACE ms per key (default 45)
 #   E2E_ONLY=tornread       Backspace through long lines and count torn reads of the field (E2E_ROUNDS, default 4)
 #   E2E_ONLY=steady         the strip in a slow app, after a hyphen or slash, left alone, and in a field that changes its frame
+#   E2E_ONLY=barkeys        the keys that pick from the spelling bar, and that the app does not get them too
 #   E2E_ONLY=autocorrect    slips typed into a view that has an autocorrect of its own, switched on
 #   E2E_ONLY=busy           Tab on the strip in an app that answers Accessibility slowly (E2E_ROUNDS, default 12;
 #                           E2E_SLOW_MS per query, default 30, about 100 ms per read of the field): counts Tabs
@@ -367,6 +368,34 @@ press() { send "$(printf 'key\t%s' "$1")"; }
 press_option() { send "$(printf 'key\t%s\toption' "$1")"; }
 check() { # name expected actual
   if [ "$2" = "$3" ]; then echo "PASS  $1"; pass=$((pass+1)); else echo "FAIL  $1: expected [$2] got [$3]"; fail=$((fail+1)); fi
+}
+# How many Tabs, Returns and Option+digits the test window was given so far. A key that picks a word
+# must not be among them; the text cannot show it, because the pick takes the key's tab or line
+# break out again together with the word.
+picking_keys_received() { cat "$HOST_FILES/received.txt" 2>/dev/null | wc -l | tr -d ' '; }
+# Every key that picks from the spelling bar is Cotabby's alone.
+bar_key_cases() {
+  local received
+  clear_doc; type_text "I will meat "; sleep 1.2
+  received=$(picking_keys_received); press 48; sleep 1.2
+  check "bar: Tab types the fix" "I will meet " "$(doc)"
+  check "bar: that Tab is kept from the app" "$received" "$(picking_keys_received)"
+  # Slot 2 is the fix; slot 1 is the word as typed.
+  clear_doc; type_text "I will meat "; sleep 1.2
+  received=$(picking_keys_received); press_option 19; sleep 1.2
+  check "bar: Option+2 types the fix" "I will meet " "$(doc)"
+  check "bar: that Option+2 is kept from the app" "$received" "$(picking_keys_received)"
+  # Return picks once an arrow has moved the highlight. Until then it is the app's. Left first: the
+  # bar opens on the fix, its last word, where Right stays. Right and then Left ended on the word as
+  # typed, and the Return kept `meat` for good, so no later case was offered a fix for it.
+  clear_doc; type_text "I will meat "; sleep 1.2
+  press 123; sleep 0.3; press 124; sleep 0.3
+  received=$(picking_keys_received); press 36; sleep 1.2
+  check "bar: Left, Right, then Return types the fix" "I will meet " "$(doc)"
+  check "bar: that Return is kept from the app" "$received" "$(picking_keys_received)"
+  clear_doc; type_text "I will meat "; sleep 1.2
+  received=$(picking_keys_received); press 36; sleep 1.2
+  check "bar: Return with no arrow pressed is the app's" "$((received + 1))" "$(picking_keys_received)"
 }
 # Waits until the log file holds what the app has written up to this moment. `log stream` hands
 # lines over in batches, so a line the app wrote a second ago may not be in the file yet, and a
@@ -1249,6 +1278,11 @@ if [ "${E2E_ONLY:-}" = autocorrect ]; then
   echo "$pass passed, $fail failed  (log: $LOG)"; [ $fail -eq 0 ]; exit
 fi
 
+if [ "${E2E_ONLY:-}" = barkeys ]; then
+  bar_key_cases
+  echo; echo "$pass passed, $fail failed"; [ "$fail" -eq 0 ]; exit
+fi
+
 if [ "${E2E_ONLY:-}" = steady ]; then
   steady_cases
   echo "$pass passed, $fail failed  (log: $LOG)"; [ $fail -eq 0 ]; exit
@@ -1301,8 +1335,12 @@ else echo "INFO  keep typed word via bar not checked: the strip answered this sl
 # A slip the writer stops in. In the bar slot 1 is the word as typed, slot 2 the first fix
 # (recipe), slot 3 the second (receipt); the strip has no slot for the word as typed.
 clear_doc; mark; type_text "we need a recipt"; sleep 1.2
-pick_offered receipt 3; sleep 1.2
-check "offer: Option and a digit pick the word in that slot" "We need a receipt " "$(doc)"
+# On the strip, whichever word stands third: the order follows what the writer has typed lately, and
+# `receipt` was not among the five every day.
+if since_mark | grep -q "Offered [0-9]* spelling fix"; then third=receipt; else third=$(strip_now | awk -F ' · ' '{ print $3 }'); fi
+press_option 20; sleep 1.2
+check "offer: Option and a digit pick the word in that slot" "We need a $third " "$(doc)"
+bar_key_cases
 
 clear_doc; type_text "I will meat "; sleep 1.2
 press 48; sleep 1.2
