@@ -65,8 +65,12 @@ final class WordLanguageModelService {
     private let myWords: MyWords?
 
     /// - Parameter wordListURLs: see `WordLanguageModelCore.init`. Empty means no model.
-    init(modelURL: URL?, wordListURLs: [URL], recentWriting: RecentWriting? = nil, myWords: MyWords? = nil) {
-        worker = Worker(modelURL: modelURL, wordListURLs: wordListURLs)
+    init(
+        modelURL: URL?, wordListURLs: [URL], recentWriting: RecentWriting? = nil, myWords: MyWords? = nil,
+        loadCore: @escaping @Sendable (URL, [URL]) -> WordLanguageModelCore? = { WordLanguageModelCore(modelURL: $0, wordListURLs: $1) },
+        retryLoadAfter: TimeInterval = 30
+    ) {
+        worker = Worker(modelURL: modelURL, wordListURLs: wordListURLs, loadCore: loadCore, retryLoadAfter: retryLoadAfter)
         self.recentWriting = recentWriting
         self.myWords = myWords
         worker.onPassTimed = { [weak self] milliseconds in self?.notePass(milliseconds) }
@@ -335,10 +339,18 @@ final class WordLanguageModelService {
         /// Touched only on `queue`.
         private var core: WordLanguageModelCore?
         private var didTryLoading = false
+        private var failedLoadAt: UInt64 = 0
+        private let loadCore: @Sendable (URL, [URL]) -> WordLanguageModelCore?
+        private let retryLoadAfterNanoseconds: UInt64
 
-        init(modelURL: URL?, wordListURLs: [URL]) {
+        init(
+            modelURL: URL?, wordListURLs: [URL],
+            loadCore: @escaping @Sendable (URL, [URL]) -> WordLanguageModelCore?, retryLoadAfter: TimeInterval
+        ) {
             self.modelURL = modelURL
             self.wordListURLs = wordListURLs
+            self.loadCore = loadCore
+            retryLoadAfterNanoseconds = UInt64(retryLoadAfter * 1_000_000_000)
         }
 
         func request(_ job: Job, deliver: @escaping Delivery) {
@@ -401,13 +413,19 @@ final class WordLanguageModelService {
         }
 
         private func loadedCore() -> WordLanguageModelCore? {
-            if !didTryLoading {
+            // A load that failed is tried again after a while: it fails when the Mac is short of
+            // memory at launch, and that passes, where the strip would otherwise go without the
+            // model until Cotabby was restarted.
+            let mayRetry = didTryLoading && core == nil
+                && DispatchTime.now().uptimeNanoseconds &- failedLoadAt >= retryLoadAfterNanoseconds
+            if !didTryLoading || mayRetry {
                 didTryLoading = true
                 guard let modelURL, !wordListURLs.isEmpty else { return nil }
                 let started = DispatchTime.now().uptimeNanoseconds
-                core = WordLanguageModelCore(modelURL: modelURL, wordListURLs: wordListURLs)
+                core = loadCore(modelURL, wordListURLs)
                 let milliseconds = (DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
                 if core == nil {
+                    failedLoadAt = DispatchTime.now().uptimeNanoseconds
                     CotabbyLogger.runtime.error("Word language model: could not load \(modelURL.lastPathComponent)")
                 } else {
                     CotabbyLogger.runtime.info("Word language model: loaded \(modelURL.lastPathComponent) in \(milliseconds) ms")

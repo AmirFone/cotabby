@@ -302,7 +302,8 @@ final class TypoGateInputs {
         case let .applyCorrection(typo, fix):
             return .applyCorrection(word: typo, correctedWord: capitalized(fix) ?? fix)
         case .proceed:
-            guard let capitalized = capitalized(word) else { return decision }
+            guard !SentenceCapitalization.isListMarker(word, closedBy: current.trailingPunctuation, textBefore: before),
+                  let capitalized = capitalized(word) else { return decision }
             return .applyCorrection(word: word, correctedWord: capitalized)
         default:
             return decision

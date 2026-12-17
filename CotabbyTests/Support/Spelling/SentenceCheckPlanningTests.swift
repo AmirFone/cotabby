@@ -74,6 +74,31 @@ final class SentenceCheckPlanningTests: XCTestCase {
         XCTAssertEqual(plan?.backspaceCount, "ieved there email yesterday. ".count)
     }
 
+    func test_plan_refusesATailWithAMentionChip() {
+        // #given a chip (U+FFFC in the field's text) after the slip: deleting it does not bring it back
+        let sentence = "I recieved the update from \u{FFFC} and then left."
+        let finished = FinishedSentence(sentence: sentence, trailingWhitespace: " ", precedingContext: "")
+
+        // #when the slip before it is planned
+        let plan = SentenceRewritePlanner.plan(
+            precedingText: sentence + " ", finished: finished, corrected: sentence.replacingOccurrences(of: "recieved", with: "received")
+        )
+
+        // #then no edit is made
+        XCTAssertNil(plan)
+    }
+
+    func test_plan_keepsAMentionChipBeforeTheSlipUntouched() {
+        let sentence = "\u{FFFC} I recieved the update."
+        let finished = FinishedSentence(sentence: sentence, trailingWhitespace: " ", precedingContext: "")
+
+        let plan = SentenceRewritePlanner.plan(
+            precedingText: sentence + " ", finished: finished, corrected: "\u{FFFC} I received the update."
+        )
+
+        XCTAssertEqual(plan?.replacementText, "eived the update. ")
+    }
+
     func test_plan_countsAnEmojiInTheRetypedTailAsOneBackspace() {
         // #given a sentence with an emoji after the slip: `t like it 😀. ` is 13 keys but 14 UTF-16 units
         let finished = FinishedSentence(sentence: "I dont like it 😀.", trailingWhitespace: " ", precedingContext: "")

@@ -360,9 +360,11 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// True from the moment the keys were started again from a quiet field until the next key or
     /// click: with nobody typing, each new read is what the field holds (`settleOnTheFieldOnceQuiet`).
     private var keysFollowTheField = false
-    /// When the strip that follows a pick was drawn, and how long it counts as not yet read.
-    private var followingShownAtUptime: UInt64 = 0
+    /// When the words on the strip last changed, and how long they count as not yet read.
+    private var wordsShownAtUptime: UInt64 = 0
     private static let longestUnreadStripNanoseconds: UInt64 = 200_000_000
+    private var wordsBeforeALateAnswer: (words: [String], changedAt: UInt64)?
+    private static let reactionNanoseconds: UInt64 = 300_000_000
     /// A pick has been asked for and has not run yet (it runs a turn of the run loop later, or
     /// when Option is let go). A second Tab in that gap, pressed because the first seemed to do
     /// nothing while the Mac was busy, is taken and does nothing more: it used to ask for the
@@ -467,6 +469,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
         idle.whenRunOut { [weak self] in self?.hideLeftAlone() }
         panel.onClickOutside = { [weak self] in
+            self?.forgetTheWordBegunHere()
             self?.forgetTextFromKeys()
             self?.hide(because: "a click outside it")
             // A click with no strip up asks for this in `notePointerDown`, which leaves a click
@@ -595,19 +598,26 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         pointerDowns &+= 1
         lastPointerDownUptime = DispatchTime.now().uptimeNanoseconds
         shownBeforeHeard = ""
-        wordTypedAtTheCaret = ""
-        spaceTypedInFrontOfText = false
         endGrace()
         // Escape was for the word at the old place. Left in force, the first word typed where the
         // writer clicked drew no strip, and nothing said why.
         isSuppressed = false
+        // With the strip up the click may be on the strip itself, which the tap reports like any
+        // other. What lets its pick type in front of a word (`my wo|name`) must survive that. A
+        // click elsewhere takes the strip down through `onClickOutside`, which forgets it.
         guard showing == nil else { return }
+        forgetTheWordBegunHere()
         awaitTimeout?.cancel()
         awaitTimeout = nil
         awaited = nil
         textHeldTooLong = nil
         forgetTextFromKeys()
         settleOnTheFieldOnceQuiet()
+    }
+
+    private func forgetTheWordBegunHere() {
+        wordTypedAtTheCaret = ""
+        spaceTypedInFrontOfText = false
     }
 
     /// How long after a key or a click the field is taken to show what it did. The slowest app
@@ -1240,12 +1250,26 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // The strip after a pick is drawn at once, in the table's order, so the next Tab has a
         // word. The model's order may replace it only while nobody can have read it yet: later,
         // the first word changed under the writer's eyes and Tab typed the one they had not seen.
-        if current.followsPick,
-           DispatchTime.now().uptimeNanoseconds &- followingShownAtUptime > Self.longestUnreadStripNanoseconds { return }
+        let hasBeenRead = DispatchTime.now().uptimeNanoseconds &- wordsShownAtUptime > Self.longestUnreadStripNanoseconds
+        if current.followsPick, hasBeenRead { return }
         var next = Showing(prediction: prediction, caretRect: current.caretRect, focusChangeSequence: current.focusChangeSequence)
         next.isStale = current.isStale
         next.followsPick = current.followsPick
         show(next, for: shownText)
+        // With letters typed the model's order is taken however late it comes: the first answer after
+        // a rest is slow, and the table alone puts `walking` before `walked`. But a finger on its
+        // way to Tab is going for the word that stood there (`wordTheWriterSaw`).
+        if hasBeenRead { wordsBeforeALateAnswer = (current.prediction.words, DispatchTime.now().uptimeNanoseconds) }
+    }
+
+    /// The word in a slot, or the one that stood there a moment ago when a late answer of the model
+    /// has just changed the order, with no key pressed: nobody reacts to a change that fast.
+    private func wordTheWriterSaw(inSlot slot: Int) -> String? {
+        let now = word(inSlot: slot)
+        guard let before = wordsBeforeALateAnswer, before.words.indices.contains(slot),
+              DispatchTime.now().uptimeNanoseconds &- before.changedAt < Self.reactionNanoseconds,
+              showing?.prediction.words.contains(before.words[slot]) == true else { return now }
+        return before.words[slot]
     }
 
     var replacesGhostText: Bool { isEnabled() }
@@ -1723,7 +1747,10 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         lastKeyUptimeNanoseconds = DispatchTime.now().uptimeNanoseconds
         lastKeyUptimeForLag = lastKeyUptimeNanoseconds
         keysFollowTheField = false
-        if [KeyCode.space, KeyCode.returnKey, KeyCode.keypadEnter].contains(event.keyCode) {
+        // Escape was for the word at the place the caret was. A key that moves the caret ends that
+        // place, as a click does, like the Space that ends the word.
+        if [KeyCode.space, KeyCode.returnKey, KeyCode.keypadEnter].contains(event.keyCode)
+            || KeyCode.arrows.contains(event.keyCode) || KeyCode.caretJumps.contains(event.keyCode) {
             isSuppressed = false
         }
         // Escape silences the strip for the word being typed. Deleting that word back to the
@@ -1965,7 +1992,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
 
     /// Tab or Return on the highlighted word.
     private func claimHighlightedWord(_ event: CapturedInputEvent) -> Bool {
-        guard let word = word(inSlot: arrowedSlot ?? 0) else { return false }
+        guard let word = wordTheWriterSaw(inSlot: arrowedSlot ?? 0) else { return false }
         heldPickKey = event.keyCode
         guard !isPickQueued else { return claim(event) {} }
         isPickQueued = true
@@ -1976,11 +2003,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // The keys heard up to this one: a key heard before the pick runs came after it, and the
         // pick tells those apart from letters typed before it (see `type`).
         let keysAtTheKey = keysSeen
+        let prefixAtTheKey = showing?.prediction.prefix
         isPickQueuedForTheNextTurn = true
         return claim(event) {
             self.isPickQueued = false
             self.isPickQueuedForTheNextTurn = false
-            self.commit(word: word, tab: TabAtTheKey(letters: lettersAtTheKey, keysSeen: keysAtTheKey))
+            self.commit(word: word, tab: TabAtTheKey(letters: lettersAtTheKey, keysSeen: keysAtTheKey, prefix: prefixAtTheKey))
         }
     }
 
@@ -2017,10 +2045,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// go, and the language model may reorder the strip in that time, so the word in the slot now
     /// is what is carried (see `commit(word:)`).
     private func claimWord(inSlot slot: Int, for event: CapturedInputEvent) -> Bool {
-        let word = word(inSlot: slot)
+        let word = wordTheWriterSaw(inSlot: slot)
         heldPickKey = event.keyCode
         guard !isPickQueued else { return claim(event) {} }
         isPickQueued = true
+        let keysAtTheKey = keysSeen
+        let prefixAtTheKey = showing?.prediction.prefix
         return claim(event) {
             ModifierRelease.perform {
                 self.isPickQueued = false
@@ -2032,7 +2062,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
                     self.miss(.notTyped, word: word)
                     return
                 }
-                self.commit(word: word)
+                self.commit(word: word, tab: TabAtTheKey(letters: nil, keysSeen: keysAtTheKey, prefix: prefixAtTheKey))
             }
         }
     }
@@ -2140,8 +2170,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         /// The keys heard (`keysSeen`) up to and with the Tab or Return; nil for a pick that is
         /// not one of theirs.
         let keysSeen: UInt64?
+        /// The letters the strip completed at the key, for any pick (`letters` is only for a Tab on
+        /// the first word). A pick that finds more of them by the time it runs typed over a key
+        /// that came after it.
+        let prefix: String?
 
-        static let none = TabAtTheKey(letters: nil, keysSeen: nil)
+        static let none = TabAtTheKey(letters: nil, keysSeen: nil, prefix: nil)
     }
 
     private func type(_ word: String, attempt: Int, fromKeys: Bool = false, tab: TabAtTheKey = .none) {
@@ -2151,6 +2185,13 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         let keyFollowedTheTab = tab.keysSeen.map { $0 != keysSeen } ?? false
         guard let current = showing else {
             miss(.wordGone, word: word)
+            return
+        }
+        // The word picked is on the strip for the text as it now stands, `get` on the one for `ge`, and
+        // typing the rest of it would put the letter that followed the key inside the word picked.
+        if keyFollowedTheTab, let atTheKey = tab.prefix, atTheKey != current.prediction.prefix {
+            notePickMiss(.keyFollowed, word: word)
+            hide(because: "a pick typed nothing (\(PickMiss.keyFollowed.rawValue))")
             return
         }
         // The strip was just made the one for the text as it stands (`refreshIfStale`,
@@ -2596,7 +2637,6 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             var following = Showing(prediction: next, caretRect: current.caretRect, focusChangeSequence: current.focusChangeSequence)
             following.followsPick = true
             show(following, for: expected)
-            followingShownAtUptime = DispatchTime.now().uptimeNanoseconds
         } else {
             hide(because: addsSpace ? "nothing to predict after the pick" : "the pick joined text that was already there")
         }
@@ -2920,11 +2960,24 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// Learns `sentence` once `learnDelay` has passed, if it is still in the field as written or
     /// was sent in the meantime. Sending clears the field, which is not the writer taking the
     /// sentence back; without that exception a line sent within the delay was never learned.
-    private func settleAfterDelay(_ sentence: String, finished: String?, textBefore: String) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + learnDelay) { [weak self] in
+    ///
+    /// Learning proofreads the whole sentence word by word, which on a long sentence costs more
+    /// than a keystroke can spare; it runs in a gap in the typing, as a sent line's does.
+    private func settleAfterDelay(
+        _ sentence: String, finished: String?, textBefore: String,
+        after delay: TimeInterval? = nil, triesLeft: Int = WordPredictionController.mostWaitsForTheKeysToRest
+    ) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (delay ?? learnDelay)) { [weak self] in
             guard let self else { return }
             let isStillThere = self.focusModel.snapshot.context?.precedingText.contains(sentence) == true
             guard isStillThere || self.sentSentence == sentence else { return }
+            if self.learnDelay > 0, triesLeft > 0, self.isTypingRightNow {
+                self.settleAfterDelay(
+                    sentence, finished: finished, textBefore: textBefore,
+                    after: min(self.learnDelay, Self.sentLineLearnDelay), triesLeft: triesLeft - 1
+                )
+                return
+            }
             self.learn(sentence)
             if let finished { self.onSentenceSettled?(finished, textBefore) }
         }
@@ -2986,14 +3039,18 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
             guard let self else { return }
-            let sinceKey = self.lastKeyUptimeForLag.map { DispatchTime.now().uptimeNanoseconds &- $0 }
-            if triesLeft > 0, let sinceKey, sinceKey < Self.keysAtRestNanoseconds {
+            if triesLeft > 0, self.isTypingRightNow {
                 self.learnOnceTheKeysRest(sentence, textBefore: textBefore, triesLeft: triesLeft - 1)
                 return
             }
             self.learn(sentence)
             self.onSentenceSettled?(sentence, textBefore)
         }
+    }
+
+    private var isTypingRightNow: Bool {
+        guard let lastKey = lastKeyUptimeForLag else { return false }
+        return DispatchTime.now().uptimeNanoseconds &- lastKey < Self.keysAtRestNanoseconds
     }
 
     private static let sentLineLearnDelay: TimeInterval = 0.25
@@ -3041,6 +3098,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         lastHideReason = nil
         if next.prediction.words != showing?.prediction.words {
             arrowedSlot = nil
+            wordsShownAtUptime = DispatchTime.now().uptimeNanoseconds
+            wordsBeforeALateAnswer = nil
         }
         showing = next
         redraw()

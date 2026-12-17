@@ -93,8 +93,9 @@ final class SentenceCheckController: SentenceFixPresenting, InlineCapturePartici
     /// How long the writer must have stopped before an offer they typed past is brought back. A
     /// little longer than for the line itself: the strip gives up its place to the card.
     static let passedOfferDelaySeconds = 1.0
-    /// A Tab this soon after such a card went up was meant for the strip that stood there. It picks
-    /// nothing and stays from the app, where it would move the focus.
+    /// A Tab, Escape or Option+number this soon after such a card went up was meant for the strip
+    /// that stood there. It picks nothing and stays from the app, where Tab would move the focus and
+    /// Option+number would type a symbol.
     static let tabBelongsToTheStripNanoseconds: UInt64 = 350_000_000
     private static let escapeKeyCode: CGKeyCode = 53
 
@@ -266,12 +267,25 @@ final class SentenceCheckController: SentenceFixPresenting, InlineCapturePartici
         passedOffers.settle(typed)
     }
 
+    /// Told of every key by the suggestion coordinator, also of one a panel in front of this card takes
+    /// (a pick on the spelling bar): that key is the writer's last, and the wait counts from it.
+    func noteKey(_ event: CapturedInputEvent) {
+        // The card types again everything from the slip to the caret, so all of it has to be text the
+        // writer typed. An `@` can end in a mention chip and a paste in a link, and an app may report
+        // either as plain words: typed again as such, the chip or the link is gone.
+        if event.kind == .shortcutMutation || event.characters.contains("@") { passedOffers.removeAll() }
+        waitForAPause(after: event)
+    }
+
     /// Waits for the writer to stop. Started by the key and not by a read of the field, so it also
-    /// works in an app that shows keys so late that the spelling stages never saw the word.
+    /// works in an app that shows keys so late that the spelling stages never saw the word. A word
+    /// taken with the accept key ends a word as much as a typed Space does.
     private func waitForAPause(after event: CapturedInputEvent) {
         passedOfferTimer?.cancel()
         passedOfferTimer = nil
-        guard passedOfferRules != nil, event.kind == .textMutation else { return }
+        let endsAWord = event.kind == .textMutation || event.kind == .acceptance
+            || isWordAcceptKey(InputMonitorKeyEvent(keyCode: event.keyCode, flags: event.flags))
+        guard passedOfferRules != nil, endsAWord else { return }
         let timer = DispatchWorkItem { [weak self] in self?.askAboutPassedOffers() }
         passedOfferTimer = timer
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.passedOfferDelaySeconds, execute: timer)
@@ -280,7 +294,10 @@ final class SentenceCheckController: SentenceFixPresenting, InlineCapturePartici
     /// Puts the slips that were offered a fix and typed past on the review card, all at once. Typing
     /// on closes it like any card, and the same place is not asked about again.
     func askAboutPassedOffers() {
-        guard let rules = passedOfferRules, rules.isEnabled(), !isShowingFix, !rules.isAnotherPanelUp() else { return }
+        // Nothing remembered, nothing to read the field for: that read is made on the main thread, and
+        // in a slow app it would hold up the next key at every pause.
+        guard let rules = passedOfferRules, !passedOffers.isEmpty, rules.isEnabled(), !isShowingFix,
+              !rules.isAnotherPanelUp() else { return }
         focusModel.refreshNow()
         guard let context = focusModel.snapshot.context, !context.isSecure, context.selection.length == 0,
               !rules.isBehindTheKeys(context.precedingText),
@@ -584,19 +601,23 @@ final class SentenceCheckController: SentenceFixPresenting, InlineCapturePartici
     /// Keys while reviewing: Tab takes the highlighted option, Left/Right (no modifier held) move,
     /// Option-1/2/3 pick, Escape keeps the typed word. Each decision moves to the next word;
     /// anything else closes the card and leaves the sentence as it is.
+    ///
+    /// A card that came back by itself takes no arrows: nobody opened it, and the writer who stops
+    /// to think is as likely to walk back along the line, where a key that moves a highlight
+    /// instead of the caret looks like a broken keyboard.
     private func observeReview(_ event: CapturedInputEvent, review: Review) -> Bool {
         let optionCount = review.flags[review.current].options.count + 1
         let modifiers = ShortcutModifierMask(eventFlags: event.flags)
+        let wasForTheStrip = review.cameBackAt.map {
+            DispatchTime.now().uptimeNanoseconds &- $0 < Self.tabBelongsToTheStripNanoseconds
+        } ?? false
         if modifiers == .option, let slot = KeyCode.digits.firstIndex(of: event.keyCode), slot < optionCount {
-            choose(slot)
+            if !wasForTheStrip { choose(slot) }
         } else if isWordAcceptKey(InputMonitorKeyEvent(keyCode: event.keyCode, flags: event.flags)) {
-            let wasForTheStrip = review.cameBackAt.map {
-                DispatchTime.now().uptimeNanoseconds &- $0 < Self.tabBelongsToTheStripNanoseconds
-            } ?? false
             if !wasForTheStrip { choose(review.selected) }
         } else if event.keyCode == Self.escapeKeyCode {
-            choose(0)
-        } else if modifiers.isEmpty, event.keyCode == KeyCode.left || event.keyCode == KeyCode.right {
+            if !wasForTheStrip { choose(0) }
+        } else if review.cameBackAt == nil, modifiers.isEmpty, event.keyCode == KeyCode.left || event.keyCode == KeyCode.right {
             // Only a bare arrow moves the highlight. With Shift, Option, Command or Control held it
             // is the writer selecting or jumping in their own text, so it falls through to "any
             // other key": the card closes and the field gets the key.
@@ -631,6 +652,9 @@ final class SentenceCheckController: SentenceFixPresenting, InlineCapturePartici
             return
         }
         review.decisions.forEach { onReviewChoice?($0.typed, $0.previous, $0.chosen) }
+        if review.cameBackAt != nil {
+            review.decisions.filter { $0.chosen != $0.typed }.forEach { passedOffers.noteFixed($0.typed) }
+        }
         hideCard()
         let finished = review.finished
         let corrected = review.flags.applying(choices: review.choices, to: finished.sentence)

@@ -94,6 +94,27 @@ final class MyWordsTests: XCTestCase {
         XCTAssertFalse(words.isNeverSuggested("Rivera"))
     }
 
+    func test_neverSuggest_ofAShortWord_isUndoneByAlwaysSuggest() {
+        // #given a two-letter word the writer chose Don't Suggest for
+        let words = makeWords()
+        words.neverSuggest("to")
+        XCTAssertTrue(words.isNeverSuggested("to"))
+
+        // #when they choose Always Suggest for it
+        words.add("to")
+
+        // #then the strip may offer it again
+        XCTAssertFalse(words.isNeverSuggested("to"))
+    }
+
+    func test_allowAgain_lifts_aDontSuggest() {
+        let words = makeWords()
+        words.neverSuggest("to")
+        words.allowAgain("To")
+        XCTAssertFalse(words.isNeverSuggested("to"))
+        XCTAssertTrue(words.neverSuggested.isEmpty)
+    }
+
     func test_wordIsOffered_atTheThirdCorrection_andNotBefore() {
         // #given an empty list
         let words = makeWords()

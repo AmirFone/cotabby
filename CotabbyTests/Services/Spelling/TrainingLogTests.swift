@@ -56,6 +56,21 @@ final class TrainingLogTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
     }
 
+    func test_problemNote_saysWhetherItReachedTheFile() throws {
+        // #given a log whose folder cannot be made, because a file stands where it should be
+        let blocker = directory.appendingPathComponent("blocker")
+        try Data().write(to: blocker)
+        let broken = TrainingLog(
+            fileURL: blocker.appendingPathComponent("training-log.jsonl"), isEnabled: { true },
+            today: { Date(timeIntervalSince1970: 1_794_700_800) }, disk: DispatchQueue(label: "training-log-note-test")
+        )
+        let note = ProblemNote(kind: .slow, text: "slow", moment: .init())
+
+        // #then a note that was not written is said not to be, and one that was written is not
+        XCTAssertFalse(broken.noteProblem(note))
+        XCTAssertTrue(makeLog().noteProblem(note))
+    }
+
     func test_problemNotes_areSavedWithTheRecordOff_listedNewestFirst_andDeletedOneAtATime() throws {
         // #given the record switched on for one sentence and off after it, and two notes left then
         var isOn = true

@@ -12,7 +12,7 @@ final class MyWordsRenderingTests: XCTestCase {
             throw XCTSkip("set TEST_RUNNER_COTABBY_RENDER_DIR to render")
         }
         let folder = URL(fileURLWithPath: path)
-        // #given an offer for a word and a list of three words
+        // #given an offer for a word a list of three words and two that are never suggested
         let offerModel = MyWordsOfferViewModel()
         offerModel.word = "necessary"
         let suiteName = "cotabby.test.render.\(UUID().uuidString)"
@@ -20,12 +20,13 @@ final class MyWordsRenderingTests: XCTestCase {
         addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
         let words = MyWords(defaults: defaults)
         ["necessary", "rhythm", "Kubernetes"].forEach(words.add)
+        ["teh", "walkman"].forEach(words.neverSuggest)
 
         // #when each is drawn, in both appearances
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             try render(MyWordsOfferView(model: offerModel, onAdd: {}, onDecline: {}).padding(20),
                        appearance: appearance, to: folder.appendingPathComponent("offer-\(name).png"))
-            try render(Form { MyWordsSection(myWords: words) }.formStyle(.grouped).frame(width: 520, height: 320),
+            try render(Form { MyWordsSection(myWords: words) }.formStyle(.grouped).frame(width: 520, height: 520),
                        appearance: appearance, to: folder.appendingPathComponent("section-\(name).png"))
         }
 

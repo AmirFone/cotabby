@@ -12,10 +12,11 @@ extension SuggestionCoordinatorSpellingModelTests {
     }
 
     /// The first slip of the list the engine is unsure about, with what it offers first.
-    private func unsureSlip(after start: String) throws -> (slip: String, fix: String) {
+    private func unsureSlip(after start: String, excluding other: String? = nil) throws -> (slip: String, fix: String) {
         let rig = try makeRig(text: "")
         let settings = TypoGate.Settings(suppressCompletionsOnTypo: true, offerTypoCorrections: true, automaticallyFixTypos: true)
-        for slip in ["anwer", "worng", "sectiosn", "tlaking", "soruce", "wirth", "fomr", "faild", "thoese", "cahes", "enxt", "hwo"] {
+        for slip in ["anwer", "worng", "sectiosn", "tlaking", "soruce", "wirth", "fomr", "faild", "thoese", "cahes", "enxt", "hwo"]
+        where slip != other {
             let decision = TypoGateInputs(
                 dependencies: rig.coordinator.spellingEngineDependencies, precedingText: start + slip + " ", textAfter: ""
             ).decide(settings: settings)
@@ -96,5 +97,48 @@ extension SuggestionCoordinatorSpellingModelTests {
             return
         }
         XCTFail("No slip in the list gets a bar as a first word")
+    }
+
+    func test_aKeyTakenByTheBar_startsTheWait_soTheCardDoesNotComeUpInTheMiddleOfAPick() async throws {
+        // #given a slip typed past, and a second word whose bar is up right at the Space
+        let start = "I looked at all of it and the "
+        let (first, _) = try unsureSlip(after: start)
+        let (second, secondFix) = try unsureSlip(after: start + first + " was ", excluding: first)
+        let writer = try writer()
+        defer { writer.stop() }
+        await writer.clickAtTheEnd()
+        await writer.type(start + first + " was " + second + " ")
+        for _ in 0..<60 where !writer.bar.words.contains(secondFix) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(writer.bar.words.contains(secondFix), "No bar for \(second): \(writer.bar.words)")
+
+        // #when the writer takes the bar's fix 0.6 s after the Space
+        try await Task.sleep(for: .milliseconds(600))
+        guard await writer.takeFromTheBar(secondFix) else { return XCTFail("The bar went before the pick") }
+        let pickedAt = ContinuousClock.now
+
+        // #then the card for the first slip waits for a second of quiet after that key
+        try await Task.sleep(until: pickedAt + .milliseconds(600), clock: .continuous)
+        XCTAssertFalse(writer.card.isUp, "The card came up in the middle of a pick, \(writer.field.text)")
+    }
+
+    func test_slipWavedAwayWithEscape_isNotBroughtBackWhenTheWriterEndsItAgain() async throws {
+        // #given a slip whose bar was closed with Escape
+        let start = "I looked at all of it and the "
+        let (slip, _) = try unsureSlip(after: start)
+        let writer = try writer()
+        defer { writer.stop() }
+        await writer.clickAtTheEnd()
+        await writer.type(start + slip + " ")
+        for _ in 0..<60 where !writer.bar.isUp { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertTrue(writer.bar.isUp)
+        await writer.escape()
+
+        // #when they take the Space back and end the word again, and type on
+        await writer.backspace()
+        await writer.type(" was not in the list ")
+
+        // #then nothing comes back for it when they stop
+        try await Task.sleep(for: .milliseconds(1_800))
+        XCTAssertFalse(writer.card.isUp, "A card asked about \(slip) after Escape: \(writer.card.words)")
     }
 }

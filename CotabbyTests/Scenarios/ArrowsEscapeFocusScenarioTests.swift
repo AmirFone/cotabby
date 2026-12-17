@@ -76,6 +76,65 @@ final class ArrowsEscapeFocusScenarioTests: XCTestCase {
         XCTAssertFalse(claimed)
     }
 
+    func test_escapeThenArrowKeys_thenAWordTypedAtTheNewPlace_getsItsStrip() {
+        // #given Escape silenced the strip on a word being typed
+        let harness = escapedOnAWord()
+
+        // #when the writer moves the caret back with the arrows and types a new word there
+        _ = harness.controller.observe(Self.key(123))
+        _ = harness.controller.observe(Self.key(123, flags: .maskAlternate))
+        typeAtTheNewPlace(harness)
+
+        // #then the Escape was for the old word: this one gets its strip
+        XCTAssertFalse(harness.panel.isHidden)
+    }
+
+    func test_escapeThenHome_thenAWordTypedAtTheNewPlace_getsItsStrip() {
+        // #given Escape silenced the strip on a word being typed
+        let harness = escapedOnAWord()
+
+        // #when Home moves the caret to the start of the line and a word is typed there
+        _ = harness.controller.observe(CapturedInputEvent(kind: .other, keyCode: 115, characters: "\u{1}", flags: .maskSecondaryFn))
+        typeAtTheNewPlace(harness)
+
+        // #then it gets its strip
+        XCTAssertFalse(harness.panel.isHidden)
+    }
+
+    func test_escapeThenALetterOnTheSameWord_stillDrawsNoStrip() {
+        // #given Escape silenced the strip on a word being typed
+        let harness = escapedOnAWord()
+
+        // #when the word goes on with no key that moves the caret
+        _ = harness.controller.observe(Self.typed("a"))
+        harness.focus.setPrecedingText("I want ta")
+        harness.note("I want ta")
+
+        // #then the strip stays away
+        XCTAssertTrue(harness.panel.isHidden)
+    }
+
+    private func escapedOnAWord() -> Harness {
+        let harness = makeHarness(precedingText: "I want ")
+        harness.note("I want ")
+        _ = harness.controller.observe(Self.typed("t"))
+        harness.focus.setPrecedingText("I want t")
+        harness.note("I want t")
+        XCTAssertFalse(harness.panel.isHidden)
+        _ = harness.controller.observe(Self.key(53))
+        XCTAssertTrue(harness.panel.isHidden)
+        return harness
+    }
+
+    private func typeAtTheNewPlace(_ harness: Harness) {
+        harness.focus.setPrecedingText("I want ")
+        harness.focus.setTrailingText("to t")
+        harness.note("I want ")
+        _ = harness.controller.observe(Self.typed("t"))
+        harness.focus.setPrecedingText("I want t")
+        harness.note("I want t")
+    }
+
     func test_commandReturnAfterArrowing_learnsTheLineItSends() {
         // #given a chat app where Command+Return sends, and the writer looked through the strip
         let harness = makeHarness(precedingText: "I want to ")

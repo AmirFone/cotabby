@@ -894,7 +894,8 @@ extension SuggestionCoordinator {
     /// the key and again when the bar is drawn: in an app that is slow to show keys the bar for a
     /// word is often never drawn, the next letter being there already when the word is first read.
     private func rememberOffer(_ decision: TypoGateDecision, precedingText: String) {
-        guard let sentenceFixPresenter, !TypoGate.isMidWord(precedingText) else { return }
+        guard let sentenceFixPresenter, !TypoGate.isMidWord(precedingText),
+              dismissedTypo?.covers(precedingText: precedingText) != true else { return }
         let typed: String, options: [String]
         switch decision {
         case let .offerCorrection(word, correctedWord):
@@ -1128,6 +1129,16 @@ extension SuggestionCoordinator {
             element: context?.elementIdentifier, sentLine: sentLine
         )
         for outcome in outcomes {
+            // A capital added to a word spelled right: no spelling was fixed, so nothing counts for
+            // or against a habit or the thresholds. The capital taken back is the writer saying the
+            // word is meant in lowercase: here at once, and everywhere once they have said it twice.
+            if outcome.typo == outcome.fix {
+                if outcome.kind == .reverted {
+                    personalCorrectionMemory?.recordCapitalTakenBack(outcome.typo)
+                    dismissedTypo = DismissedTypo(precedingText: precedingText)
+                }
+                continue
+            }
             switch outcome.kind {
             case .confirmed:
                 personalCorrectionMemory?.recordAccepted(typo: outcome.typo, replacement: outcome.fix)
@@ -1169,8 +1180,7 @@ extension SuggestionCoordinator {
               Self.saysTheFixWasWrong(replacement: meant, typo: outcome.typo, fix: outcome.fix, isDictionaryWord: isDictionaryWord)
         else { return }
         qualityMetricsStore.recordCorrectionReverted()
-        personalCorrectionMemory?.demoteHabit(typo: outcome.typo, fix: outcome.fix)
-        personalCorrectionMemory?.recordAccepted(typo: outcome.typo, replacement: meant)
+        personalCorrectionMemory?.recordReplacedFix(typo: outcome.typo, fix: outcome.fix, meant: meant)
         correctionJournal?.record(.autoFixReplaced, typed: outcome.typo, final: meant, offered: outcome.fix)
     }
 

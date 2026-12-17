@@ -195,13 +195,24 @@ final class MyWords: ObservableObject {
         neverSuggested.contains(word.lowercased())
     }
 
+    /// Puts the word on the list when it is worth listing (`isWordWorthListing`); otherwise nothing
+    /// is listed, and a caller with a text field checks that first to keep what was typed.
+    ///
+    /// A word the strip was told never to offer is allowed again whatever its length: a short word
+    /// (`to`, `of`) is never listed, and Don't Suggest on one would otherwise have no way back.
     func add(_ word: String) {
         let word = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        allowAgain(word)
         guard Self.isWordWorthListing(word), !contains(word) else { return }
-        neverSuggested.remove(word.lowercased())
         words.append(word)
         declined.remove(word.lowercased())
         corrections[word.lowercased()] = nil
+        save()
+    }
+
+    /// Takes a word off the never-suggest list, so the strip may offer it again.
+    func allowAgain(_ word: String) {
+        guard neverSuggested.remove(word.lowercased()) != nil else { return }
         save()
     }
 

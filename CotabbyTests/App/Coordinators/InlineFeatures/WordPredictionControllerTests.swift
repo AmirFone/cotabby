@@ -1424,6 +1424,78 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(Array(harness.panel.words.prefix(2)), ["go", "be"])
     }
 
+    func test_languageModelAnswerThatLandsLongAfterTheTableOrderWasDrawn_isNotWhatATabPressedAtOnceTypes() {
+        // #given a slow model: the wait ran out and the table's order has been on screen a while
+        let answer = LanguageModelFixture.scores(textBefore: "I want to ", ["be": 0.6, "go": 0.2, "get": 0.05])
+        var isReady = false
+        let harness = makeHarness(
+            precedingText: "I want to ",
+            languageModel: { _ in isReady ? answer : nil },
+            isLanguageModelPending: { _ in !isReady }
+        )
+        harness.note("I want to ")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+        XCTAssertEqual(Array(harness.panel.words.prefix(2)), ["go", "be"])
+        RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+
+        // #when the model's answer changes the order, and Tab is pressed before anyone could have seen it
+        isReady = true
+        harness.controller.redrawWithLanguageModel()
+        XCTAssertEqual(harness.panel.words.first, "be")
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+
+        // #then Tab types the word the writer was reading
+        XCTAssertEqual(harness.inserter.insertedChunks.first, "go ")
+    }
+
+    func test_languageModelAnswerThatLandedLate_isWhatTabTypes_onceItHasBeenSeen() {
+        // #given the same late answer, on screen for half a second
+        let answer = LanguageModelFixture.scores(textBefore: "I want to ", ["be": 0.6, "go": 0.2, "get": 0.05])
+        var isReady = false
+        let harness = makeHarness(
+            precedingText: "I want to ",
+            languageModel: { _ in isReady ? answer : nil },
+            isLanguageModelPending: { _ in !isReady }
+        )
+        harness.note("I want to ")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        isReady = true
+        harness.controller.redrawWithLanguageModel()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+
+        // #when Tab is pressed
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+
+        // #then it types the word that stands first
+        XCTAssertEqual(harness.inserter.insertedChunks.first, "be ")
+    }
+
+    func test_sentenceFinishedWhileTheWriterTypesOn_isNotLearnedUntilTheKeysRest() {
+        // #given a finished sentence, learned 0.1 s after its full stop
+        let sentence = "The rollout touched the scheduling service and the billing export"
+        let harness = makeHarness(precedingText: sentence + ". ", learnDelay: 0.1)
+        harness.note(sentence + ". ")
+
+        // #when the next sentence is typed at five keys a second across that moment
+        var text = sentence + ". "
+        var learnedWhileTyping: [String] = []
+        for letter in "and then we agreed ".map(String.init) {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            _ = harness.controller.observe(Self.typed(letter))
+            text += letter
+            harness.focus.setPrecedingText(text)
+            harness.note(text)
+            learnedWhileTyping = harness.learned.values
+        }
+
+        // #then the work waits for the gap, not for the middle of a word
+        XCTAssertEqual(learnedWhileTyping, [])
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertEqual(harness.learned.values, [sentence])
+    }
+
     func test_lettersTypedInsideTheWaitForTheLanguageModel_doNotStartTheWaitOver() {
         // #given a model that never answers, and a strip held for it (the wait is 30 ms)
         let harness = makeHarness(precedingText: "I want to ", isLanguageModelPending: { _ in true })
@@ -3941,7 +4013,8 @@ final class WordPredictionControllerTests: XCTestCase {
         // #then the strip leads with the past form once the model has answered
         XCTAssertTrue(waitFor { harness.panel.words.first == "walked" }, "strip shows \(harness.panel.words)")
 
-        // #when Tab is pressed
+        // #when Tab is pressed once the writer can have seen that word
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
         XCTAssertTrue(harness.controller.observe(Self.key(48)))
         flushMainQueue()
 

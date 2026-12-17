@@ -1,4 +1,5 @@
 import ApplicationServices
+import Combine
 import Foundation
 import Logging
 
@@ -335,20 +336,35 @@ final class InputMonitor {
         }
     }
 
-    /// Installs or removes the global-toggle tap to match the current binding. Called by the
-    /// environment whenever the user changes or clears the toggle hotkey, so the tap's lifetime
-    /// tracks "binding exists" without paying for it when nothing is bound.
-    func refreshToggleTap() {
+    /// Installs or removes the global-toggle tap to match the binding. `boundKeyCode` is the
+    /// binding when the caller has just been told of it: a `@Published` property tells its
+    /// subscribers before it stores the new value, so reading the provider then still gives the
+    /// old binding, and a shortcut set after a launch with none never got its tap.
+    func refreshToggleTap(boundKeyCode: CGKeyCode? = nil) {
+        isToggleTapWanted = false
         guard permissionProvider() else {
             destroyToggleTap()
             return
         }
-        if globalToggleKeyCodeProvider() == Self.disabledKeyCode {
+        if (boundKeyCode ?? globalToggleKeyCodeProvider()) == Self.disabledKeyCode {
             destroyToggleTap()
         } else {
+            isToggleTapWanted = true
             installToggleTapIfNeeded()
         }
     }
+
+    /// Keeps the toggle tap's existence in step with the binding for as long as the returned
+    /// subscription lives, so a writer who never binds the shortcut pays nothing per keystroke.
+    func followGlobalToggleKey(_ keyCodes: some Publisher<CGKeyCode, Never>) -> AnyCancellable {
+        keyCodes.removeDuplicates().sink { [weak self] keyCode in
+            self?.refreshToggleTap(boundKeyCode: keyCode)
+        }
+    }
+
+    /// Whether the last `refreshToggleTap` found a shortcut bound and asked for its tap.
+    /// Readable from tests, which have no real tap to look at.
+    private(set) var isToggleTapWanted = false
 
     private static let disabledKeyCode: CGKeyCode = CGKeyCode(UInt16.max)
 
@@ -548,9 +564,17 @@ final class InputMonitor {
     private func isLeftForHolding(_ event: CGEvent) -> Bool {
         guard !isReplayed(event), event.timestamp != keyTheAppAlreadyHas else { return false }
         if keyDownsAlreadyHeld.remove(event.timestamp) != nil { return true }
-        guard isHoldingTyping else { return false }
+        guard isHoldingTyping, !isKeyPastTheSwitchedOffConsumingTap(event.timestamp) else { return false }
         keyDownsLeftForHolding.insert(event.timestamp)
         return true
+    }
+
+    /// A key pressed while macOS had the consuming tap switched off went to the app and will never
+    /// be handed to that tap, so nothing would take it off the list of keys left for it: the hold
+    /// waited out its full length with every key the writer typed swallowed. Such a key is heard
+    /// now. Judged by the tap that exists: a hold makes its own tap, so no tap yet is no verdict.
+    private func isKeyPastTheSwitchedOffConsumingTap(_ timestamp: CGEventTimestamp) -> Bool {
+        isConsumingTapSwitchedOff || isStampedBeforeConsumingTapCameOn(timestamp)
     }
 
     /// Active-tap side: keeps a copy of the writer's key-down for replay and reports whether the
@@ -780,6 +804,9 @@ final class InputMonitor {
                 return Unmanaged.passUnretained(event)
             }
 
+            // Holding the chord a moment too long repeats it; one press is one flip. The repeat is
+            // still taken, or the app would get the chord's key once the first press was consumed.
+            guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return nil }
             onGlobalToggleHotkey?()
             CotabbyLogger.app.debug("Toggle tap consumed keyCode=\(keyCode) modifiers=\(modifiers.rawValue)")
             return nil
@@ -982,8 +1009,11 @@ final class InputMonitor {
     /// counts as one the app has. A stamp from another clock (an event built by a tool, more
     /// than ten seconds "before") says nothing and is not judged by it.
     private func isConsumingTapOff(forKeyAt timestamp: CGEventTimestamp) -> Bool {
-        if isConsumingTapOff { return true }
-        return timestamp < consumingTapOnSince && consumingTapOnSince - timestamp < 10_000_000_000
+        isConsumingTapOff || isStampedBeforeConsumingTapCameOn(timestamp)
+    }
+
+    private func isStampedBeforeConsumingTapCameOn(_ timestamp: CGEventTimestamp) -> Bool {
+        timestamp < consumingTapOnSince && consumingTapOnSince - timestamp < 10_000_000_000
     }
 
     /// True in the consuming tap's own callback when macOS has switched the tap off: the key

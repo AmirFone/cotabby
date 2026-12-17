@@ -60,6 +60,18 @@ nonisolated enum SentenceCapitalization {
         return first.uppercased() + word.dropFirst()
     }
 
+    /// A lone `i` that numbers a list (`(i)`, `[i]`, `i)` or `i.` as the first thing on a line) is no
+    /// pronoun, as `WordToken.isProse` already reads it for the finished sentence.
+    static func isListMarker(_ word: String, closedBy punctuation: String, textBefore: String) -> Bool {
+        guard word.lowercased() == "i", let closer = punctuation.first else { return false }
+        let startsItsLine = textBefore.reversed().prefix { !$0.isNewline }.allSatisfy(\.isWhitespace)
+        switch closer {
+        case ")", "]": return startsItsLine || textBefore.last == "(" || textBefore.last == "["
+        case ".": return startsItsLine
+        default: return false
+        }
+    }
+
     /// A token joined by `-`, `.`, `/` or `_`, or with a digit in it: a package, a path, a flag or an
     /// identifier (`node-gyp`, `k-means`, `utf8`) far more often than an ordinary word.
     static func isCodeLike(_ word: String) -> Bool {

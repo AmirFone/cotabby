@@ -43,6 +43,12 @@ nonisolated struct AutoFixOutcomeTracker {
         /// box grows a line, and a fix made on the line before was then dropped without a
         /// verdict: undoing it taught nothing.
         var element: String?
+        /// The typed word and the fix as they were written, for a fix that only added a capital:
+        /// the two read the same without case, so the case is all that tells them apart.
+        var typedAs = ""
+        var fixedAs = ""
+
+        var isCapitalOnly: Bool { typo == fix }
 
         func isIn(field: UInt64, element: String?) -> Bool {
             self.field == field || (self.element != nil && self.element == element)
@@ -60,19 +66,24 @@ nonisolated struct AutoFixOutcomeTracker {
     static let mostMarksAfterAWord = 3
 
     private var pending: [Pending] = []
+    /// Capitals added to words spelled right. Kept apart: they are only ever judged undone, never
+    /// confirmed, so they take no part in what the rest of the tracker answers.
+    private var capitals: [Pending] = []
 
     var pendingCount: Int { pending.count }
 
     /// `precedingText` is the field before the caret right before the fix, ending in the typo and
     /// the space that triggered it.
-    /// Capitalization fixes (`it` → `It`) are not tracked: the words match without case, so the fix
-    /// would read as undone the moment it landed.
+    /// A capital added to a word that is spelled right (`yeah` → `Yeah`) is watched for being taken
+    /// back, by its case, since the words match without it. A Shift slip fixed by shape (`THe`) and
+    /// the pronoun are not: undoing those says nothing about a word the writer wants left lowercase.
     ///
     /// A fix is also made before a comma or a period (`teh. `), and the marks stay where they
     /// are. They are stepped over here like the space: looking for the word right before the
     /// space found `eh.`, the fix was never tracked, and undoing it taught nothing.
     mutating func noteAutoFix(typo: String, fix: String, precedingText: String, field: UInt64 = 0, element: String? = nil) {
-        guard typo.lowercased() != fix.lowercased() else { return }
+        let isCapitalOnly = typo.lowercased() == fix.lowercased()
+        guard !isCapitalOnly || Self.isSentenceCapital(typo: typo, fix: fix) else { return }
         var trimmed = precedingText.reversed().drop { $0.isWhitespace }
         var marks = 0
         while marks < Self.mostMarksAfterAWord, let mark = trimmed.first, CurrentWordExtractor.trailingPunctuation.contains(mark) {
@@ -82,8 +93,23 @@ nonisolated struct AutoFixOutcomeTracker {
         let word = String(trimmed.prefix(typo.count).reversed())
         guard word.caseInsensitiveCompare(typo) == .orderedSame else { return }
         let textBefore = String(trimmed.dropFirst(typo.count).reversed())
-        pending.append(Pending(typo: typo.lowercased(), fix: fix.lowercased(), textBefore: textBefore, field: field, element: element))
-        if pending.count > Self.maximumPending { pending.removeFirst() }
+        let item = Pending(
+            typo: typo.lowercased(), fix: fix.lowercased(), textBefore: textBefore, field: field, element: element,
+            typedAs: typo, fixedAs: fix
+        )
+        if isCapitalOnly {
+            capitals.append(item)
+            if capitals.count > Self.maximumPending { capitals.removeFirst() }
+        } else {
+            pending.append(item)
+            if pending.count > Self.maximumPending { pending.removeFirst() }
+        }
+    }
+
+    private static func isSentenceCapital(typo: String, fix: String) -> Bool {
+        guard typo == typo.lowercased(), let first = typo.first, first.isLetter, typo.lowercased() != "i",
+              !typo.lowercased().hasPrefix("i'"), !typo.lowercased().hasPrefix("i’") else { return false }
+        return fix == first.uppercased() + typo.dropFirst()
     }
 
     /// True when `precedingText` ends in a word that has a fix on its way: the fix was typed and
@@ -128,7 +154,7 @@ nonisolated struct AutoFixOutcomeTracker {
             return settleFixesInTextThatIsGone(sentLine: sentLine, field: field, element: element)
         }
         var outcomes: [AutoFixOutcome] = []
-        pending = pending.compactMap { item in
+        func judged(_ item: Pending) -> Pending? {
             guard item.isIn(field: field, element: element) else { return nil }
             var item = item
             item.field = field
@@ -146,6 +172,10 @@ nonisolated struct AutoFixOutcomeTracker {
                 return nil
             }
         }
+        pending = pending.compactMap(judged)
+        let before = outcomes.count
+        capitals = capitals.compactMap(judged)
+        outcomes = Array(outcomes[..<before]) + outcomes[before...].filter { $0.kind == .reverted }
         return outcomes
     }
 
@@ -167,6 +197,7 @@ nonisolated struct AutoFixOutcomeTracker {
     /// and Return pressed before a read showed it is not a fix that was kept.
     private mutating func settleFixesInTextThatIsGone(sentLine: String?, field: UInt64, element: String?) -> [AutoFixOutcome] {
         var outcomes: [AutoFixOutcome] = []
+        capitals = capitals.filter { !$0.isIn(field: field, element: element) }
         pending = pending.filter { item in
             guard item.isIn(field: field, element: element) else { return true }
             if item.wasSeen, item.stoodAtTheLastRead, let sentLine, Self.stands(item, in: sentLine) {
@@ -236,7 +267,12 @@ nonisolated struct AutoFixOutcomeTracker {
             return step
         }
         let rest = precedingText.dropFirst(item.textBefore.count)
-        let word = rest.prefix { $0.isLetter || $0 == "'" || $0 == "’" }.lowercased()
+        let shown = rest.prefix { $0.isLetter || $0 == "'" || $0 == "’" }
+        let word = shown.lowercased()
+        if item.isCapitalOnly, word == item.typo, shown != item.fixedAs {
+            item.stoodAtTheLastRead = false
+            return stepForTheWordWithoutItsCapital(shown: shown, rest: rest, of: item)
+        }
         let afterFix = Self.rest(rest, afterFix: item.fix)
         // The fix, or a start of it that the typo does not share (`th` of `the`, typed as
         // `teh`): the writer is already backspacing through a fix that landed.
@@ -252,6 +288,15 @@ nonisolated struct AutoFixOutcomeTracker {
         // is gone again was undone or replaced.
         guard item.wasSeen, rest.count > word.count, !word.isEmpty else { return .wait }
         return stepForAnotherWord(word, inPlaceOf: &item, precedingText: precedingText, trailingText: trailingText)
+    }
+
+    /// A capital the fix added is missing from the word where the fix was. A read that shows it
+    /// unfinished or from before the fix proves nothing; the writer's own word finished again after the
+    /// fix was seen is the capital taken back. Any other casing is the app's or the writer's own doing.
+    private static func stepForTheWordWithoutItsCapital(shown: Substring, rest: Substring, of item: Pending) -> Step {
+        guard shown == item.typedAs else { return .drop }
+        guard item.wasSeen, rest.count > shown.count else { return .wait }
+        return .settle(AutoFixOutcome(kind: .reverted, typo: item.typo, fix: item.fix))
     }
 
     /// `word` stands finished where a fix that had been seen was typed, and is not the fix.
@@ -271,6 +316,7 @@ nonisolated struct AutoFixOutcomeTracker {
             return .wait
         }
         if word == item.typo { return .settle(AutoFixOutcome(kind: .reverted, typo: item.typo, fix: item.fix)) }
+        guard !item.isCapitalOnly else { return .drop }
         // A third word, finished, where the fix had been seen. Most wrong fixes end this way
         // (the writer deletes the fix and types what they meant, not the slip again), and
         // until this was reported they left no trace: nothing learned the right word, and

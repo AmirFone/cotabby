@@ -62,7 +62,7 @@ final class PersonalCorrectionMemory {
     /// writer's own (`PersonalVocabulary`) can forget it.
     var onCorrected: ((_ typo: String) -> Void)?
 
-    func recordAccepted(typo: String, replacement: String) {
+    func recordAccepted(typo: String, replacement: String, notingOutcome: Bool = true) {
         let key = typo.lowercased()
         let value = replacement.lowercased()
         guard !key.isEmpty, !value.isEmpty, key != value else { return }
@@ -81,7 +81,7 @@ final class PersonalCorrectionMemory {
             insertionOrder.append(key)
         }
         entries[key, default: [:]][value, default: 0] += 1
-        noteOutcome(value, of: key)
+        if notingOutcome { noteOutcome(value, of: key) }
         while entries.count > Self.maximumTypos, let oldest = insertionOrder.first {
             insertionOrder.removeFirst()
             entries.removeValue(forKey: oldest)
@@ -118,6 +118,9 @@ final class PersonalCorrectionMemory {
         return fix
     }
 
+    private static let undosThatKeepAWord = 2
+    private var capitalsTakenBack: Set<String> = []
+
     /// The mark for an automatic fix the writer did not keep. No fix is the empty word.
     private static let rejected = ""
 
@@ -145,15 +148,38 @@ final class PersonalCorrectionMemory {
 
     @discardableResult
     func demoteHabit(typo: String, fix: String) -> Bool {
+        demote(typo: typo, fix: fix).wasHabit
+    }
+
+    /// The writer put the word they meant where an automatic fix stood. The fix counts as rejected
+    /// and the word as chosen, but the rejection is the slip's newest outcome and the word is not
+    /// noted after it: the pair of marks kept three wrong fixes in a row from ever reading as
+    /// three rejections, and a habit of a hundred was still made for the writer after the fourth.
+    func recordReplacedFix(typo: String, fix: String, meant: String) {
+        let demoted = demote(typo: typo, fix: fix)
+        recordAccepted(typo: typo, replacement: meant, notingOutcome: !demoted.rejectionWasNoted)
+    }
+
+    private func demote(typo: String, fix: String) -> (wasHabit: Bool, rejectionWasNoted: Bool) {
         let key = typo.lowercased(), value = fix.lowercased()
         // Whatever the counts say, the fix was just not kept: that is the newest outcome of
         // the slip (`settledFix`). Only for a slip with fixes on record; a guess undone once
         // makes the word kept instead, and needs no history.
-        if entries[key] != nil {
+        let rejectionWasNoted = entries[key] != nil
+        if rejectionWasNoted {
             noteOutcome(Self.rejected, of: key)
             userDefaults.set(recent, forKey: Self.recentDefaultsKey)
         }
-        guard let count = entries[key]?[value], count >= SpellingCandidateRanker.habitAutoCount else { return false }
+        guard let count = entries[key]?[value], count >= SpellingCandidateRanker.habitAutoCount
+        else { return (false, rejectionWasNoted) }
+        // A fix from the certain-misspellings table is made whatever the counts say (the ranker
+        // never reads them for it), so a step down would change nothing and the writer would get
+        // the same fix in every sentence. The second undo within the last few keeps the word
+        // instead. Not the first: one stray Command+Z would switch off a fix they rely on.
+        if KnownMisspellings.fix(for: key) != nil {
+            let undone = recent[key]?.filter { $0 == Self.rejected }.count ?? 0
+            return (undone < Self.undosThatKeepAWord, rejectionWasNoted)
+        }
         // Halving alone did not keep the promise above for a fix made eighty times or more:
         // 80, 40, 20, 10 is still made for the writer after the third undo.
         let rejectedEveryRecentTime = recent[key]?.count == Self.recentOutcomesKept
@@ -172,7 +198,14 @@ final class PersonalCorrectionMemory {
             }
         }
         userDefaults.set(entries, forKey: Self.defaultsKey)
-        return true
+        return (true, rejectionWasNoted)
+    }
+
+    /// The writer took back a capital Cotabby gave a word at the start of a sentence. The first time
+    /// may be about that one line (a command, a quote); the second time the word is left in
+    /// lowercase from then on. Held for the session only: it is one step towards a decision.
+    func recordCapitalTakenBack(_ word: String) {
+        if !capitalsTakenBack.insert(word.lowercased()).inserted { recordKept(word) }
     }
 
     /// Picking the quoted "as typed" slot means "stop flagging this", so the bar does not come back

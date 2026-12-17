@@ -350,6 +350,26 @@ final class CandidateListControllerTests: XCTestCase {
         XCTAssertTrue(harness.inserter.replacements.isEmpty)
     }
 
+    func test_spellingBar_returnWithAModifierAfterNavigating_reachesTheAppAndPicksNothing() {
+        for flags: CGEventFlags in [.maskShift, .maskAlternate] {
+            // #given a bar the writer arrowed along, which makes a plain Return pick
+            let harness = makeHarness(precedingText: "I think wich ")
+            harness.controller.presentChoices(harness.barOffer(typo: "wich", fixes: ["which", "with"]))
+            XCTAssertTrue(harness.controller.observe(Self.key(123)))
+
+            // #when the writer presses Return with Shift or Option held: a new line in a chat box
+            let involved = harness.controller.observe(
+                CapturedInputEvent(kind: .navigation, keyCode: 36, characters: "", flags: flags)
+            )
+            flushMainQueue()
+
+            // #then the app gets the key and no word is typed
+            XCTAssertFalse(involved, "Return with flags \(flags.rawValue) was taken by the bar")
+            XCTAssertTrue(harness.panel.isHidden)
+            XCTAssertTrue(harness.inserter.replacements.isEmpty)
+        }
+    }
+
     func test_spellingBar_optionDigitPicksSlotDirectly() {
         let harness = makeHarness(precedingText: "I think wich ")
         harness.controller.presentChoices(harness.barOffer(typo: "wich", fixes: ["which", "with"]))
@@ -456,6 +476,40 @@ final class CandidateListControllerTests: XCTestCase {
 
         // #then only the word is typed: `Call my dad. Then`, not `Call my dad . Then`
         XCTAssertEqual(harness.inserter.replacements.map(\.text), ["dad"])
+    }
+
+    func test_pickOnAWordFollowedByAJoiningMark_keepsTheMarkAndTypesNoSpace() {
+        for (written, fixes, expected) in [
+            ("send recieve/", ["receive", "relieve"], "receive/"),
+            ("the teh-", ["the", "ten"], "the-"),
+            ("the teh\u{2014}", ["the", "ten"], "the\u{2014}"),
+            ("the teh\u{2013}", ["the", "ten"], "the\u{2013}")
+        ] {
+            // #given a slip with a slash, hyphen or dash right after it, and nothing after the caret
+            let harness = makeHarness(precedingText: written)
+            let typo = String(written.dropFirst(written.hasPrefix("send") ? 5 : 4).dropLast())
+            harness.controller.presentChoices(harness.barOffer(typo: typo, fixes: fixes))
+
+            // #when the best fix is picked
+            _ = harness.controller.observe(Self.key(48))
+            flushMainQueue()
+
+            // #then the mark stays and no space is typed: the next word joins it, as the writer meant
+            XCTAssertEqual(harness.inserter.replacements.map(\.text), [expected], written)
+        }
+    }
+
+    func test_pickOnAWordFollowedByAComma_stillTypesTheFinishingSpace() {
+        // #given a slip finished by a comma with nothing after the caret
+        let harness = makeHarness(precedingText: "send recieve,")
+        harness.controller.presentChoices(harness.barOffer(typo: "recieve", fixes: ["receive", "relieve"]))
+
+        // #when the best fix is picked
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the clause is finished the way a Space after the comma would
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["receive, "])
     }
 
     func test_pickBeforeAnExistingSpace_doesNotTypeASecondOne() {
@@ -685,6 +739,44 @@ final class CandidateListControllerTests: XCTestCase {
 
     private static func key(_ keyCode: CGKeyCode) -> CapturedInputEvent {
         CapturedInputEvent(kind: .navigation, keyCode: keyCode, characters: "", flags: [])
+    }
+
+    // MARK: - A bar the writer has typed past
+
+    private func type(_ text: String, into harness: Harness) {
+        for letter in text.map(String.init) {
+            _ = harness.controller.observe(CapturedInputEvent(kind: .textMutation, keyCode: 0, characters: letter, flags: []))
+        }
+    }
+
+    func test_barTheWriterTypedTwoWordsPast_closes_andLeavesTabToTheApp() {
+        // #given the bar for a finished slip, in an app that has not told of any key since
+        let harness = makeHarness(precedingText: "send teh ")
+        harness.controller.presentChoices(harness.barOffer(typo: "teh", fixes: ["the", "ten"]))
+
+        // #when two more words are typed, a second opinion on the old word comes in, and Tab is pressed
+        type("another", into: harness)
+        harness.controller.presentChoices(harness.barOffer(typo: "teh", fixes: ["ten", "the"]))
+        type(" was ", into: harness)
+        let isTaken = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the bar is gone and the key is the app's
+        XCTAssertFalse(isTaken)
+        XCTAssertFalse(harness.controller.isCapturing)
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+    }
+
+    func test_barWithTheNextWordBegun_staysUp() {
+        // #given the bar for a finished slip
+        let harness = makeHarness(precedingText: "send teh ")
+        harness.controller.presentChoices(harness.barOffer(typo: "teh", fixes: ["the", "ten"]))
+
+        // #when the next word is typed
+        type("another", into: harness)
+
+        // #then a pick can still reach the slip, so the bar stays
+        XCTAssertTrue(harness.controller.isCapturing)
     }
 
     // MARK: - A pick that finds the field behind

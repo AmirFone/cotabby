@@ -212,4 +212,44 @@ final class RecentWordsOrderingScenarioTests: XCTestCase {
         // #then the word is gone and the next ranked word fills its place
         XCTAssertEqual(strip?.words.count, NextWordPredictor.maximumWords)
     }
+
+    func test_recentTermTheDictionaryLacks_withAFullStrip_stillLeavesFiveWords() {
+        // #given five completions of the letters typed and a recent term the dictionary lacks
+        let rig = makeRig(typos: ["kubectl"])
+        rig.learner.finished("kubectl", before: "we run")
+        rig.learner.finished("kubectl", before: "then run")
+        let completions = ["kubernetes", "kubrick", "kubota", "kubla", "kubit"]
+
+        // #when its first letters are typed
+        let strip = NextWordPredictor.predict(textBefore: "we ran kub", sources: sources(rig, completions: completions))
+
+        // #then the term leads and the weakest word makes room: five digit keys, five words
+        XCTAssertEqual(strip?.words.count, NextWordPredictor.maximumWords)
+        XCTAssertEqual(strip?.words.first, "kubectl")
+    }
+
+    func test_dictionaryWordTypedOnceInCapitals_isOfferedInLowercaseLater() {
+        // #given a dictionary word typed in capitals for emphasis in the middle of a sentence
+        let dictionary: Set<String> = ["confirm", "confirmed", "conference", "conflict", "conform", "confuse"]
+        let rig = makeRig(dictionary: dictionary)
+        rig.learner.finished("CONFIRM", before: "please")
+
+        // #when its first letters are typed in lowercase a sentence later
+        let strip = NextWordPredictor.predict(
+            textBefore: "We will con",
+            sources: sources(rig, completions: ["conference", "confirmed", "confirm", "conflict", "conform"], dictionary: dictionary)
+        )
+
+        // #then the recent word leads in its ordinary spelling
+        XCTAssertEqual(strip?.words.first, "confirm")
+    }
+
+    func test_acronymTheDictionaryLacks_typedInCapitals_isStillOfferedAsWritten() {
+        // #given an acronym no dictionary has, typed mid-sentence
+        let rig = makeRig(typos: ["ETL"])
+        rig.learner.finished("ETL", before: "the nightly")
+
+        // #then the list keeps its capitals
+        XCTAssertEqual(rig.recent.display(of: "etl"), "ETL")
+    }
 }

@@ -348,4 +348,12 @@ final class RecentWordsTests: XCTestCase {
         XCTAssertEqual(RecentWords.shape(of: sampleAddress), "a.a@a.a")
         XCTAssertEqual(RecentWords.shape(of: "dev_42"), "a_9")
     }
+
+    func test_tokenFinished_wordsJoinedByADash_areNotAUsername() {
+        // #given two words of prose joined by an unspaced dash, each ended by a space
+        let cases = [("the idea\u{2014}which", "the idea\u{2014}which "), ("in 2020\u{2013}later", "in 2020\u{2013}later ")]
+
+        // #then neither is remembered as one token
+        for (before, now) in cases { XCTAssertNil(RecentWords.tokenFinished(before: before, now: now), now) }
+    }
 }

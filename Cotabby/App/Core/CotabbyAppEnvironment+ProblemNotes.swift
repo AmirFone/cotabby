@@ -31,7 +31,7 @@ extension CotabbyAppEnvironment {
                     recent: trainingLog.recentSummary
                 )
             },
-            save: { trainingLog.noteProblem($0) }
+            save: { if !trainingLog.noteProblem($0) { throw ProblemNoteNotSaved() } }
         )
     }
 
@@ -49,9 +49,10 @@ extension CotabbyAppEnvironment {
             ))
         }
         // The card has the keyboard while it is up, and what is typed there is not the writer's
-        // text: no strip, no fixes, and nothing of it in the training record.
+        // text: no strip, no fixes, and nothing of it in the training record. Only while it has
+        // it: left up behind a click into the text, the card is not what is being typed in.
         let wasProcessing = inputMonitor.shouldProcessEventsProvider
-        inputMonitor.shouldProcessEventsProvider = { [weak notes] in notes?.isCardUp != true && wasProcessing() }
+        inputMonitor.shouldProcessEventsProvider = { [weak notes] in notes?.cardHasKeys != true && wasProcessing() }
         guard !AppDelegate.isRunningUnderXCTest else { return }
         notes.shortcut = GlobalHotKey(keyCode: kVK_ANSI_F, modifiers: controlKey | optionKey) { [weak notes, weak focusModel] in
             let caret = focusModel?.snapshot.context?.caretRect

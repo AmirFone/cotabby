@@ -45,6 +45,39 @@ final class PickAndTabScenarioTests: XCTestCase {
         XCTAssertFalse(harness.inserter.insertedChunks.contains("t "), "Tab typed `get`, a word the writer did not ring")
     }
 
+    func test_tabOnAnArrowedWordThenALetter_heardBeforeThePickRan_doesNotTypeTheWordOverTheLetter() {
+        // #given the strip for `I want to g` with the highlight arrowed to `get`, which the strip for `ge` still offers
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        _ = harness.controller.observe(Self.key(Key.right))
+        XCTAssertEqual(harness.panel.words[1], "get")
+
+        // #when the writer presses Tab and starts the next word (`e`) before the pick has run
+        _ = harness.controller.observe(Self.key(Key.tab))
+        _ = harness.controller.observe(Self.typed("e"))
+        harness.focus.setPrecedingText("I want to ge")
+        flushMainQueue()
+
+        // #then the `e` is not taken for letters of the word Tab picked: `get` is not typed over it
+        XCTAssertEqual(harness.inserter.insertedChunks, [])
+    }
+
+    func test_optionDigitThenALetter_heardBeforeThePickRan_doesNotTypeTheWordOverTheLetter() {
+        // #given the strip for `I want to g`, `get` in the second slot
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        XCTAssertEqual(harness.panel.words[1], "get")
+
+        // #when Option+2 is followed by the next word's first letter inside the Option release wait
+        _ = harness.controller.observe(Self.key(Key.optionDigits[1], flags: .maskAlternate))
+        _ = harness.controller.observe(Self.typed("e"))
+        harness.focus.setPrecedingText("I want to ge")
+        letKeysSettle()
+
+        // #then the `e` is not taken for letters of the word picked
+        XCTAssertEqual(harness.inserter.insertedChunks, [])
+    }
+
     func test_tabThenSpace_heardBeforeThePickRan_whenThePickTypesNoSpace_stillTypesTheWritersSpace() {
         // #given the strip for `I want to g` in front of a period, where a pick adds no space
         let harness = makeHarness(precedingText: "I want to g", trailingText: ".")

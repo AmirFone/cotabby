@@ -12,6 +12,8 @@ final class ProblemNoteViewModel: ObservableObject {
     @Published var text = ""
     @Published var showsDetails = false
     @Published var isSaved = false
+    /// The last Save did not reach the disk; the text stays on the card for another try.
+    @Published var saveFailed = false
     var moment = ProblemNote.Moment()
 
     func start(with moment: ProblemNote.Moment) {
@@ -21,6 +23,7 @@ final class ProblemNoteViewModel: ObservableObject {
         text = ""
         showsDetails = false
         isSaved = false
+        saveFailed = false
     }
 }
 
@@ -82,6 +85,11 @@ struct ProblemNoteView: View {
                 .padding(8)
                 .background(RoundedRectangle(cornerRadius: 7).fill(Color.black.opacity(0.28)))
                 .focused($isWriting)
+            if model.saveFailed {
+                Text("Could not save the note. Your text is still here: try again.")
+                    .font(.system(size: 12, design: .rounded))
+                    .foregroundStyle(PopupTheme.primaryText)
+            }
             DisclosureGroup("See what gets saved with it", isExpanded: $model.showsDetails) {
                 ProblemMomentView(moment: model.moment)
                     .padding(.top, 6)

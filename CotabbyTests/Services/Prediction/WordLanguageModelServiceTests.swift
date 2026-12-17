@@ -54,6 +54,43 @@ final class WordLanguageModelServiceTests: XCTestCase {
         XCTAssertFalse(service.isAnswerPending(forTextBefore: "I want to "))
     }
 
+    func test_modelThatFailedToLoad_isLoadedAgainOnALaterRequest() {
+        // #given a model whose load fails (the Mac was short of memory at launch)
+        let loads = LoadCounter()
+        let service = WordLanguageModelService(
+            modelURL: URL(fileURLWithPath: "/nonexistent/model.gguf"), wordListURLs: [URL(fileURLWithPath: "/nonexistent/words.txt")],
+            loadCore: { _, _ in loads.increment(); return nil }, retryLoadAfter: 0.05
+        )
+        _ = service.scores(forTextBefore: "I want to ")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(loads.value, 1)
+
+        // #when the writer types on after the retry time has passed
+        _ = service.scores(forTextBefore: "I want to go ")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+
+        // #then the load is tried again
+        XCTAssertEqual(loads.value, 2)
+    }
+
+    func test_modelThatFailedToLoad_isNotLoadedAgainOnEveryKey() {
+        // #given a failed load and a long time before the next try
+        let loads = LoadCounter()
+        let service = WordLanguageModelService(
+            modelURL: URL(fileURLWithPath: "/nonexistent/model.gguf"), wordListURLs: [URL(fileURLWithPath: "/nonexistent/words.txt")],
+            loadCore: { _, _ in loads.increment(); return nil }, retryLoadAfter: 30
+        )
+
+        // #when several words are asked for
+        for text in ["I want ", "I want to ", "I want to go "] {
+            _ = service.scores(forTextBefore: text)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
+
+        // #then the load was tried once
+        XCTAssertEqual(loads.value, 1)
+    }
+
     func test_wordLists_areReadInOrderAndAWordListedTwiceTakesItsLargerCount() throws {
         // #given a dictionary and a supplement that repeats two of its words, one with a larger count
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -137,4 +174,11 @@ final class WordLanguageModelServiceTests: XCTestCase {
         XCTAssertNil(lookAheadKey("Yesterday we ", ["walk": 0.1]))
         XCTAssertNil(lookAheadKey("Yesterday we zz", ["walk": 0.1]))
     }
+}
+
+private final class LoadCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func increment() { lock.lock(); count += 1; lock.unlock() }
+    var value: Int { lock.lock(); defer { lock.unlock() }; return count }
 }

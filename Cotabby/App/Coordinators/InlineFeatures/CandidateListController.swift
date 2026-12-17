@@ -61,6 +61,8 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
     /// Return commits a spelling bar only after the writer moved the highlight; otherwise it closes
     /// the bar and reaches the app, so sending a chat message never turns into a correction.
     private var hasNavigated = false
+    /// Keys typed while the bar stood there for one word (see `noteTypedPast`).
+    private var keysTypedPast = 0
     private var pendingDecision: PendingDecision?
     /// Counts every key heard, so a pick that is tried again later can tell that the writer has
     /// typed on since (`typeAgainOrGiveUp`).
@@ -154,6 +156,11 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
         self.qualityMetricsStore = qualityMetricsStore
     }
 
+    private var shownSource: CandidateOffer.Source? {
+        if case .showing(let offer) = phase { return offer.source }
+        return nil
+    }
+
     var isCapturing: Bool {
         if case .showing = phase { return true }
         return false
@@ -197,6 +204,8 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
             return
         }
         let wasCapturing = isCapturing
+        // The same word offered again (a second opinion came in) is as far back as it was.
+        if shownSource != offer.source { keysTypedPast = 0 }
         if case .showing(let current) = phase, current.source == offer.source, current.candidates == offer.candidates {
             selectedIndex = min(selectedIndex, offer.candidates.count - 1)
         } else if case .showing(let current) = phase, current.source == offer.source, hasNavigated,
@@ -321,8 +330,20 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
         case KeyCode.left, KeyCode.right:
             return handleHorizontalArrow(event, offer: offer)
         default:
+            noteTypedPast(event, offer: offer)
             return false
         }
+    }
+
+    /// Takes the bar down once the writer has typed further than a pick can reach back.
+    ///
+    /// The bar normally goes when the app has told of the next word. On a busy Mac, or in an app that
+    /// is slow to tell, that can take longer than two more words, and the bar for the old word then
+    /// still took Tab and could do nothing with it. Counted on the keys, so it needs no read.
+    private func noteTypedPast(_ event: CapturedInputEvent, offer: CandidateOffer) {
+        guard offer.isSpellingBar, event.kind == .textMutation else { return }
+        keysTypedPast += 1
+        if keysTypedPast >= TypoCorrectionReplacementPlanner.longestRunTypedSince { teardown() }
     }
 
     /// The writer is deleting the word the bar is about. The bar used to stay until the app
@@ -342,8 +363,10 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
         return isArrow && (modifiers.contains(.shift) || modifiers.contains(.option))
     }
 
+    /// Only a plain Return picks. Shift+Return is a new line in a chat box, and the bar that took
+    /// it chose a word and left the line unbroken, so the writer pressed it twice.
     private func handleReturn(_ event: CapturedInputEvent, offer: CandidateOffer) -> Bool {
-        guard hasNavigated || !offer.isSpellingBar else {
+        guard ShortcutModifierMask(eventFlags: event.flags).isEmpty, hasNavigated || !offer.isSpellingBar else {
             teardown()
             return false
         }
@@ -543,9 +566,11 @@ final class CandidateListController: CandidateOfferPresenting, InlineCapturePart
             // writer would otherwise have to add. Not when the plan already ends in the space the
             // writer typed (which may be a non-breaking one), and not in front of text that is
             // already there.
+            // Nor when the word ends in a mark that joins it to the next one (`receive/`, `the-`).
             // Nor when the next word is already begun: the space stands behind the picked word.
+            let endsInJoiningMark = plan.replacementText.last.map(CurrentWordExtractor.marksThatContinueTheWord.contains) ?? false
             let addsSpace = atTheCaret != nil && plan.replacementText.last?.isWhitespace != true
-                && spaceIsNeededAfterPick(precedingText)
+                && !endsInJoiningMark && spaceIsNeededAfterPick(precedingText)
             let text = addsSpace ? plan.replacementText + " " : plan.replacementText
             // Refused, most often because an edit of Cotabby's own from a moment ago is still
             // landing. The key that picked is gone from the app either way, so the pick is

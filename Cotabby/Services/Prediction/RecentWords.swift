@@ -166,7 +166,8 @@ final class RecentWords: ObservableObject {
             .drop { openingMarks.contains($0) }
             .reversed().drop { closingMarks.contains($0) }.reversed()
         let trimmed = String(finished)
-        guard trimmed.contains(where: { !$0.isLetter && $0 != "'" && $0 != "’" }), isWorthRemembering(trimmed) else { return nil }
+        guard trimmed.contains(where: { !$0.isLetter && $0 != "'" && $0 != "’" }),
+              !trimmed.contains(where: proseDashes.contains), isWorthRemembering(trimmed) else { return nil }
         return trimmed
     }
 
@@ -175,6 +176,8 @@ final class RecentWords: ObservableObject {
     /// same; for a token ended at the caret that is harmless, and comparing the whole text was
     /// the cost.
     private nonisolated static let comparedTail = 256
+    /// Joins two words of a sentence (`idea—which`), never the parts of a username or a branch name.
+    private nonisolated static let proseDashes: Set<Character> = ["\u{2014}", "\u{2013}"]
     private nonisolated static let openingMarks: Set<Character> = ["(", "[", "{", "\"", "'", "“", "‘", "<"]
     private nonisolated static let closingMarks: Set<Character> = [",", ";", ":", "!", "?", ")", "]", "}", "\"", "'", "”", "’", ".", ">"]
 

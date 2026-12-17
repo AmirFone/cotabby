@@ -618,4 +618,53 @@ final class SentenceFixOutcomeTrackerTests: XCTestCase {
         XCTAssertTrue(tracker.isAwaitingFix(in: "I know wich. ", field: 7))
         XCTAssertFalse(tracker.isAwaitingFix(in: "I know wich. Then ", field: 7))
     }
+
+    // MARK: - A capital added to a word spelled right
+
+    func test_capitalTakenBack_revertsIt() {
+        // #given `yeah ` made `Yeah `, seen standing
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "yeah", fix: "Yeah", precedingText: "yeah ")
+        XCTAssertEqual(tracker.observe("Yeah "), [])
+
+        // #when the writer's lowercase word is back, finished
+        let outcomes = tracker.observe("yeah ")
+
+        // #then the capital was taken back
+        XCTAssertEqual(outcomes, [.init(kind: .reverted, typo: "yeah", fix: "yeah")])
+    }
+
+    func test_capitalFromBeforeTheFixStillShown_isNoVerdict() {
+        // #given `yeah ` made `Yeah `, and a read of the field from before the fix
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "yeah", fix: "Yeah", precedingText: "yeah ")
+
+        // #when it is read as it was typed
+        let outcomes = tracker.observe("yeah ")
+
+        // #then nothing is settled, and the capital later taken back still is
+        XCTAssertEqual(outcomes, [])
+        XCTAssertEqual(tracker.observe("Yeah "), [])
+        XCTAssertEqual(tracker.observe("yeah "), [.init(kind: .reverted, typo: "yeah", fix: "yeah")])
+    }
+
+    func test_capitalStanding_isSettledWithNoVerdictWhenTheWriterTypesOn() {
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "yeah", fix: "Yeah", precedingText: "yeah ")
+
+        XCTAssertEqual(tracker.observe("Yeah that works "), [])
+        XCTAssertEqual(tracker.observe("yeah that works "), [])
+    }
+
+    func test_pronounAndShiftSlipFixes_areNotTracked() {
+        var tracker = AutoFixOutcomeTracker()
+        tracker.noteAutoFix(typo: "i", fix: "I", precedingText: "so i ")
+        tracker.noteAutoFix(typo: "i'm", fix: "I'm", precedingText: "so i'm ")
+        tracker.noteAutoFix(typo: "THe", fix: "The", precedingText: "THe ")
+
+        XCTAssertEqual(tracker.observe("so I "), [])
+        XCTAssertEqual(tracker.observe("so i "), [])
+        XCTAssertEqual(tracker.observe("The "), [])
+        XCTAssertEqual(tracker.observe("THe "), [])
+    }
 }

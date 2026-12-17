@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
 
+/// The record could not take the note.
+struct ProblemNoteNotSaved: Error {}
+
 /// File overview:
 /// Lets the writer say what went wrong, at the moment it goes wrong: opens the note card, keeps what
 /// was true when it was opened, and hands the finished note to the training record.
@@ -21,7 +24,7 @@ final class ProblemNoteController {
 
     private let panel: any ProblemNotePresenting
     private let moment: () -> ProblemNote.Moment
-    private let save: (ProblemNote) -> Void
+    private let save: (ProblemNote) throws -> Void
     private let version: String?
     private let secondsNow: () -> Double
     private var lastLetter: (seconds: Double, app: String?)?
@@ -34,7 +37,7 @@ final class ProblemNoteController {
 
     init(
         panel: any ProblemNotePresenting, version: String?,
-        moment: @escaping () -> ProblemNote.Moment, save: @escaping (ProblemNote) -> Void,
+        moment: @escaping () -> ProblemNote.Moment, save: @escaping (ProblemNote) throws -> Void,
         secondsNow: @escaping () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000 }
     ) {
         self.panel = panel
@@ -93,16 +96,24 @@ final class ProblemNoteController {
 
     var isCardUp: Bool { panel.isCardUp }
 
+    /// Whether the card is what the writer is typing in. With the card left up behind a click into
+    /// their text, it is not, and their keys are theirs.
+    var cardHasKeys: Bool { panel.cardHasKeys }
+
     /// Control+Option+F. Held here so that it lives as long as what it opens.
     var shortcut: GlobalHotKey?
 
     /// Called as the card opens, so whatever else Cotabby has on screen can go.
     var onOpen: (() -> Void)?
 
-    /// Opens the card. Pressed again with the card up, it leaves the card and what was typed alone.
+    /// Opens the card. Pressed again with the card up, it leaves what was typed alone and, if the
+    /// writer had clicked away, gives the card the keyboard back.
     /// `shown` is what was on the panel whose menu was used, which the menu itself may have hidden.
     func open(near point: CGPoint, about earlier: ProblemNote.Moment? = nil, shown: [String] = []) {
-        guard !panel.isCardUp || model.isSaved else { return }
+        guard !panel.isCardUp || model.isSaved else {
+            panel.focusCard()
+            return
+        }
         savedTimer?.cancel()
         hideHint()
         var about = earlier ?? moment()
@@ -114,7 +125,13 @@ final class ProblemNoteController {
 
     private func saveNote() {
         guard !model.isSaved else { return }
-        save(ProblemNote(kind: model.kind, text: model.text, moment: model.moment, version: version))
+        do {
+            try save(ProblemNote(kind: model.kind, text: model.text, moment: model.moment, version: version))
+        } catch {
+            model.saveFailed = true
+            return
+        }
+        model.saveFailed = false
         model.isSaved = true
         savedTimer = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(Self.savedSeconds * 1_000_000_000))

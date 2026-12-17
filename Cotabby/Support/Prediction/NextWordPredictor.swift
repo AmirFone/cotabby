@@ -317,7 +317,8 @@ nonisolated enum NextWordPredictor {
         if let lead = words.first?.lowercased() {
             guard lead != recent, !sources.isCommonWord(lead), !isAnotherForm(lead, recent) else { return words }
         }
-        return [recent] + words.filter { $0.lowercased() != recent }
+        // The strip is cut to five before the recent word comes in, and the digit keys stop at five.
+        return Array(([recent] + words.filter { $0.lowercased() != recent }).prefix(maximumWords))
     }
 
     /// Endings a word takes for its other forms. Two words that differ only in these, after at

@@ -26,11 +26,18 @@ nonisolated struct PassedOffers {
     private static let anchorLength = 24
     private static let wordsShownBefore = 4
     private static let shortestWord = 3
-    /// A word the writer has typed past this many times on the card as well is theirs.
+    /// A word the writer has typed past, or kept, this many times on the card as well is theirs.
     private static let timesAsked = 2
 
     private var offers: [Offer] = []
     private var asked: [String: Int] = [:]
+
+    var isEmpty: Bool { offers.isEmpty }
+
+    /// Forgets the slips, not how often each word was asked about.
+    mutating func removeAll() {
+        offers.removeAll()
+    }
 
     /// The bar was offered for `typed`, a finished word. Names, acronyms and identifiers are not
     /// kept: those are mostly the writer's own terms, and asking about them twice is nagging.
@@ -60,7 +67,9 @@ nonisolated struct PassedOffers {
         let line = precedingText[lineStart...]
         let found = offers.compactMap { offer -> (range: Range<String.Index>, offer: Offer)? in
             guard let range = Self.place(of: offer, in: precedingText), range.lowerBound >= line.startIndex,
-                  precedingText[range.upperBound...].contains(where: \.isLetter), isStillASlip(offer.typed) else { return nil }
+                  precedingText[range.upperBound...].contains(where: \.isLetter), isStillASlip(offer.typed),
+                  // The card retypes everything from the slip to the caret, and a chip typed again is no chip.
+                  !precedingText[range.lowerBound...].contains(CurrentWordExtractor.attachment) else { return nil }
             return (range, offer)
         }.sorted { $0.range.lowerBound < $1.range.lowerBound }
         guard let first = found.first else { return nil }
@@ -84,6 +93,13 @@ nonisolated struct PassedOffers {
             settle(flag.typed)
             asked[flag.typed, default: 0] += 1
         }
+    }
+
+    /// The writer took a fix on the card. That word is not one they type past, so the card for it
+    /// does not count towards `timesAsked`: a habitual slip they always fix stays worth a card.
+    mutating func noteFixed(_ typed: String) {
+        guard let count = asked[typed] else { return }
+        asked[typed] = count > 1 ? count - 1 : nil
     }
 
     /// Where the offer's word still stands as typed, whole, after the text it was typed after.

@@ -207,6 +207,38 @@ final class TypoGateSettledHabitTests: XCTestCase {
         XCTAssertNil(applied)
     }
 
+    func test_habitOfAHundred_isNotMadeForTheWriter_afterThreeFixesInARowReplacedByTheWordTheyMeant() throws {
+        // #given a slip fixed a hundred times to `which` and once to `with`
+        let memory = makeMemory()
+        record(memory, typo: "wich", fix: "which", times: 100)
+        record(memory, typo: "wich", fix: "with", times: 1)
+        XCTAssertEqual(appliedFix(try decision(for: "Tell me wich ", memory: memory)), "which")
+
+        // #when three automatic fixes in a row are changed into `with`
+        for _ in 0..<3 { memory.recordReplacedFix(typo: "wich", fix: "which", meant: "with") }
+
+        // #then `which` is no longer typed without asking
+        XCTAssertNotEqual(appliedFix(try decision(for: "Tell me wich ", memory: memory)), "which")
+    }
+
+    func test_certainMisspelling_withAHabitOfThirty_isStillFixedUntilTheWriterKeepsTheWord() throws {
+        // #given `dont` made into `don't` thirty times
+        let memory = makeMemory()
+        record(memory, typo: "dont", fix: "don't", times: 30)
+
+        // #when the writer undoes the fix once, as the coordinator settles it
+        if !memory.demoteHabit(typo: "dont", fix: "don't") { memory.recordKept("dont") }
+
+        // #then the next one is still fixed
+        XCTAssertEqual(appliedFix(try decision(for: "We dont ", memory: memory)), "don't")
+
+        // #when they undo it a second time
+        if !memory.demoteHabit(typo: "dont", fix: "don't") { memory.recordKept("dont") }
+
+        // #then the word is left as typed
+        XCTAssertNil(appliedFix(try decision(for: "We dont ", memory: memory)))
+    }
+
     func test_capitalizedSlip_midSentence_isNeverAppliedOnTheStrengthOfASettledHabit() throws {
         // #given a settled lowercase slip
         let memory = makeMemory()

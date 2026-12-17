@@ -7,12 +7,22 @@ import SwiftUI
 @MainActor
 protocol ProblemNotePresenting: AnyObject {
     var isCardUp: Bool { get }
+    /// Whether keys typed now go to the card: it is up and still the window that has the keyboard.
+    /// A click back into the text takes the keyboard away and leaves the card on screen.
+    var cardHasKeys: Bool { get }
+    /// Gives the card the keyboard again, with what was typed in it still there.
+    func focusCard()
     func showHint(near point: CGPoint, onOpen: @escaping () -> Void)
     func hideHint()
     /// Whether a click at this place is on the button itself.
     func isOnHint(_ point: CGPoint) -> Bool
     func showCard(_ model: ProblemNoteViewModel, near point: CGPoint, onSave: @escaping () -> Void, onCancel: @escaping () -> Void)
     func hideCard()
+}
+
+extension ProblemNotePresenting {
+    var cardHasKeys: Bool { isCardUp }
+    func focusCard() {}
 }
 
 /// File overview:
@@ -32,6 +42,7 @@ final class ProblemNotePanelController: ProblemNotePresenting {
     private var cardChanges: AnyCancellable?
 
     var isCardUp: Bool { card != nil }
+    var cardHasKeys: Bool { card.map { !$0.lostKeys } ?? false }
     var cardFrame: CGRect? { card?.frame }
 
     func showHint(near point: CGPoint, onOpen: @escaping () -> Void) {
@@ -70,6 +81,10 @@ final class ProblemNotePanelController: ProblemNotePresenting {
         }
     }
 
+    func focusCard() {
+        card?.makeKeyAndOrderFront(nil)
+    }
+
     func hideCard() {
         cardChanges = nil
         card?.orderOut(nil)
@@ -106,6 +121,9 @@ private final class FirstClickHostingView: NSHostingView<AnyView> {
 
 private final class NotePanel: NSPanel {
     private let takesKeys: Bool
+    /// Set when the keyboard went to another window while the card stayed up. Not `isKeyWindow`:
+    /// that is also false for a moment before the card first takes the keys.
+    private(set) var lostKeys = false
 
     init(takesKeys: Bool) {
         self.takesKeys = takesKeys
@@ -125,5 +143,15 @@ private final class NotePanel: NSPanel {
     }
 
     override var canBecomeKey: Bool { takesKeys }
+
+    override func becomeKey() {
+        lostKeys = false
+        super.becomeKey()
+    }
+
+    override func resignKey() {
+        lostKeys = takesKeys
+        super.resignKey()
+    }
     override var canBecomeMain: Bool { false }
 }

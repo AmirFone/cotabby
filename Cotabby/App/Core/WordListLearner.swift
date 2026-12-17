@@ -101,8 +101,13 @@ final class WordListLearner {
         // Typed the same way five times, a spelling once fixed as a slip is still one.
         guard isKept || memory.acceptedReplacements(for: key).isEmpty else { return }
         let standing = standing(of: word, before: before)
-        if isKept || !flagged.contains(key), isWorthRemembering(key, standing) { recentWords.note(word) }
-        guard standing.isWorthAsking else { return }
+        // Capitals held for emphasis or by caps lock say nothing about how an ordinary word is
+        // spelled; remembered as typed, `CONFIRM` came back in capitals in the middle of a lowercase sentence.
+        let shouted = word.filter(\.isLetter).count >= 2 && word == word.uppercased() && spelling.isDictionaryWord(key) == true
+        if isKept || !flagged.contains(key), isWorthRemembering(key, standing) { recentWords.note(shouted ? key : word) }
+        // A capital after a comma makes `Thanks` a name before the dictionary is asked, but the card
+        // is for what the dictionary lacks: a word it holds is offered without being listed.
+        guard standing.isWorthAsking, standing != .name || spelling.isDictionaryWord(key) != true else { return }
         offer.noteUse(of: word, onDay: Self.today(), caretRect: caretRect())
     }
 

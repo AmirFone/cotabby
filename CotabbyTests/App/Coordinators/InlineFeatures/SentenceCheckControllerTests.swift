@@ -130,6 +130,124 @@ final class SentenceCheckControllerTests: XCTestCase {
         XCTAssertTrue(harness.inserter.replacements.isEmpty)
     }
 
+    func test_passedOffer_optionDigitAndEscapeRightAfterTheCardCameUp_wereForTheStrip_andKeepNothing() {
+        for key in [CapturedInputEvent(kind: .navigation, keyCode: 19, characters: "", flags: .maskAlternate), Self.key(53)] {
+            // #given the card has just come back by itself, where the strip stood a moment ago
+            let harness = passedOfferHarness()
+            var choices: [String] = []
+            harness.controller.onReviewChoice = { typed, _, chosen in choices.append("\(typed) → \(chosen)") }
+            harness.controller.askAboutPassedOffers()
+
+            // #when the key the writer had begun for the strip lands
+            let involved = harness.controller.observe(key)
+
+            // #then it is kept from the app like the Tab, and the slip is not taken as the writer's own word
+            XCTAssertTrue(involved)
+            XCTAssertTrue(harness.controller.isShowingFix, "key \(key.keyCode) answered the card")
+            XCTAssertEqual(choices, [])
+        }
+    }
+
+    func test_passedOffer_arrowsGoToTheApp_andTakeTheCardDown() {
+        for keyCode: CGKeyCode in [123, 124] {
+            // #given a card nobody asked for, and the writer walking back along the line
+            let harness = passedOfferHarness()
+            harness.controller.askAboutPassedOffers()
+
+            // #when a bare arrow is pressed
+            let involved = harness.controller.observe(Self.key(keyCode))
+
+            // #then the caret moves in the app, and the card is gone
+            XCTAssertFalse(involved, "arrow \(keyCode) was swallowed")
+            XCTAssertFalse(harness.controller.isShowingFix)
+        }
+    }
+
+    func test_passedOffer_aSlipFixedOnTheCardEveryTime_isBroughtBackTheNextTime() {
+        let harness = passedOfferHarness()
+        let optionTwo = CapturedInputEvent(kind: .navigation, keyCode: 19, characters: "", flags: .maskAlternate)
+        for round in 1...4 {
+            // #given the slip typed past on the bar again, in a field that took the last fix
+            harness.focus.setPrecedingText("this is the worng build ")
+            harness.controller.noteOffer(typed: "worng", options: ["wrong", "wring"], textBefore: "this is the ")
+
+            // #when the writer pauses and takes the fix on the card
+            harness.controller.askAboutPassedOffers()
+            XCTAssertEqual(harness.panel.reviews.count, round, "no card for round \(round)")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+            _ = harness.controller.observe(optionTwo)
+            flushMainQueue()
+            harness.focus.setPrecedingText("this is the wrong build ")
+            harness.controller.noteTypedText("this is the wrong build ", caretRect: .zero, focusChangeSequence: 1)
+        }
+    }
+
+    func test_passedOffer_aMentionChipAfterTheSlip_isNotRetypedByTheCard() {
+        // #given a slip typed past, and a mention chip before the caret after it
+        let harness = passedOfferHarness("this is the worng build for \u{FFFC} and then ")
+
+        // #when the writer pauses
+        harness.controller.askAboutPassedOffers()
+
+        // #then no card offers to retype the line, chip and all
+        XCTAssertTrue(harness.panel.reviews.isEmpty)
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+    }
+
+    func test_passedOffer_optionDigitOnceTheCardHasBeenSeen_picksTheFix() async throws {
+        let harness = passedOfferHarness()
+        harness.controller.askAboutPassedOffers()
+        try await Task.sleep(nanoseconds: 400_000_000)
+
+        _ = harness.controller.observe(CapturedInputEvent(kind: .textMutation, keyCode: 19, characters: "", flags: .maskAlternate))
+        try await Task.sleep(nanoseconds: 100_000_000)
+
+        XCTAssertEqual(harness.inserter.replacements.first?.text, "rong build ")
+    }
+
+    func test_passedOffer_isAskedAfterAPickWithTab_whichIsNotAKeyTheWriterTypedAWordWith() async throws {
+        // #given a slip typed past, then a strip word taken with Tab (the accept tap reports it as acceptance)
+        let harness = passedOfferHarness()
+        _ = harness.controller.observe(CapturedInputEvent(kind: .acceptance, keyCode: 48, characters: "", flags: []))
+
+        // #when the writer stops
+        try await Task.sleep(nanoseconds: 1_300_000_000)
+
+        // #then the slip comes back, as it does after typed text
+        XCTAssertEqual(harness.panel.reviews.count, 1)
+    }
+
+    func test_passedOffer_nothingRemembered_readsNothingWhenTheWriterPauses() async throws {
+        // #given spelling offers on, and no slip typed past
+        let harness = makeHarness(sentence: "this is the build ", proofread: { _ in nil })
+        harness.controller.passedOfferRules = .init(isEnabled: { true }, isStillASlip: { _ in true })
+
+        // #when the writer types and stops
+        _ = harness.controller.observe(Self.letter)
+        try await Task.sleep(nanoseconds: 1_300_000_000)
+
+        // #then the field was not read: a read of a slow app holds up the next key
+        XCTAssertEqual(harness.focus.refreshes, 0)
+    }
+
+    func test_passedOffer_behindAMentionOrAPaste_isNotAsked_whateverTheAppReportsThemAs() {
+        let keys = [
+            "a mention": CapturedInputEvent(kind: .textMutation, keyCode: 19, characters: "@", flags: .maskShift),
+            "a paste": CapturedInputEvent(kind: .shortcutMutation, keyCode: 9, characters: "", flags: .maskCommand)
+        ]
+        for (name, key) in keys {
+            // #given a slip typed past, then a key whose result may be a chip or a link that reads as words
+            let harness = passedOfferHarness()
+            harness.controller.noteKey(key)
+
+            // #when the writer pauses
+            harness.controller.askAboutPassedOffers()
+
+            // #then nothing offers to type that stretch again as plain text
+            XCTAssertTrue(harness.panel.reviews.isEmpty, name)
+        }
+    }
+
     func test_passedOffer_dismissedOnTheBar_orSwitchedOff_isNotAsked() {
         let dismissed = passedOfferHarness()
         dismissed.controller.noteOfferDismissed(typed: "worng")
@@ -718,5 +836,7 @@ private final class StaticFocus: SuggestionFocusProviding {
         )
     }
 
-    func refreshNow() {}
+    private(set) var refreshes = 0
+
+    func refreshNow() { refreshes += 1 }
 }

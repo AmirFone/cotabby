@@ -321,4 +321,32 @@ final class PersonalCorrectionMemorySettledTests: XCTestCase {
         // #then it is no longer kept
         XCTAssertFalse(memory.isKept("teh"))
     }
+
+    func test_demoteHabit_isFalse_theSecondTimeAFixFromTheCertainMisspellingsTableIsUndone() {
+        // #given `dont` made into `don't` thirty times
+        let memory = makeMemory()
+        accept(memory, "dont", as: "don't", times: 30)
+
+        // #when the writer undoes it, and undoes it again
+        let first = memory.demoteHabit(typo: "dont", fix: "don't")
+        let second = memory.demoteHabit(typo: "dont", fix: "don't")
+
+        // #then one undo may be a stray key; after two the word is to be kept, as the table would go on making the fix
+        XCTAssertTrue(first)
+        XCTAssertFalse(second)
+    }
+
+    func test_recordReplacedFix_threeTimesInARow_takesAHabitOfAHundredDown() {
+        // #given a slip fixed a hundred times to `which` and once to `with`
+        let memory = makeMemory()
+        accept(memory, "wich", as: "which", times: 100)
+        accept(memory, "wich", as: "with", times: 1)
+
+        // #when the writer replaces the fix with `with` three times
+        for _ in 0..<3 { memory.recordReplacedFix(typo: "wich", fix: "which", meant: "with") }
+
+        // #then the habit has gone back to leading, and is no longer made for them
+        let uses = memory.acceptedReplacements(for: "wich")
+        XCTAssertLessThan(uses["which"] ?? 0, SpellingCandidateRanker.habitAutoCount)
+    }
 }

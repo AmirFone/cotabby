@@ -45,7 +45,7 @@ nonisolated enum TextVocabulary {
         let words = order.compactMap { lowercased -> Word? in
             guard let use = uses[lowercased] else { return nil }
             if isKnown(lowercased) {
-                guard use.lowercase == 0, use.capitalInside >= 2, let display = use.insideForm else { return nil }
+                guard use.lowercase == 0, use.nameInside >= 2, let display = use.nameForm else { return nil }
                 return Word(display: display, lowercased: lowercased, isNew: false)
             }
             guard use.capitalInside >= 1 || use.total >= 2 || listed.contains(lowercased) else { return nil }
@@ -105,6 +105,9 @@ nonisolated enum TextVocabulary {
         /// Capitalized (or all capitals) where a sentence was not starting.
         var capitalInside = 0
         var insideForm: String?
+        /// The same without all capitals: a keyword or a shout (`FROM`, `NOT`) is no name.
+        var nameInside = 0
+        var nameForm: String?
         var startForm: String?
 
         mutating func note(_ raw: String, startsSentence: Bool) {
@@ -116,6 +119,10 @@ nonisolated enum TextVocabulary {
             } else {
                 capitalInside += 1
                 insideForm = insideForm ?? raw
+                if raw != raw.uppercased() {
+                    nameInside += 1
+                    nameForm = nameForm ?? raw
+                }
             }
         }
 

@@ -13,6 +13,9 @@ struct MyWordsSection: View {
     /// `@ObservedObject` redraws the section when the list changes, from here or from an offer.
     @ObservedObject var myWords: MyWords
     @State private var draft = ""
+    /// Return was pressed on a word that cannot be listed. The first letters of any word are too
+    /// short as well, so the reason is not shown for those until the writer asks.
+    @State private var wasRefused = false
 
     var body: some View {
         Section("Always Suggested") {
@@ -26,8 +29,15 @@ struct MyWordsSection: View {
             HStack {
                 TextField("Add a word", text: $draft)
                     .onSubmit(add)
+                    .onChange(of: draft) { _, _ in wasRefused = false }
                 Button("Add", action: add)
                     .disabled(!MyWords.isWordWorthListing(draft.trimmingCharacters(in: .whitespaces)))
+            }
+            if wasRefused || trimmedDraft.count >= 3, !trimmedDraft.isEmpty, !MyWords.isWordWorthListing(trimmedDraft) {
+                Text("Not added: a word needs three or more characters in one piece, and a mix of digits and " +
+                    "symbols with no four letters in a row (like k8s) is taken for a secret.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             ForEach(myWords.words.reversed(), id: \.self) { word in
                 HStack {
@@ -37,12 +47,34 @@ struct MyWordsSection: View {
                 }
             }
         }
+        if !myWords.neverSuggested.isEmpty {
+            Section("Not Suggested") {
+                SettingsRowLabel(
+                    title: "Words the Word Strip Never Offers",
+                    description: "Words you chose Don\u{2019}t Suggest for. Allow one to see it in the strip again.",
+                    systemImage: "nosign"
+                )
+                ForEach(myWords.neverSuggested.sorted(), id: \.self) { word in
+                    HStack {
+                        Text(word)
+                        Spacer()
+                        Button("Allow") { myWords.allowAgain(word) }
+                    }
+                }
+            }
+        }
         if let recentWords = myWords.recentWords {
             RecentWordsGroup(recentWords: recentWords, myWords: myWords)
         }
     }
 
+    private var trimmedDraft: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     private func add() {
+        guard MyWords.isWordWorthListing(trimmedDraft) else {
+            wasRefused = true
+            return
+        }
         myWords.add(draft)
         draft = ""
     }

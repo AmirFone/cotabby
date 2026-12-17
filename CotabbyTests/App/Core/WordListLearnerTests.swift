@@ -137,4 +137,26 @@ final class WordListLearnerTests: XCTestCase {
         // #then it is learned
         XCTAssertEqual(rig.recent.words, ["inventory"])
     }
+
+    func test_finished_aDictionaryWordWithACapitalAfterAComma_isNotCountedForTheAlwaysSuggestCard() {
+        // #given a dictionary word that a greeting capitalizes after a comma
+        let suiteName = "cotabby.test.wordlistlearner.uses.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        let myWords = MyWords(defaults: defaults)
+        let offer = MyWordsOfferPanelController(myWords: myWords)
+        addTeardownBlock { offer.hide() }
+        let memory = PersonalCorrectionMemory(userDefaults: defaults)
+        let learner = WordListLearner(
+            recentWords: RecentWords(commonWords: []), myWords: myWords, offer: offer, memory: memory,
+            spelling: .init(isDictionaryWord: { $0 == "thanks" }, isTypo: { _ in false })
+        )
+
+        // #when it is finished
+        learner.finished("Thanks", before: "Hi Sam,")
+
+        // #then no use is counted towards asking about it
+        let counted = defaults.dictionary(forKey: MyWords.usesKey) as? [String: Any] ?? [:]
+        XCTAssertNil(counted["thanks"])
+    }
 }

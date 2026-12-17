@@ -458,6 +458,8 @@ protocol SentenceFixPresenting: AnyObject {
     func noteOffer(typed: String, options: [String], textBefore: String)
     /// The writer waved the offer for this word away.
     func noteOfferDismissed(typed: String)
+    /// Every key the writer presses, also one that a panel in front of the card takes.
+    func noteKey(_ event: CapturedInputEvent)
 }
 
 /// The emoji picker's slice of its floating panel: present/move/hide the match list. Behind a

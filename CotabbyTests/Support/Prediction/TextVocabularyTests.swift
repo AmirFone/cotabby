@@ -108,4 +108,24 @@ final class TextVocabularyTests: XCTestCase {
         XCTAssertEqual(words.last?.display, names[0])
         XCTAssertFalse(words.contains { $0.display == names[1] })
     }
+
+    func test_dictionaryWordInCapitalsTwice_isNotTakenForAName() {
+        // #given a keyword written in capitals twice inside a line, never in lowercase
+        let dictionary: Set<String> = ["from", "select", "not"]
+        let text = "SELECT a FROM t\nSELECT b FROM t"
+
+        // #when the text is read
+        let words = TextVocabulary.read(text, isKnown: dictionary.contains)
+
+        // #then the shouting is not a spelling to offer back
+        XCTAssertEqual(words, [])
+    }
+
+    func test_dictionaryWordInCapitalsAndCapitalizedElsewhere_keepsTheCapitalizedForm() {
+        // #given a project name written once in capitals and twice as a name
+        let words = TextVocabulary.read("Then the team asked about Lantern and Lantern and LANTERN again.", isKnown: dictionary.contains)
+
+        // #then the name's own spelling is the one offered
+        XCTAssertEqual(words.map(\.display), ["Lantern"])
+    }
 }

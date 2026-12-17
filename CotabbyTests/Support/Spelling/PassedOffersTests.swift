@@ -74,6 +74,12 @@ final class PassedOffersTests: XCTestCase {
         XCTAssertNil(question(passed, "this is the worng build "))
     }
 
+    func test_aMentionChipBetweenTheSlipAndTheCaret_isNotAsked_butOneBeforeTheSlipIs() {
+        let passed = offers(Word("worng", ["wrong"], "this is the "))
+        XCTAssertNil(question(passed, "this is the worng build for \u{FFFC} and then "))
+        XCTAssertNotNil(question(passed, "\u{FFFC} this is the worng build for them "))
+    }
+
     func test_namesAcronymsAndShortWords_areNotKept() {
         for word in ["Yardly", "dbT", "ig", "k8s"] {
             XCTAssertNil(question(offers(Word(word, ["other"], "for ")), "for \(word) and then "), word)

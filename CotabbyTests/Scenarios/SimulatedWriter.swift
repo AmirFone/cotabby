@@ -286,6 +286,8 @@ final class SimulatedWriter {
     let card = SimulatedPanel()
     private let cardController: SentenceCheckController
     private let rig: CoordinatorRig
+    /// What the app keeps of the writer's fixes, to start a writer with a history and to read it back.
+    let memory: PersonalCorrectionMemory
     private let stripController: WordPredictionController
     private let barController: CandidateListController
     private let idle = InlinePanelIdleTimer()
@@ -360,7 +362,7 @@ final class SimulatedWriter {
         bar.start()
         strip.start()
         card.start()
-        (self.rig, barController, stripController) = (rig, bar, strip)
+        (self.rig, barController, stripController, self.memory) = (rig, bar, strip, memory)
         cardController = card
         // Why a pick typed nothing, in the trail of a session that failed.
         strip.onNote = { [weak field, weak self] note in
@@ -578,6 +580,13 @@ final class SimulatedWriter {
         panel.onSelectIndex?(slot)
         try? await Task.sleep(for: .milliseconds(450))
         return true
+    }
+
+    /// A click on a word of the strip or the bar as the app hears it: the listen-only tap reports
+    /// the mouse-down to the strip first, as it does for every click, and the panel then picks.
+    func clickAPanelWord(_ slot: Int) async -> Bool {
+        stripController.notePointerDown()
+        return await clickASlot(slot)
     }
 
     /// Option and a digit for the strip's or the bar's slot, whatever is up.

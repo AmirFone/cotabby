@@ -271,6 +271,7 @@ extension SuggestionCoordinator {
     }
 
     func handleInputEvent(_ event: CapturedInputEvent) -> Bool {
+        sentenceFixPresenter?.noteKey(event)
         // The writer is typing on: a spelling bar that was waiting for them to stop is not shown.
         heldSpellingBar?.cancel()
         heldSpellingBar = nil

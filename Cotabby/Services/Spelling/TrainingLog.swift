@@ -265,8 +265,19 @@ final class TrainingLog {
 
     /// Saves a note the writer wrote and pressed Save on. Written whether or not the record is on:
     /// the switch is about what Cotabby saves by itself.
-    func noteProblem(_ note: ProblemNote) {
-        appendAlways(.problem(note))
+    ///
+    /// Written before it returns, unlike the lines Cotabby writes by itself: the card tells the
+    /// writer the note is saved, and a full disk or a folder that cannot be written is told now,
+    /// while what they typed is still on the card.
+    /// - Returns: Whether the note is in the file.
+    @discardableResult
+    func noteProblem(_ note: ProblemNote) -> Bool {
+        guard fileURL != nil else { return false }
+        waitForDisk()
+        var lines = [TrainingLogLine]()
+        if order == 0, let session = session?() { lines.append(TrainingLogLine(session, stamp: nextStamp())) }
+        lines.append(TrainingLogLine(.problem(note), stamp: nextStamp()))
+        return lines.allSatisfy(writeNow)
     }
 
     /// The notes in the file, newest first, for the list in Settings.
@@ -434,7 +445,15 @@ final class TrainingLog {
         disk.async { Self.append(data, to: fileURL) }
     }
 
-    private nonisolated static func append(_ data: Data, to fileURL: URL) {
+    private func writeNow(_ line: TrainingLogLine) -> Bool {
+        guard let fileURL, let data = try? JSONSerialization.data(withJSONObject: line.json, options: [.sortedKeys]) else {
+            return false
+        }
+        return Self.append(data, to: fileURL)
+    }
+
+    @discardableResult
+    private nonisolated static func append(_ data: Data, to fileURL: URL) -> Bool {
         do {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             if !FileManager.default.fileExists(atPath: fileURL.path) {
@@ -446,8 +465,10 @@ final class TrainingLog {
             try handle.seekToEnd()
             try handle.write(contentsOf: data + Data("\n".utf8))
             if try handle.offset() > UInt64(maximumBytes) { trimToNewerHalf(fileURL) }
+            return true
         } catch {
             CotabbyLogger.app.error("Could not write the training log: \(error.localizedDescription)")
+            return false
         }
     }
 

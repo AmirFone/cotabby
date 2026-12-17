@@ -87,6 +87,10 @@ enum CurrentWordExtractor {
     /// word finishes it like a comma does (`recieve/`, `teh-`), so the word is still checked.
     static let trailingPunctuation: Set<Character> = [",", ";", ":", ".", "!", "?", ")", "]", "\"", "”", "/", "-", "—", "–"]
 
+    /// The marks in `trailingPunctuation` that join the word to the next one (`receive/send`,
+    /// `well-known`) instead of ending a clause. A pick keeps them and types no space after them.
+    static let marksThatContinueTheWord: Set<Character> = ["/", "-", "—", "–"]
+
     /// What a web editor reports in place of something that is not text: a mention chip, an
     /// inline picture, an emoji drawn as an image. It ends the word before it and starts the one
     /// after it, but it is not read as a space (`InvisibleTextBreaks`): a space after a word is
@@ -151,7 +155,12 @@ enum CurrentWordExtractor {
         "com", "org", "net", "edu", "gov", "io", "dev", "ai", "co", "uk", "us", "ca", "de", "app",
         "txt", "md", "pdf", "png", "jpg", "jpeg", "gif", "svg", "csv", "tsv", "json", "xml", "html", "htm", "css",
         "js", "ts", "tsx", "jsx", "py", "rb", "go", "rs", "swift", "java", "kt", "sql", "yml", "yaml", "toml", "sh",
-        "zip", "gz", "tar", "dmg", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "log", "plist", "lock"
+        "zip", "gz", "tar", "dmg", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "log", "plist", "lock",
+        "cpp", "hpp", "cc", "cxx", "cs", "php", "lua", "scala", "dart", "mjs", "cjs", "scss", "sass", "less", "vue",
+        "svelte", "ipynb", "ini", "cfg", "conf", "env", "tf", "hcl", "bak", "tmp", "pem", "crt", "dll", "dylib",
+        "exe", "iso", "heic", "heif", "webp", "bmp", "tiff", "psd", "mp3", "mp4", "mov", "avi", "mkv", "wav",
+        "flac", "m4a", "rtf", "odt", "epub", "xz", "tgz", "rar", "jar", "apk", "ipa", "pkg", "deb", "rpm", "whl",
+        "xyz", "ly", "fm", "tv", "gg", "info", "biz", "shop", "site", "online", "tech", "cloud"
     ]
 
     /// True when the text ends in plain words joined by dots, slashes or hyphens, the last of them
@@ -466,7 +475,10 @@ nonisolated enum BackspaceKeyCount {
         var keys = 0
         for character in text {
             let scalars = character.unicodeScalars
-            guard scalars.count == 1 || isEmojiSequence(scalars) else { return nil }
+            // A mention chip or an inline picture reads as one scalar and is deleted with one key, but
+            // the text typed again in its place is only a character, not the chip.
+            let isOneScalar = scalars.count == 1 && character != CurrentWordExtractor.attachment
+            guard isOneScalar || isEmojiSequence(scalars) else { return nil }
             keys += 1
         }
         return keys
@@ -575,5 +587,5 @@ enum TypoCorrectionReplacementPlanner {
     }
 
     /// What fits between a word and a Tab pressed for it, in an app that is slow to tell of keys.
-    private static let longestRunTypedSince = 12
+    static let longestRunTypedSince = 12
 }
