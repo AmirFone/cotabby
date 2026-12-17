@@ -161,6 +161,8 @@ final class CotabbyAppEnvironment {
     let emojiPickerController: EmojiPickerController
     let macroController: MacroController
     let inlineCommandCoordinator: InlineCommandCoordinator
+    /// The writer's notes about what went wrong (`ProblemNoteController`).
+    let problemNotes: ProblemNoteController
     let emojiUsageStore: EmojiUsageStore
     let welcomeCoordinator: WelcomeCoordinator
     let huggingFaceSearchService: HuggingFaceSearchService
@@ -493,8 +495,9 @@ final class CotabbyAppEnvironment {
         // One clock for the spelling bar and the word strip: both go away five seconds after the
         // writer's last key and come back with the next one (`InlinePanelIdleTimer`).
         let inlinePanelIdle = InlinePanelIdleTimer()
+        let spellingBarPanel = CandidateListPanelController()
         let candidateListController = CandidateListController(
-            panel: CandidateListPanelController(),
+            panel: spellingBarPanel,
             focusModel: focusModel,
             inserter: suggestionInserter,
             isWordAcceptKey: { inputMonitor.isWordAcceptKey($0) },
@@ -785,6 +788,15 @@ final class CotabbyAppEnvironment {
         candidateListController.textTheKeysLeft = { [weak wordPredictionController] read in
             wordPredictionController?.textTheKeysLeft(behind: read)
         }
+        sentenceCheckController.passedOfferRules = Self.passedOfferRules(
+            settings: suggestionSettings, focusModel: focusModel, coordinator: suggestionCoordinator,
+            strip: wordPredictionController, bar: candidateListController
+        )
+        sentenceCheckController.passedOfferRules?.onAsked = { [weak trainingLog] count in
+            var note = TrainingNote(kind: "offerCameBack", how: "pause")
+            note.keys = count
+            trainingLog?.note(note)
+        }
         suggestionCoordinator.personalPhraseModel = personalPhraseModel
         suggestionCoordinator.personalVocabulary = personalVocabulary
         suggestionCoordinator.technicalTerms = TechnicalVocabulary.spellingTerms()
@@ -818,8 +830,20 @@ final class CotabbyAppEnvironment {
             inputMonitor: inputMonitor,
             idle: inlinePanelIdle
         )
-        suggestionCoordinator.emojiInputObserver = { [weak inlineCommandCoordinator] event in
-            inlineCommandCoordinator?.observe(event) ?? false
+        let problemNotes = Self.makeProblemNotes(
+            focusModel: focusModel, trainingLog: trainingLog, strip: wordPredictionController,
+            panels: [wordStripPanel, spellingBarPanel],
+            disabledReason: { [weak suggestionCoordinator] in suggestionCoordinator?.currentDisabledReason(focusSnapshot: $0) }
+        )
+        problemNotes.onOpen = { [weak candidateListController, weak wordPredictionController] in
+            candidateListController?.dismissChoices()
+            wordPredictionController?.hidePredictions(because: "the feedback card was opened")
+        }
+        Self.listen(for: problemNotes, inputMonitor: inputMonitor, focusModel: focusModel, panels: [wordStripPanel, spellingBarPanel])
+        self.problemNotes = problemNotes
+        suggestionCoordinator.emojiInputObserver = { [weak inlineCommandCoordinator, weak problemNotes] event in
+            problemNotes?.noteKey(event, app: Self.appInFront())
+            return inlineCommandCoordinator?.observe(event) ?? false
         }
 
         self.permissionManager = permissionManager

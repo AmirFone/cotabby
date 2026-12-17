@@ -836,8 +836,7 @@ extension SuggestionCoordinator {
             fieldFrame: context.inputFrameRect,
             fieldStyle: context.resolvedFieldStyle,
             isRightToLeft: isRightToLeft,
-            prefixMayBeTruncated:
-                context.precedingText.utf16.count >= FocusSnapshotResolver.focusedTextContextWindowUTF16,
+            prefixMayBeTruncated: context.textBeginsMidField,
             observedLineHeight: observedLineHeight,
             observedCharWidth: context.observedCharWidth,
             observedContentEdges: context.observedContentEdges

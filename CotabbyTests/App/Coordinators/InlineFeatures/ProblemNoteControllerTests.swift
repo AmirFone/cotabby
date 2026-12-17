@@ -1,0 +1,197 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import Cotabby
+
+@MainActor
+final class ProblemNoteControllerTests: XCTestCase {
+    private var panel: PanelSpy!
+    private var saved: [ProblemNote] = []
+    private var seconds = 100.0
+    private var moment = ProblemNote.Moment(before: "I wrote tihs", app: "com.example.chat")
+    private var notes: ProblemNoteController!
+
+    override func setUp() async throws {
+        panel = PanelSpy()
+        saved = []
+        notes = ProblemNoteController(
+            panel: panel, version: "1.0", moment: { [unowned self] in moment },
+            save: { [unowned self] in saved.append($0) }, secondsNow: { [unowned self] in seconds }
+        )
+    }
+
+    private func type(in app: String = "com.example.chat") {
+        notes.noteKey(CapturedInputEvent(kind: .textMutation, keyCode: 0, characters: "a", flags: []), app: app)
+    }
+
+    func test_doubleClickAfterTyping_offersTheButton_andItOpensTheCardOnThatMoment() {
+        // #given the writer just typed, and double-clicks the word that got no help
+        type()
+        notes.showHint(at: .zero, scene: .init(app: "com.example.chat"))
+        XCTAssertNotNil(panel.openHint)
+
+        // #when the text has changed by the time the button is clicked
+        moment = .init(before: "something else")
+        panel.openHint?()
+        panel.model?.text = "no help here"
+        panel.save?()
+
+        // #then the note is about the moment of the double-click
+        XCTAssertEqual(saved.first?.moment.before, "I wrote tihs")
+        XCTAssertEqual(saved.first?.kind, .noWords)
+        XCTAssertEqual(saved.first?.text, "no help here")
+        XCTAssertNil(panel.openHint)
+    }
+
+    func test_doubleClickInAnAppNotTypedIn_offersNothing() {
+        type()
+        notes.showHint(at: .zero, scene: .init(app: "com.example.files"))
+        XCTAssertNil(panel.openHint)
+    }
+
+    func test_typingOn_takesTheButtonAway() {
+        type()
+        notes.showHint(at: .zero, scene: .init(app: "com.example.chat"))
+        type()
+        XCTAssertNil(panel.openHint)
+    }
+
+    func test_aThirdClick_meansTheParagraph_andOffersNothing() async throws {
+        // #given three clicks in a row
+        type()
+        for count in 1...3 { notes.noteClick(count: count, at: .zero, scene: .init(app: "com.example.chat")) }
+
+        // #when the wait for a third click is over
+        try await Task.sleep(nanoseconds: 500_000_000)
+
+        // #then nothing came up
+        XCTAssertNil(panel.openHint)
+    }
+
+    func test_clickOnTheButtonItself_doesNotTakeItAwayBeforeItIsHeard() {
+        type()
+        notes.showHint(at: .zero, scene: .init(app: "com.example.chat"))
+        panel.hintFrame = CGRect(x: 0, y: 0, width: 100, height: 30)
+        notes.noteClick(count: 1, at: CGPoint(x: 10, y: 10), scene: .init())
+        XCTAssertNotNil(panel.openHint)
+    }
+
+    func test_fromTheStripsMenu_theWordsThatWereUpAreInTheNote() {
+        // #when opened from the menu, which has taken the strip down by now
+        notes.open(near: .zero, shown: ["the", "there"])
+        panel.save?()
+
+        // #then they are still in the note, and "wrong words" was picked already
+        XCTAssertEqual(saved.first?.moment.shown, ["the", "there"])
+        XCTAssertEqual(saved.first?.kind, .wrongWords)
+    }
+
+    func test_shortcutPressedAgain_keepsWhatIsBeingWritten() {
+        notes.open(near: .zero)
+        panel.model?.text = "half a sen"
+        notes.open(near: .zero)
+        XCTAssertEqual(panel.model?.text, "half a sen")
+        XCTAssertEqual(panel.cardsShown, 1)
+    }
+
+    func test_cancel_savesNothing() {
+        notes.open(near: .zero)
+        panel.model?.text = "never mind"
+        panel.cancel?()
+        XCTAssertTrue(saved.isEmpty)
+        XCTAssertFalse(panel.isCardUp)
+    }
+
+    func test_savePressedTwice_savesOnce() {
+        notes.open(near: .zero)
+        panel.save?()
+        panel.save?()
+        XCTAssertEqual(saved.count, 1)
+    }
+
+    /// The real window, never key in the test host, so only its size is asked.
+    func test_realCard_growsForTheDetails_andShrinksOnceSaved() {
+        let real = ProblemNotePanelController(), model = ProblemNoteViewModel()
+        model.start(with: moment)
+        real.showCard(model, near: CGPoint(x: 400, y: 700), onSave: {}, onCancel: {})
+        defer { real.hideCard() }
+        func height(after change: () -> Void) -> CGFloat {
+            change()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+            return real.cardFrame?.height ?? 0
+        }
+        let closed = height {}
+        let open = height { model.showsDetails = true }
+        let saved = height { model.isSaved = true }
+        XCTAssertGreaterThan(open, closed + 100)
+        XCTAssertLessThan(saved, closed / 2)
+    }
+
+    func test_cardFrame_staysOnTheScreen() {
+        // #given a caret in each corner of a small screen
+        let screen = CGRect(x: 0, y: 0, width: 900, height: 600), size = CGSize(width: 400, height: 300)
+        for point in [CGPoint(x: 2, y: 2), CGPoint(x: 899, y: 2), CGPoint(x: 2, y: 599), CGPoint(x: 899, y: 599), CGPoint(x: 450, y: 300)] {
+            let frame = ProblemNotePanelController.frame(for: size, below: point, in: screen)
+            XCTAssertTrue(screen.contains(frame), "\(point) put it at \(frame)")
+        }
+    }
+
+    /// Draws the button and the three states of the card to pictures, for looking at.
+    func test_pictures() throws {
+        guard let folder = ProcessInfo.processInfo.environment["COTABBY_NOTE_PICTURES"] else {
+            throw XCTSkip("Set COTABBY_NOTE_PICTURES to a folder")
+        }
+        let model = ProblemNoteViewModel()
+        model.start(with: .init(
+            before: "{\"items\": [\n  {\"id\": 1, \"name\": \"first\"},\n  {\"id\": 2, \"name\": \"second\"}\n]}\n\n"
+                + "So the second one is teh",
+            after: "", textLength: 9_412, app: "com.example.chat", status: "The word strip was not drawn.",
+            recent: .init(strips: 3, fixes: 1, slowestRead: 212)
+        ))
+        try draw(FeedbackHintView(onOpen: {}), to: "\(folder)/button.png")
+        try draw(ProblemNoteView(model: model, onSave: {}, onCancel: {}), to: "\(folder)/card.png")
+        model.showsDetails = true
+        model.text = "Nothing came up after I pasted the JSON, and I had typed two full sentences under it by then"
+        try draw(ProblemNoteView(model: model, onSave: {}, onCancel: {}), to: "\(folder)/details.png")
+        model.isSaved = true
+        try draw(ProblemNoteView(model: model, onSave: {}, onCancel: {}), to: "\(folder)/saved.png")
+    }
+
+    private func draw(_ view: some View, to path: String) throws {
+        let hosting = NSHostingView(rootView: view.padding(20).background(Color(white: 0.35)).environment(\.colorScheme, .dark))
+        hosting.appearance = NSAppearance(named: .darkAqua)
+        hosting.frame = CGRect(origin: .zero, size: hosting.fittingSize)
+        let window = NSWindow(contentRect: hosting.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        hosting.frame = CGRect(origin: .zero, size: hosting.fittingSize)
+        hosting.layoutSubtreeIfNeeded()
+        let picture = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+        hosting.cacheDisplay(in: hosting.bounds, to: picture)
+        try XCTUnwrap(picture.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: path))
+    }
+}
+
+@MainActor
+private final class PanelSpy: ProblemNotePresenting {
+    private(set) var isCardUp = false
+    private(set) var cardsShown = 0
+    private(set) var openHint: (() -> Void)?
+    private(set) var model: ProblemNoteViewModel?
+    private(set) var save: (() -> Void)?
+    private(set) var cancel: (() -> Void)?
+    var hintFrame = CGRect.null
+
+    func showHint(near point: CGPoint, onOpen: @escaping () -> Void) { openHint = onOpen }
+    func hideHint() { openHint = nil }
+    func isOnHint(_ point: CGPoint) -> Bool { hintFrame.contains(point) }
+    func showCard(
+        _ model: ProblemNoteViewModel, near point: CGPoint, onSave: @escaping () -> Void, onCancel: @escaping () -> Void
+    ) {
+        (self.model, save, cancel) = (model, onSave, onCancel)
+        isCardUp = true
+        cardsShown += 1
+    }
+    func hideCard() { isCardUp = false }
+}

@@ -35,6 +35,15 @@ final class CandidateListViewModel: ObservableObject {
     @Published var content: Content = .choices(header: nil, rows: [])
     @Published var selectedIndex = 0
     @Published var acceptKeyLabel = "Tab"
+
+    /// The words the writer can see, for a problem note. Empty for the panels that only report.
+    var wordsOnScreen: [String] {
+        switch content {
+        case let .words(words): return words
+        case let .bar(rows, _), let .choices(_, rows): return rows.map(\.text)
+        case .review, .flash, .sentenceFix: return []
+        }
+    }
 }
 
 /// What the writer chose from a word's right-click menu in the strip.
@@ -51,6 +60,9 @@ struct CandidateListView: View {
     /// A right-click choice on a strip word, with the word as shown. Nil leaves the strip without
     /// a menu (the other lists this view draws have none).
     var onWordMenu: ((String, WordStripMenuChoice) -> Void)?
+    /// "Give Feedback…" in the right-click menu of the strip or the spelling bar, with the words on
+    /// screen: the panel can be gone by the time the menu closes.
+    var onFeedback: (([String]) -> Void)?
 
     /// The writer's panel size, as stored. `@AppStorage` reads one UserDefaults key and redraws
     /// the view when the key changes, so the next panel shown is already laid out at the new size.
@@ -67,6 +79,7 @@ struct CandidateListView: View {
                 choices(header: header, rows: rows)
             case let .bar(rows, isContextRefined):
                 bar(rows: rows, isContextRefined: isContextRefined)
+                    .contextMenu { feedbackMenuItem }
             case let .words(words):
                 wordStrip(words)
             case let .review(review):
@@ -179,6 +192,15 @@ struct CandidateListView: View {
         if let onWordMenu {
             Button("Don\u{2019}t Suggest \u{201C}\(word)\u{201D}") { onWordMenu(word, .neverSuggest) }
             Button("Always Suggest \u{201C}\(word)\u{201D}") { onWordMenu(word, .alwaysSuggest) }
+            Divider()
+        }
+        feedbackMenuItem
+    }
+
+    @ViewBuilder
+    private var feedbackMenuItem: some View {
+        if let onFeedback {
+            Button("Give Feedback\u{2026}") { onFeedback(model.wordsOnScreen) }
         }
     }
 

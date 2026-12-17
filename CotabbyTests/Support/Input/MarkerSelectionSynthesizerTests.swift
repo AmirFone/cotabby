@@ -34,7 +34,7 @@ final class MarkerSelectionSynthesizerTests: XCTestCase {
 
     func testWindowingKeepsCaretAdjacentTextAndKeepsSelectionConsistent() {
         let result = MarkerSelectionSynthesizer.make(
-            beforeCaret: "ABCDEFG", selected: "X", afterCaret: "HIJKLM", window: 3)
+            beforeCaret: "ABCDEFG", selected: "X", afterCaret: "HIJKLM", window: 3, step: 1)
 
         // Before is windowed to its last 3 units, after to its first 3.
         XCTAssertEqual(result.text, "EFGXHIJ")
@@ -46,7 +46,7 @@ final class MarkerSelectionSynthesizerTests: XCTestCase {
         // Each emoji is 2 UTF-16 units. A window of 3 lands mid-emoji; we widen to a
         // composed-character boundary, so the kept slice is whole emoji, not an orphaned surrogate.
         let result = MarkerSelectionSynthesizer.make(
-            beforeCaret: "😀😀😀", selected: "", afterCaret: "", window: 3)
+            beforeCaret: "😀😀😀", selected: "", afterCaret: "", window: 3, step: 1)
 
         // Every kept scalar is a full emoji (no U+FFFD from a split pair), and the caret location
         // is the UTF-16 length of the widened before-window.

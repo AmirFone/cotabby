@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// runtime). If the environment deallocated when `init` returned, those subscriptions would be
     /// cancelled and both settings would silently stop working until the next relaunch.
     private let environment: CotabbyAppEnvironment
+    var problemNotes: ProblemNoteController { environment.problemNotes }
     private var cancellables = Set<AnyCancellable>()
     private var didStartServices = false
     /// Present only under `-cotabby-e2e-commands <file>`: types into the live test host so the
@@ -346,7 +347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// bundle. Those tests instantiate focused services directly, so starting global taps, focus
     /// polling, Sparkle, and the llama runtime in the host process only adds side effects and can
     /// crash before a test assertion runs. The environment variable is supplied by XCTest only.
-    private static var isRunningUnderXCTest: Bool {
+    static var isRunningUnderXCTest: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 }

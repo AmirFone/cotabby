@@ -396,7 +396,7 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
             if unknown.statesBeforeAShortcut.contains(Self.end(of: read)) { return true }
             // Compared the way typed letters are below: an app shows the guess's last space as
             // a no-break one, or its first letter as a capital.
-            if let guess = unknown.textTheRepeatsLeft, read.count > guess.count,
+            if let guess = unknown.textTheRepeatsLeft.map({ CaretWindowStart.realigned($0, to: read) ?? $0 }), read.count > guess.count,
                Self.plain(Substring(read)).hasPrefix(Self.plain(Substring(guess))) { return true }
             return unknown.isDeletedInto
         }

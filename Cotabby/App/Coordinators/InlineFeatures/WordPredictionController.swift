@@ -418,7 +418,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     var onNote: ((TrainingNote) -> Void)?
     /// The last reason the strip was taken down or not drawn, for the record's `noStrip` note.
     /// One of the fixed phrases passed to `hide(because:)`, never text from the field.
-    private var lastHideReason: String?
+    private(set) var lastHideReason: String?
     /// Whether an input method is composing (Japanese, Chinese, Korean). See `claimHighlightedWord`.
     var isComposingIME: @MainActor () -> Bool = { false }
 

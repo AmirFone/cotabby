@@ -186,17 +186,18 @@ final class RecentWords: ObservableObject {
     /// Counted in UTF-16 units from the end, so only the added part and a bounded tail are read.
     ///
     /// The growth in length is tried first, and then each small count of units in turn. Both
-    /// reads are windows of the text before the caret, at most 8,192 units
-    /// (`FocusSnapshotResolver.caretTextWindow`): in a note longer than that, the window slides
-    /// as the writer types and both reads are the full window, so the length grows by nothing
-    /// although a space was added. Taken from the length alone, no token past the first 8,192
-    /// units of a note was ever noticed.
+    /// reads are windows of the text before the caret (`FocusSnapshotResolver.caretTextWindow`):
+    /// in a note longer than a window, its beginning moves on in steps (`CaretWindowStart`), and
+    /// at such a move the later read is the shorter one although a space was added. Taken from
+    /// the length alone, the token finished there was not noticed.
     private nonisolated static func textAdded(to before: String, toMake now: String) -> Substring? {
         let growth = now.utf16.count - before.utf16.count
         let tail = before.utf16.suffix(comparedTail)
-        // Only two full windows of the same length are searched: a read that grew is `before`
-        // plus its growth or nothing, and one that shrank had something taken off.
-        let counts = growth > 0 ? [growth] : growth == 0 && now != before ? Array(1...mostUnitsAddedPerRead) : []
+        // A read that grew is `before` plus its growth or nothing. One that did not is searched
+        // only if the window can have moved on between the two: same length, or about one step
+        // less. Any other shorter read had something taken off.
+        let canHaveMovedOn = growth == 0 || (1...mostUnitsAddedPerRead).contains(growth + CaretWindowStart.step)
+        let counts = growth > 0 ? [growth] : canHaveMovedOn && now != before ? Array(1...mostUnitsAddedPerRead) : []
         for addedUnits in counts where addedUnits < now.utf16.count {
             let joint = now.utf16.index(now.utf16.endIndex, offsetBy: -addedUnits)
             // A joint inside a character (a combining mark typed after `before`'s last letter) is

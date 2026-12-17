@@ -23,6 +23,7 @@
 #   E2E_ONLY=tornread       Backspace through long lines and count torn reads of the field (E2E_ROUNDS, default 4)
 #   E2E_ONLY=steady         the strip in a slow app, after a hyphen or slash, left alone, and in a field that changes its frame
 #   E2E_ONLY=barkeys        the keys that pick from the spelling bar, and that the app does not get them too
+#   E2E_ONLY=pause          an offer typed past comes back on a pause, and the feedback note
 #   E2E_ONLY=autocorrect    slips typed into a view that has an autocorrect of its own, switched on
 #   E2E_ONLY=busy           Tab on the strip in an app that answers Accessibility slowly (E2E_ROUNDS, default 12;
 #                           E2E_SLOW_MS per query, default 30, about 100 ms per read of the field): counts Tabs
@@ -396,6 +397,37 @@ bar_key_cases() {
   clear_doc; type_text "I will meat "; sleep 1.2
   received=$(picking_keys_received); press 36; sleep 1.2
   check "bar: Return with no arrow pressed is the app's" "$((received + 1))" "$(picking_keys_received)"
+}
+# An offer typed past comes back on the review card once the writer stops (PassedOffers). Typed in
+# one go, so the bar of the slip has no time to be seen. Not a word another case undoes or keeps.
+passed_offer_cases() {
+  clear_doc; type_text "check the kuberntes pods now "; sleep 2.2
+  press 48; sleep 1.2
+  check "pause: Tab fixes the slip that was typed past" "Check the kubernetes pods now " "$(doc)"
+  clear_doc; type_text "we have to parse the josn file now "; sleep 2.2
+  press 53; sleep 0.4; type_text "and go"; sleep 0.6
+  check "pause: Escape leaves the text alone and typing goes on" "We have to parse the josn file now and go" "$(doc)"
+}
+# The feedback note: Control+Option+F opens it, what is typed lands in it and not in the app, and
+# Command+Return saves it with the text around the caret. The record is put back after the run.
+problem_note_cases() {
+  local before after
+  clear_doc; type_text "I was writing here"; sleep 0.8
+  before=$(grep -c '"event":"problem"' "$TRAINING" 2>/dev/null); before=${before:-0}
+  send "$(printf 'key\t3\tctrl,option')"; sleep 1.0
+  send "$(printf 'type\t%s' "nothing came up")"; sleep 0.6
+  if [ -n "${E2E_SHOT:-}" ]; then screencapture -x "$E2E_SHOT"; fi
+  check "note: typing in the note leaves the app's text alone" "I was writing here" "$(doc)"
+  send "$(printf 'key\t36\tcmd')"; sleep 2.5
+  after=$(grep -c '"event":"problem"' "$TRAINING" 2>/dev/null); after=${after:-0}
+  check "note: Command+Return saves one note" "$((before + 1))" "$after"
+  check "note: with the words and the text before the caret" "nothing came up|I was writing here" \
+    "$(grep '"event":"problem"' "$TRAINING" 2>/dev/null | tail -n 1 | python3 -I -c 'import json,sys
+line = sys.stdin.read().strip()
+note = json.loads(line)["problem"] if line else {"text": "", "moment": {}}
+print(note["text"] + "|" + note["moment"].get("before", ""))')"
+  type_text " again"; sleep 0.6
+  check "note: typing goes back to the app afterwards" "I was writing here again" "$(doc)"
 }
 # Waits until the log file holds what the app has written up to this moment. `log stream` hands
 # lines over in batches, so a line the app wrote a second ago may not be in the file yet, and a
@@ -1283,6 +1315,12 @@ if [ "${E2E_ONLY:-}" = barkeys ]; then
   echo; echo "$pass passed, $fail failed"; [ "$fail" -eq 0 ]; exit
 fi
 
+if [ "${E2E_ONLY:-}" = pause ]; then
+  passed_offer_cases
+  problem_note_cases
+  echo; echo "$pass passed, $fail failed"; [ "$fail" -eq 0 ]; exit
+fi
+
 if [ "${E2E_ONLY:-}" = steady ]; then
   steady_cases
   echo "$pass passed, $fail failed  (log: $LOG)"; [ $fail -eq 0 ]; exit
@@ -1341,6 +1379,8 @@ if since_mark | grep -q "Offered [0-9]* spelling fix"; then third=receipt; else 
 press_option 20; sleep 1.2
 check "offer: Option and a digit pick the word in that slot" "We need a $third " "$(doc)"
 bar_key_cases
+passed_offer_cases
+problem_note_cases
 
 clear_doc; type_text "I will meat "; sleep 1.2
 press 48; sleep 1.2

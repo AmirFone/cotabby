@@ -235,8 +235,9 @@ final class SimulatedField: SuggestionFocusProviding, SuggestionInserting {
     }
 
     private static func snapshot(before: String, after: String, element: UInt64, selected: String = "") -> FocusSnapshot {
-        // The app hands on at most this much text before the caret, so a long document's reads slide.
-        let window = String(before.suffix(8_192))
+        // Cut as the app cuts it: a long document's reads lose their beginning now and then.
+        let caret = NSRange(location: (before as NSString).length, length: 0)
+        let window = FocusSnapshotResolver.caretTextWindow(text: before, selection: caret).precedingText
         let context = CotabbyTestFixtures.focusedInputSnapshot(
             elementIdentifier: "field \(element)", role: "AXTextArea", precedingText: window, trailingText: after,
             selection: NSRange(location: (window as NSString).length, length: (selected as NSString).length), focusChangeSequence: element
@@ -270,7 +271,7 @@ final class SimulatedPanel: CandidateListPanelPresenting {
     func showFlash(typo: String, correction: String, caretRect: CGRect) {}
     func showSentenceFix(segments: [SentenceFixSegment], caretRect: CGRect, acceptKeyLabel: String) {}
     func showSentenceFlash(segments: [SentenceFixSegment], caretRect: CGRect) {}
-    func showSentenceReview(_ review: SentenceReviewPresentation, caretRect: CGRect, acceptKeyLabel: String) {}
+    func showSentenceReview(_ review: SentenceReviewPresentation, caretRect: CGRect, acceptKeyLabel: String) { words = review.options }
     func hide() { (words, lastWords) = ([], words.isEmpty ? lastWords : words) }
 }
 
@@ -281,6 +282,9 @@ final class SimulatedWriter {
     let field = SimulatedField()
     let strip = SimulatedPanel()
     let bar = SimulatedPanel()
+    /// The card that asks once more about a slip typed past.
+    let card = SimulatedPanel()
+    private let cardController: SentenceCheckController
     private let rig: CoordinatorRig
     private let stripController: WordPredictionController
     private let barController: CandidateListController
@@ -326,10 +330,25 @@ final class SimulatedWriter {
         coordinator.candidateOfferPresenter = bar
         coordinator.wordPredictionPresenter = strip
         coordinator.canTakeKeyForFix = { true }
-        coordinator.emojiInputObserver = { [weak bar, weak strip, idle] event in
+        let card = SentenceCheckController(
+            panel: self.card, focusModel: field, inserter: field, client: OpenAICompatibleAPIClient(),
+            configurationProvider: { throw CancellationError() }, apiKeyProvider: { nil }, rateGovernor: nil,
+            isEnabled: { false }, knownTerms: { nil }, acceptKeyLabel: { "Tab" }, isWordAcceptKey: { $0.keyCode == 48 },
+            qualityMetricsStore: SuggestionQualityMetricsStore(userDefaults: defaults)
+        )
+        card.passedOfferRules = .init(
+            isEnabled: { true }, isStillASlip: { [weak coordinator] in coordinator?.isStillASlip($0) ?? false },
+            isBehindTheKeys: { [weak strip] in strip?.isBehindTheKeys($0) ?? false },
+            isAnotherPanelUp: { [weak bar] in bar?.isShowingChoices ?? false }
+        )
+        card.onWillShowFix = { [weak coordinator] in coordinator?.standDownForInlinePanel() }
+        card.onCommitted = { [weak coordinator] in coordinator?.schedulePredictionAfterHostPublishDelay() }
+        card.onReviewChoice = { _ = memory.recordReviewChoice(typed: $0, previous: $1, chosen: $2, isRealWord: false) }
+        coordinator.sentenceFixPresenter = card
+        coordinator.emojiInputObserver = { [weak bar, weak card, weak strip, idle] event in
             // Every key tells the panels the writer is there, as `InlineCommandCoordinator` does.
             idle.noteActivity()
-            return bar?.observe(event) == true || strip?.observe(event) == true
+            return bar?.observe(event) == true || card?.observe(event) == true || strip?.observe(event) == true
         }
         bar.onCommitted = { [weak coordinator] in coordinator?.schedulePredictionAfterHostPublishDelay() }
         bar.onDismissedByEscape = { [weak coordinator] in coordinator?.noteSpellingBarDismissed() }
@@ -340,7 +359,9 @@ final class SimulatedWriter {
         strip.onCommitted = { [weak coordinator] in coordinator?.schedulePredictionAfterHostPublishDelay() }
         bar.start()
         strip.start()
+        card.start()
         (self.rig, barController, stripController) = (rig, bar, strip)
+        cardController = card
         // Why a pick typed nothing, in the trail of a session that failed.
         strip.onNote = { [weak field, weak self] note in
             if note.kind == "pickMiss" { field?.note("MISS strip, \(note.how ?? "")") }
@@ -356,6 +377,7 @@ final class SimulatedWriter {
         idle.stop()
         stripController.stop()
         barController.stop()
+        cardController.stop()
     }
 
     // MARK: - Keys
@@ -462,7 +484,7 @@ final class SimulatedWriter {
 
     private func moveCaret(before: String, after: String, selected: String = "") async {
         // A panel that is up hears of a click outside it before the app's own listener does.
-        for panel in [bar, strip] where panel.isUp { panel.onClickOutside?() }
+        for panel in [bar, card, strip] where panel.isUp { panel.onClickOutside?() }
         stripController.notePointerDown()
         field.set(before: before, after: after, selected: selected)
         field.refreshNow()
@@ -471,12 +493,13 @@ final class SimulatedWriter {
     }
 
     private func press(_ event: CapturedInputEvent, typing: (SimulatedField) -> Bool) async {
-        upAtTheLastKey = bar.words + strip.words
+        upAtTheLastKey = bar.words + card.words + strip.words
         wasOnTheWordAsTyped = bar.isOnTheWordAsTyped
         field.note("key \(event.characters.isEmpty ? "#\(event.keyCode)" : event.characters.debugDescription), by the keys …\(stripController.textAfterKeys(typing: "").map { $0.suffix(16).debugDescription } ?? "unknown")")
         _ = rig.coordinator.handleInputEvent(event)
         let key = InputMonitorKeyEvent(keyCode: event.keyCode, characters: event.characters, flags: event.flags)
         var decision = barController.decideCaptureKey(key)
+        if decision == .notHandled { decision = cardController.decideCaptureKey(key) }
         if decision == .notHandled { decision = stripController.decideCaptureKey(key) }
         let isTakenForAFix = decision == .notHandled && rig.coordinator.fixInPlaceOfLastKey != nil
             && rig.coordinator.typeFixInPlaceOfKey()

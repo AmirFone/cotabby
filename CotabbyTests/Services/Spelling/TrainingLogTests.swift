@@ -56,6 +56,28 @@ final class TrainingLogTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
     }
 
+    func test_problemNotes_areSavedWithTheRecordOff_listedNewestFirst_andDeletedOneAtATime() throws {
+        // #given the record switched on for one sentence and off after it, and two notes left then
+        var isOn = true
+        let log = makeLog(isEnabled: { isOn })
+        log.noteSentence("I saw the cat today.")
+        isOn = false
+        let first = ProblemNote(kind: .slow, text: "slow \"here\"", moment: .init(before: "one\ntwo", app: "com.example.app"))
+        let second = ProblemNote(kind: .badFix, text: "wrong fix", moment: .init())
+        log.noteProblem(first)
+        log.noteProblem(second)
+        XCTAssertEqual(log.problems(), [second, first])
+
+        // #when the older one is deleted
+        log.deleteProblem(id: first.id)
+
+        // #then only it is gone, and the sentence is untouched
+        XCTAssertEqual(log.problems(), [second])
+        XCTAssertEqual(log.sentenceCount(), 1)
+        let permissions = try FileManager.default.attributesOfItem(atPath: fileURL.path)[.posixPermissions] as? Int
+        XCTAssertEqual(permissions, 0o600)
+    }
+
     func test_switchedOff_nothingIsWritten() {
         // #given a log the writer has not switched on
         let log = makeLog(isEnabled: { false })

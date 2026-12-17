@@ -1,0 +1,1370 @@
+## Prose typed below pasted notes full of code blocks: the prose is prose, the code is left alone.
+⟦paste # Step 0
+
+Run this and read the result:
+
+```
+npm run build --part=0
+const total = items.map(i => i.size);
+```
+
+# Step 1
+
+Run this and read the result:
+
+```
+npm run build --part=1
+const total = items.map(i => i.size);
+```
+
+# Step 2
+
+Run this and read the result:
+
+```
+npm run build --part=2
+const total = items.map(i => i.size);
+```
+
+# Step 3
+
+Run this and read the result:
+
+```
+npm run build --part=3
+const total = items.map(i => i.size);
+```
+
+# Step 4
+
+Run this and read the result:
+
+```
+npm run build --part=4
+const total = items.map(i => i.size);
+```
+
+# Step 5
+
+Run this and read the result:
+
+```
+npm run build --part=5
+const total = items.map(i => i.size);
+```
+
+# Step 6
+
+Run this and read the result:
+
+```
+npm run build --part=6
+const total = items.map(i => i.size);
+```
+
+# Step 7
+
+Run this and read the result:
+
+```
+npm run build --part=7
+const total = items.map(i => i.size);
+```
+
+# Step 8
+
+Run this and read the result:
+
+```
+npm run build --part=8
+const total = items.map(i => i.size);
+```
+
+# Step 9
+
+Run this and read the result:
+
+```
+npm run build --part=9
+const total = items.map(i => i.size);
+```
+
+# Step 10
+
+Run this and read the result:
+
+```
+npm run build --part=10
+const total = items.map(i => i.size);
+```
+
+# Step 11
+
+Run this and read the result:
+
+```
+npm run build --part=11
+const total = items.map(i => i.size);
+```
+
+# Step 12
+
+Run this and read the result:
+
+```
+npm run build --part=12
+const total = items.map(i => i.size);
+```
+
+# Step 13
+
+Run this and read the result:
+
+```
+npm run build --part=13
+const total = items.map(i => i.size);
+```
+
+# Step 14
+
+Run this and read the result:
+
+```
+npm run build --part=14
+const total = items.map(i => i.size);
+```
+
+# Step 15
+
+Run this and read the result:
+
+```
+npm run build --part=15
+const total = items.map(i => i.size);
+```
+
+# Step 16
+
+Run this and read the result:
+
+```
+npm run build --part=16
+const total = items.map(i => i.size);
+```
+
+# Step 17
+
+Run this and read the result:
+
+```
+npm run build --part=17
+const total = items.map(i => i.size);
+```
+
+# Step 18
+
+Run this and read the result:
+
+```
+npm run build --part=18
+const total = items.map(i => i.size);
+```
+
+# Step 19
+
+Run this and read the result:
+
+```
+npm run build --part=19
+const total = items.map(i => i.size);
+```
+
+# Step 20
+
+Run this and read the result:
+
+```
+npm run build --part=20
+const total = items.map(i => i.size);
+```
+
+# Step 21
+
+Run this and read the result:
+
+```
+npm run build --part=21
+const total = items.map(i => i.size);
+```
+
+# Step 22
+
+Run this and read the result:
+
+```
+npm run build --part=22
+const total = items.map(i => i.size);
+```
+
+# Step 23
+
+Run this and read the result:
+
+```
+npm run build --part=23
+const total = items.map(i => i.size);
+```
+
+# Step 24
+
+Run this and read the result:
+
+```
+npm run build --part=24
+const total = items.map(i => i.size);
+```
+
+# Step 25
+
+Run this and read the result:
+
+```
+npm run build --part=25
+const total = items.map(i => i.size);
+```
+
+# Step 26
+
+Run this and read the result:
+
+```
+npm run build --part=26
+const total = items.map(i => i.size);
+```
+
+# Step 27
+
+Run this and read the result:
+
+```
+npm run build --part=27
+const total = items.map(i => i.size);
+```
+
+# Step 28
+
+Run this and read the result:
+
+```
+npm run build --part=28
+const total = items.map(i => i.size);
+```
+
+# Step 29
+
+Run this and read the result:
+
+```
+npm run build --part=29
+const total = items.map(i => i.size);
+```
+
+# Step 30
+
+Run this and read the result:
+
+```
+npm run build --part=30
+const total = items.map(i => i.size);
+```
+
+# Step 31
+
+Run this and read the result:
+
+```
+npm run build --part=31
+const total = items.map(i => i.size);
+```
+
+# Step 32
+
+Run this and read the result:
+
+```
+npm run build --part=32
+const total = items.map(i => i.size);
+```
+
+# Step 33
+
+Run this and read the result:
+
+```
+npm run build --part=33
+const total = items.map(i => i.size);
+```
+
+# Step 34
+
+Run this and read the result:
+
+```
+npm run build --part=34
+const total = items.map(i => i.size);
+```
+
+# Step 35
+
+Run this and read the result:
+
+```
+npm run build --part=35
+const total = items.map(i => i.size);
+```
+
+# Step 36
+
+Run this and read the result:
+
+```
+npm run build --part=36
+const total = items.map(i => i.size);
+```
+
+# Step 37
+
+Run this and read the result:
+
+```
+npm run build --part=37
+const total = items.map(i => i.size);
+```
+
+# Step 38
+
+Run this and read the result:
+
+```
+npm run build --part=38
+const total = items.map(i => i.size);
+```
+
+# Step 39
+
+Run this and read the result:
+
+```
+npm run build --part=39
+const total = items.map(i => i.size);
+```
+
+# Step 40
+
+Run this and read the result:
+
+```
+npm run build --part=40
+const total = items.map(i => i.size);
+```
+
+# Step 41
+
+Run this and read the result:
+
+```
+npm run build --part=41
+const total = items.map(i => i.size);
+```
+
+# Step 42
+
+Run this and read the result:
+
+```
+npm run build --part=42
+const total = items.map(i => i.size);
+```
+
+# Step 43
+
+Run this and read the result:
+
+```
+npm run build --part=43
+const total = items.map(i => i.size);
+```
+
+# Step 44
+
+Run this and read the result:
+
+```
+npm run build --part=44
+const total = items.map(i => i.size);
+```
+
+# Step 45
+
+Run this and read the result:
+
+```
+npm run build --part=45
+const total = items.map(i => i.size);
+```
+
+# Step 46
+
+Run this and read the result:
+
+```
+npm run build --part=46
+const total = items.map(i => i.size);
+```
+
+# Step 47
+
+Run this and read the result:
+
+```
+npm run build --part=47
+const total = items.map(i => i.size);
+```
+
+# Step 48
+
+Run this and read the result:
+
+```
+npm run build --part=48
+const total = items.map(i => i.size);
+```
+
+# Step 49
+
+Run this and read the result:
+
+```
+npm run build --part=49
+const total = items.map(i => i.size);
+```
+
+# Step 50
+
+Run this and read the result:
+
+```
+npm run build --part=50
+const total = items.map(i => i.size);
+```
+
+# Step 51
+
+Run this and read the result:
+
+```
+npm run build --part=51
+const total = items.map(i => i.size);
+```
+
+# Step 52
+
+Run this and read the result:
+
+```
+npm run build --part=52
+const total = items.map(i => i.size);
+```
+
+# Step 53
+
+Run this and read the result:
+
+```
+npm run build --part=53
+const total = items.map(i => i.size);
+```
+
+# Step 54
+
+Run this and read the result:
+
+```
+npm run build --part=54
+const total = items.map(i => i.size);
+```
+
+# Step 55
+
+Run this and read the result:
+
+```
+npm run build --part=55
+const total = items.map(i => i.size);
+```
+
+# Step 56
+
+Run this and read the result:
+
+```
+npm run build --part=56
+const total = items.map(i => i.size);
+```
+
+# Step 57
+
+Run this and read the result:
+
+```
+npm run build --part=57
+const total = items.map(i => i.size);
+```
+
+# Step 58
+
+Run this and read the result:
+
+```
+npm run build --part=58
+const total = items.map(i => i.size);
+```
+
+# Step 59
+
+Run this and read the result:
+
+```
+npm run build --part=59
+const total = items.map(i => i.size);
+```
+
+# Step 60
+
+Run this and read the result:
+
+```
+npm run build --part=60
+const total = items.map(i => i.size);
+```
+
+# Step 61
+
+Run this and read the result:
+
+```
+npm run build --part=61
+const total = items.map(i => i.size);
+```
+
+# Step 62
+
+Run this and read the result:
+
+```
+npm run build --part=62
+const total = items.map(i => i.size);
+```
+
+# Step 63
+
+Run this and read the result:
+
+```
+npm run build --part=63
+const total = items.map(i => i.size);
+```
+
+# Step 64
+
+Run this and read the result:
+
+```
+npm run build --part=64
+const total = items.map(i => i.size);
+```
+
+# Step 65
+
+Run this and read the result:
+
+```
+npm run build --part=65
+const total = items.map(i => i.size);
+```
+
+# Step 66
+
+Run this and read the result:
+
+```
+npm run build --part=66
+const total = items.map(i => i.size);
+```
+
+# Step 67
+
+Run this and read the result:
+
+```
+npm run build --part=67
+const total = items.map(i => i.size);
+```
+
+# Step 68
+
+Run this and read the result:
+
+```
+npm run build --part=68
+const total = items.map(i => i.size);
+```
+
+# Step 69
+
+Run this and read the result:
+
+```
+npm run build --part=69
+const total = items.map(i => i.size);
+```
+
+# Step 70
+
+Run this and read the result:
+
+```
+npm run build --part=70
+const total = items.map(i => i.size);
+```
+
+# Step 71
+
+Run this and read the result:
+
+```
+npm run build --part=71
+const total = items.map(i => i.size);
+```
+
+# Step 72
+
+Run this and read the result:
+
+```
+npm run build --part=72
+const total = items.map(i => i.size);
+```
+
+# Step 73
+
+Run this and read the result:
+
+```
+npm run build --part=73
+const total = items.map(i => i.size);
+```
+
+# Step 74
+
+Run this and read the result:
+
+```
+npm run build --part=74
+const total = items.map(i => i.size);
+```
+
+That is the last step.⟧
+
+I tried all of these and the third one is wierd. It doesnt print anything, and I beleive the build never starts.
+
+```
+npm run bild
+```
+
+That is waht I ran. ⟦pick Please⟧tell me what to change.
+=== EXPECT
+# Step 0
+
+Run this and read the result:
+
+```
+npm run build --part=0
+const total = items.map(i => i.size);
+```
+
+# Step 1
+
+Run this and read the result:
+
+```
+npm run build --part=1
+const total = items.map(i => i.size);
+```
+
+# Step 2
+
+Run this and read the result:
+
+```
+npm run build --part=2
+const total = items.map(i => i.size);
+```
+
+# Step 3
+
+Run this and read the result:
+
+```
+npm run build --part=3
+const total = items.map(i => i.size);
+```
+
+# Step 4
+
+Run this and read the result:
+
+```
+npm run build --part=4
+const total = items.map(i => i.size);
+```
+
+# Step 5
+
+Run this and read the result:
+
+```
+npm run build --part=5
+const total = items.map(i => i.size);
+```
+
+# Step 6
+
+Run this and read the result:
+
+```
+npm run build --part=6
+const total = items.map(i => i.size);
+```
+
+# Step 7
+
+Run this and read the result:
+
+```
+npm run build --part=7
+const total = items.map(i => i.size);
+```
+
+# Step 8
+
+Run this and read the result:
+
+```
+npm run build --part=8
+const total = items.map(i => i.size);
+```
+
+# Step 9
+
+Run this and read the result:
+
+```
+npm run build --part=9
+const total = items.map(i => i.size);
+```
+
+# Step 10
+
+Run this and read the result:
+
+```
+npm run build --part=10
+const total = items.map(i => i.size);
+```
+
+# Step 11
+
+Run this and read the result:
+
+```
+npm run build --part=11
+const total = items.map(i => i.size);
+```
+
+# Step 12
+
+Run this and read the result:
+
+```
+npm run build --part=12
+const total = items.map(i => i.size);
+```
+
+# Step 13
+
+Run this and read the result:
+
+```
+npm run build --part=13
+const total = items.map(i => i.size);
+```
+
+# Step 14
+
+Run this and read the result:
+
+```
+npm run build --part=14
+const total = items.map(i => i.size);
+```
+
+# Step 15
+
+Run this and read the result:
+
+```
+npm run build --part=15
+const total = items.map(i => i.size);
+```
+
+# Step 16
+
+Run this and read the result:
+
+```
+npm run build --part=16
+const total = items.map(i => i.size);
+```
+
+# Step 17
+
+Run this and read the result:
+
+```
+npm run build --part=17
+const total = items.map(i => i.size);
+```
+
+# Step 18
+
+Run this and read the result:
+
+```
+npm run build --part=18
+const total = items.map(i => i.size);
+```
+
+# Step 19
+
+Run this and read the result:
+
+```
+npm run build --part=19
+const total = items.map(i => i.size);
+```
+
+# Step 20
+
+Run this and read the result:
+
+```
+npm run build --part=20
+const total = items.map(i => i.size);
+```
+
+# Step 21
+
+Run this and read the result:
+
+```
+npm run build --part=21
+const total = items.map(i => i.size);
+```
+
+# Step 22
+
+Run this and read the result:
+
+```
+npm run build --part=22
+const total = items.map(i => i.size);
+```
+
+# Step 23
+
+Run this and read the result:
+
+```
+npm run build --part=23
+const total = items.map(i => i.size);
+```
+
+# Step 24
+
+Run this and read the result:
+
+```
+npm run build --part=24
+const total = items.map(i => i.size);
+```
+
+# Step 25
+
+Run this and read the result:
+
+```
+npm run build --part=25
+const total = items.map(i => i.size);
+```
+
+# Step 26
+
+Run this and read the result:
+
+```
+npm run build --part=26
+const total = items.map(i => i.size);
+```
+
+# Step 27
+
+Run this and read the result:
+
+```
+npm run build --part=27
+const total = items.map(i => i.size);
+```
+
+# Step 28
+
+Run this and read the result:
+
+```
+npm run build --part=28
+const total = items.map(i => i.size);
+```
+
+# Step 29
+
+Run this and read the result:
+
+```
+npm run build --part=29
+const total = items.map(i => i.size);
+```
+
+# Step 30
+
+Run this and read the result:
+
+```
+npm run build --part=30
+const total = items.map(i => i.size);
+```
+
+# Step 31
+
+Run this and read the result:
+
+```
+npm run build --part=31
+const total = items.map(i => i.size);
+```
+
+# Step 32
+
+Run this and read the result:
+
+```
+npm run build --part=32
+const total = items.map(i => i.size);
+```
+
+# Step 33
+
+Run this and read the result:
+
+```
+npm run build --part=33
+const total = items.map(i => i.size);
+```
+
+# Step 34
+
+Run this and read the result:
+
+```
+npm run build --part=34
+const total = items.map(i => i.size);
+```
+
+# Step 35
+
+Run this and read the result:
+
+```
+npm run build --part=35
+const total = items.map(i => i.size);
+```
+
+# Step 36
+
+Run this and read the result:
+
+```
+npm run build --part=36
+const total = items.map(i => i.size);
+```
+
+# Step 37
+
+Run this and read the result:
+
+```
+npm run build --part=37
+const total = items.map(i => i.size);
+```
+
+# Step 38
+
+Run this and read the result:
+
+```
+npm run build --part=38
+const total = items.map(i => i.size);
+```
+
+# Step 39
+
+Run this and read the result:
+
+```
+npm run build --part=39
+const total = items.map(i => i.size);
+```
+
+# Step 40
+
+Run this and read the result:
+
+```
+npm run build --part=40
+const total = items.map(i => i.size);
+```
+
+# Step 41
+
+Run this and read the result:
+
+```
+npm run build --part=41
+const total = items.map(i => i.size);
+```
+
+# Step 42
+
+Run this and read the result:
+
+```
+npm run build --part=42
+const total = items.map(i => i.size);
+```
+
+# Step 43
+
+Run this and read the result:
+
+```
+npm run build --part=43
+const total = items.map(i => i.size);
+```
+
+# Step 44
+
+Run this and read the result:
+
+```
+npm run build --part=44
+const total = items.map(i => i.size);
+```
+
+# Step 45
+
+Run this and read the result:
+
+```
+npm run build --part=45
+const total = items.map(i => i.size);
+```
+
+# Step 46
+
+Run this and read the result:
+
+```
+npm run build --part=46
+const total = items.map(i => i.size);
+```
+
+# Step 47
+
+Run this and read the result:
+
+```
+npm run build --part=47
+const total = items.map(i => i.size);
+```
+
+# Step 48
+
+Run this and read the result:
+
+```
+npm run build --part=48
+const total = items.map(i => i.size);
+```
+
+# Step 49
+
+Run this and read the result:
+
+```
+npm run build --part=49
+const total = items.map(i => i.size);
+```
+
+# Step 50
+
+Run this and read the result:
+
+```
+npm run build --part=50
+const total = items.map(i => i.size);
+```
+
+# Step 51
+
+Run this and read the result:
+
+```
+npm run build --part=51
+const total = items.map(i => i.size);
+```
+
+# Step 52
+
+Run this and read the result:
+
+```
+npm run build --part=52
+const total = items.map(i => i.size);
+```
+
+# Step 53
+
+Run this and read the result:
+
+```
+npm run build --part=53
+const total = items.map(i => i.size);
+```
+
+# Step 54
+
+Run this and read the result:
+
+```
+npm run build --part=54
+const total = items.map(i => i.size);
+```
+
+# Step 55
+
+Run this and read the result:
+
+```
+npm run build --part=55
+const total = items.map(i => i.size);
+```
+
+# Step 56
+
+Run this and read the result:
+
+```
+npm run build --part=56
+const total = items.map(i => i.size);
+```
+
+# Step 57
+
+Run this and read the result:
+
+```
+npm run build --part=57
+const total = items.map(i => i.size);
+```
+
+# Step 58
+
+Run this and read the result:
+
+```
+npm run build --part=58
+const total = items.map(i => i.size);
+```
+
+# Step 59
+
+Run this and read the result:
+
+```
+npm run build --part=59
+const total = items.map(i => i.size);
+```
+
+# Step 60
+
+Run this and read the result:
+
+```
+npm run build --part=60
+const total = items.map(i => i.size);
+```
+
+# Step 61
+
+Run this and read the result:
+
+```
+npm run build --part=61
+const total = items.map(i => i.size);
+```
+
+# Step 62
+
+Run this and read the result:
+
+```
+npm run build --part=62
+const total = items.map(i => i.size);
+```
+
+# Step 63
+
+Run this and read the result:
+
+```
+npm run build --part=63
+const total = items.map(i => i.size);
+```
+
+# Step 64
+
+Run this and read the result:
+
+```
+npm run build --part=64
+const total = items.map(i => i.size);
+```
+
+# Step 65
+
+Run this and read the result:
+
+```
+npm run build --part=65
+const total = items.map(i => i.size);
+```
+
+# Step 66
+
+Run this and read the result:
+
+```
+npm run build --part=66
+const total = items.map(i => i.size);
+```
+
+# Step 67
+
+Run this and read the result:
+
+```
+npm run build --part=67
+const total = items.map(i => i.size);
+```
+
+# Step 68
+
+Run this and read the result:
+
+```
+npm run build --part=68
+const total = items.map(i => i.size);
+```
+
+# Step 69
+
+Run this and read the result:
+
+```
+npm run build --part=69
+const total = items.map(i => i.size);
+```
+
+# Step 70
+
+Run this and read the result:
+
+```
+npm run build --part=70
+const total = items.map(i => i.size);
+```
+
+# Step 71
+
+Run this and read the result:
+
+```
+npm run build --part=71
+const total = items.map(i => i.size);
+```
+
+# Step 72
+
+Run this and read the result:
+
+```
+npm run build --part=72
+const total = items.map(i => i.size);
+```
+
+# Step 73
+
+Run this and read the result:
+
+```
+npm run build --part=73
+const total = items.map(i => i.size);
+```
+
+# Step 74
+
+Run this and read the result:
+
+```
+npm run build --part=74
+const total = items.map(i => i.size);
+```
+
+That is the last step.
+
+I tried all of these and the third one is weird. It doesn't print anything, and I believe the build never starts.
+
+```
+npm run bild
+```
+
+That is what I ran. Please tell me what to change.

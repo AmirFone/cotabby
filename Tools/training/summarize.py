@@ -17,6 +17,18 @@ def share(part, whole):
     return f"{part} of {whole} ({100 * part / whole:.1f}%)" if whole else "none recorded"
 
 
+def print_problems(examples):
+    """The writer's own notes, whole: each is a thing to make happen again and fix."""
+    for example in examples:
+        note = example["problem"]
+        moment, recent = note["moment"], note["moment"]["recent"]
+        print(f"PROBLEM {example.get('day')} {note['kind']} in {moment.get('app')} (version {note.get('version')})")
+        print(f"  said:   {note['text']}")
+        print(f"  showed: {', '.join(moment['shown']) or 'nothing: ' + moment['status']}")
+        print(f"  text:   {moment.get('textLength')} characters above, ends {(moment.get('before') or '')[-80:]!r}")
+        print(f"  last 30 s: {recent}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("export")
@@ -25,6 +37,7 @@ def main():
 
     with open(arguments.export, encoding="utf-8") as file:
         examples = [json.loads(line) for line in file if line.strip()]
+    print_problems([example for example in examples if example.get("scope") == "problem"])
     sentences = [example for example in examples if example.get("scope") == "sentence"]
     steps = [step for example in examples for step in example.get("steps") or []]
     print(f"{len(sentences)} sentences, {len(examples) - len(sentences)} events without a sentence, {len(steps)} steps")

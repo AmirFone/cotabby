@@ -39,6 +39,13 @@ struct CotabbyApp: App {
                     // (Cotabby + macOS + hardware) and the user only has to write the actual report.
                     let url = DeviceInfo.snapshot().appending(to: baseURL)
                     NSWorkspace.shared.open(url)
+                },
+                onGiveFeedback: {
+                    // Once the popover has gone and the writer's own app has the focus again.
+                    let point = NSEvent.mouseLocation
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        appDelegate.problemNotes.open(near: point)
+                    }
                 }
             )
         } label: {

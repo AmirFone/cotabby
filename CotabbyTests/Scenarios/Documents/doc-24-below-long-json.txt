@@ -1,0 +1,890 @@
+## A question typed below a long pasted JSON, past the text Cotabby keeps.
+Here is the answer I got back.
+⟦paste [
+  {
+    "id": 0,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 1,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 2,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 3,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 4,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 5,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 6,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 7,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 8,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 9,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 10,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 11,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 12,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 13,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 14,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 15,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 16,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 17,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 18,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 19,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 20,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 21,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 22,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 23,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 24,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 25,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 26,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 27,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 28,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 29,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 30,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 31,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 32,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 33,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 34,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 35,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 36,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 37,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 38,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 39,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 40,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 41,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 42,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 43,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 44,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 45,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 46,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 47,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 48,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 49,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 50,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 51,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 52,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 53,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 54,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 55,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 56,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 57,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 58,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 59,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 60,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 61,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 62,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 63,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 64,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 65,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 66,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 67,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 68,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 69,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 70,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 71,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 72,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  { "id": 999 }
+]⟧
+
+Can you look at this and tell me why the last one is diffrent? I dont think it should be there, becuase we only asked for the active ones. ⟦pick Maybe⟧it is an old record that nobody removed, so we should ⟦pick definitely⟧check the frist one.
+=== EXPECT
+Here is the answer I got back.
+[
+  {
+    "id": 0,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 1,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 2,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 3,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 4,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 5,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 6,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 7,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 8,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 9,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 10,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 11,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 12,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 13,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 14,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 15,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 16,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 17,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 18,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 19,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 20,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 21,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 22,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 23,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 24,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 25,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 26,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 27,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 28,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 29,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 30,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 31,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 32,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 33,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 34,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 35,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 36,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 37,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 38,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 39,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 40,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 41,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 42,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 43,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 44,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 45,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 46,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 47,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 48,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 49,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 50,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 51,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 52,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 53,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 54,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 55,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 56,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 57,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 58,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 59,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 60,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 61,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 62,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 63,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 64,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 65,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 66,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 67,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 68,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 69,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 70,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 71,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  {
+    "id": 72,
+    "state": "active",
+    "owner": { "name": "sample", "role": "editor" },
+    "tags": ["one", "two"]
+  },
+  { "id": 999 }
+]
+
+Can you look at this and tell me why the last one is different? I don't think it should be there, because we only asked for the active ones. Maybe it is an old record that nobody removed, so we should definitely check the first one.

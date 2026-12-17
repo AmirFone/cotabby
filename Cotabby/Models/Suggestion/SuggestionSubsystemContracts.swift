@@ -453,6 +453,11 @@ protocol SentenceFixPresenting: AnyObject {
     var isShowingFix: Bool { get }
     /// Called on every prediction cycle with the live text before the caret.
     func noteTypedText(_ precedingText: String, caretRect: CGRect, focusChangeSequence: UInt64)
+    /// A finished word was offered these fixes. If the writer types past the offer, it is asked once
+    /// more when they pause (`PassedOffers`).
+    func noteOffer(typed: String, options: [String], textBefore: String)
+    /// The writer waved the offer for this word away.
+    func noteOfferDismissed(typed: String)
 }
 
 /// The emoji picker's slice of its floating panel: present/move/hide the match list. Behind a

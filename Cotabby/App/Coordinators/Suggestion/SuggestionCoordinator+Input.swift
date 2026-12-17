@@ -189,6 +189,10 @@ extension SuggestionCoordinator {
     /// be fixed and skip a redraw that would only delay the fix. The observer tap is listen-only, so
     /// the key itself is not held up by this.
     private func prepareSpellingAtKeystroke(for event: CapturedInputEvent) {
+        // A word waved away is behind the writer after Return. When Return sent the message, the
+        // first word of the next one stands in the same place, after nothing, and the same slip got
+        // no help there. Not left to a read: a slow app never shows the box empty in between.
+        if Self.returnKeyCodes.contains(event.keyCode) { dismissedTypo = nil }
         isSpellingPendingForLastKey = false
         pendingKeystrokeUptimeNanoseconds = nil
         fieldAlreadyShowsLastKey = false
@@ -232,6 +236,8 @@ extension SuggestionCoordinator {
         guard let fromKeys, case .applyCorrection? = decision else { return }
         routeFixFromKeys(FixFromKeys(text: fromKeys, field: baseline.focusChangeSequence), after: event, in: baseline)
     }
+
+    private static let returnKeyCodes: Set<CGKeyCode> = [36, 76]
 
     /// Chooses how an automatic fix that is already decided at the keypress gets typed.
     ///

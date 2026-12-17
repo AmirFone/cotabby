@@ -27,6 +27,9 @@ nonisolated struct SelfCorrectionDetector {
     /// becoming a real, similar word) rather than a change of mind.
     mutating func observe(_ text: String, isPlausible: (_ typed: String, _ corrected: String) -> Bool) -> Correction? {
         var result: Correction?
+        if let textBefore = finished?.textBefore, let moved = CaretWindowStart.realigned(textBefore, to: text) {
+            finished?.textBefore = moved
+        }
         if let watched = finished {
             // Deleting back past the start of the watched word (the space before it too) is still
             // the writer going back over it. This used to end the watch, so a word retyped from one

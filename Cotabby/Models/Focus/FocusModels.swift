@@ -219,6 +219,11 @@ nonisolated struct FocusedInputSnapshot: Equatable {
     /// default keeps existing call sites compiling unchanged.
     let textIsWhole: Bool
 
+    /// True when the field holds text before `precedingText` that was not read (`CaretWindowStart`).
+    /// The length does not say: a whole text can be as long as a cut one. Asked by whoever has to
+    /// know what the text began in, such as a code block opened further up.
+    let textBeginsMidField: Bool
+
     /// Explicit initializer keeps `focusChangeSequence` immutable while preserving the old
     /// memberwise-call ergonomics for tests that do not care about focus identity.
     ///
@@ -249,7 +254,8 @@ nonisolated struct FocusedInputSnapshot: Equatable {
         resolvedFieldStyle: ResolvedFieldStyle? = nil,
         windowTitle: String? = nil,
         fieldPlaceholder: String? = nil,
-        textIsWhole: Bool = true
+        textIsWhole: Bool = true,
+        textBeginsMidField: Bool = false
     ) {
         self.applicationName = applicationName
         self.bundleIdentifier = bundleIdentifier
@@ -275,6 +281,7 @@ nonisolated struct FocusedInputSnapshot: Equatable {
         self.windowTitle = windowTitle
         self.fieldPlaceholder = fieldPlaceholder
         self.textIsWhole = textIsWhole
+        self.textBeginsMidField = textBeginsMidField
     }
 
     var identity: FocusedInputIdentity {

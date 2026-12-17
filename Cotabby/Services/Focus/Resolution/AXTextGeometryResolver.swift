@@ -261,6 +261,21 @@ struct AXTextGeometryResolver {
             return nil
         }
 
+        // The walk is bounded, so in a long text it reaches only the pieces it meets first. Below
+        // a long paste those were the paste's first lines, and the strip was drawn up there. So with
+        // the caret near the end it begins there, and stops once it has the text after the caret
+        // and a few lines before it: pieces from further up can only be matched to the wrong place
+        // (a short line that stands in the paste too), and each one read is a question to the app.
+        //
+        // The text here may be a window around the caret. One that is full after the caret says
+        // nothing about where the field ends, so only a short rest counts as near the end.
+        let unitsAfterCaret = parentTextLength - parentSelection.location
+        // A text the walk can cover is read from its start as ever: its first line is also where the
+        // field's padding is measured.
+        let isNearerTheEnd = parentSelection.location > Self.unitsTheWalkCovers
+            && unitsAfterCaret < min(parentSelection.location, MarkerSelectionSynthesizer.defaultWindow)
+        let unitsFromTheEnd = isNearerTheEnd ? unitsAfterCaret + Self.unitsWalkedBeforeTheCaret : nil
+
         // With a throttle, the expensive node walk is reused within the window while the
         // caret-placement math below still reruns against the live text and selection, so the
         // caret keeps tracking keystrokes inside slightly stale run frames. Deep-walk leaf calls
@@ -271,10 +286,10 @@ struct AXTextGeometryResolver {
                 focusChangeSequence: focusChangeSequence,
                 interval: Self.staticRunWalkThrottleInterval
             ) {
-                collectStaticTextRuns(from: element)
+                collectStaticTextRuns(from: element, unitsFromTheEnd: unitsFromTheEnd)
             }
         } else {
-            textRuns = collectStaticTextRuns(from: element)
+            textRuns = collectStaticTextRuns(from: element, unitsFromTheEnd: unitsFromTheEnd)
         }
 
         guard !textRuns.isEmpty else { return nil }
@@ -285,7 +300,8 @@ struct AXTextGeometryResolver {
         guard let placement = Self.caretRunPlacement(
             runTexts: textRuns.map(\.text),
             parentText: parentText,
-            caretOffset: parentSelection.location
+            caretOffset: parentSelection.location,
+            runsEndWithTheText: isNearerTheEnd
         ) else {
             return nil
         }
@@ -323,7 +339,8 @@ struct AXTextGeometryResolver {
             AXHelper.cocoaRect(fromAccessibilityRect: $0.frame)
         }
         let contentEdges: ObservedContentEdges?
-        if let leftX = cocoaRunFrames.map(\.minX).min(),
+        // Without the first lines their top is not the top of the text.
+        if !isNearerTheEnd, let leftX = cocoaRunFrames.map(\.minX).min(),
             let topY = cocoaRunFrames.map(\.maxY).max() {
             contentEdges = ObservedContentEdges(leftX: leftX, topY: topY)
         } else {
@@ -499,11 +516,18 @@ struct AXTextGeometryResolver {
     /// trailing-edge snap and lets the next fresh walk correct it.
     private static let maximumExtrapolatedGapCharacters = 64
 
+    /// How much text before the caret the walk from the end gathers: enough lines to tell a repeated
+    /// one apart, few enough to keep a read of a long chat box quick.
+    private static let unitsWalkedBeforeTheCaret = 400
+    /// A text this long is taken to be covered by the walk's 300 nodes, at a line and a group each.
+    private static let unitsTheWalkCovers = 2_000
+
     /// Internal (not private) so the mapping math is unit-testable without live AX elements.
     static func caretRunPlacement(
         runTexts: [String],
         parentText: String,
-        caretOffset: Int
+        caretOffset: Int,
+        runsEndWithTheText: Bool = false
     ) -> CaretRunPlacement? {
         guard !runTexts.isEmpty else {
             return nil
@@ -514,7 +538,10 @@ struct AXTextGeometryResolver {
 
         let anchored = anchoredRunRanges(normalizedRuns: normalizedRuns, parent: parent)
         guard !anchored.isEmpty else {
-            return legacyCumulativePlacement(runTexts: runTexts, caretOffset: caret)
+            guard runsEndWithTheText else { return legacyCumulativePlacement(runTexts: runTexts, caretOffset: caret) }
+            // Only the last pieces were read, so their lengths are counted back from the end.
+            let units = runTexts.reduce(0) { $0 + $1.utf16.count }
+            return legacyCumulativePlacement(runTexts: runTexts, caretOffset: max(0, units - (parent.length - caret)))
         }
         let mode: CaretRunMappingMode = anchored.count == runTexts.count
             ? .aligned
@@ -703,21 +730,32 @@ struct AXTextGeometryResolver {
     /// anonymous containers, etc.). Walking only one child level misses those runs and forces
     /// Branch 3 (`AXFrame`) fallback. We scan descendants in pre-order so cumulative text length
     /// still tracks visual reading order in most editor trees.
+    ///
+    /// The walk stops after `maxNodes`. With `unitsFromTheEnd` it begins at the last child and stops
+    /// as soon as the runs hold that many units; they come back in reading order either way.
     private func collectStaticTextRuns(
-        from root: AXUIElement
+        from root: AXUIElement,
+        unitsFromTheEnd: Int?
     ) -> [StaticTextRunWalkThrottle.TextRun] {
+        let startingAtTheEnd = unitsFromTheEnd != nil
+        var unitsToGo = unitsFromTheEnd ?? Int.max
         let maxDepth = 8
         let maxNodes = 300
         var visitedNodes = 0
-        var seen = Set<String>()
+        var seen = Set<AXHelper.ElementKey>()
         var runs: [StaticTextRunWalkThrottle.TextRun] = []
 
+        func children(of element: AXUIElement) -> [AXUIElement] {
+            let children = AXHelper.childElements(of: element)
+            return startingAtTheEnd ? children.reversed() : children
+        }
+
         func walk(_ element: AXUIElement, depth: Int) {
-            guard depth <= maxDepth, visitedNodes < maxNodes else {
+            guard depth <= maxDepth, visitedNodes < maxNodes, unitsToGo > 0 else {
                 return
             }
 
-            let identity = AXHelper.elementIdentity(for: element)
+            let identity = AXHelper.ElementKey(element: element)
             guard seen.insert(identity).inserted else {
                 return
             }
@@ -755,6 +793,7 @@ struct AXTextGeometryResolver {
                         on: element
                     )
                 }
+                unitsToGo -= text.utf16.count
                 runs.append(
                     StaticTextRunWalkThrottle.TextRun(
                         text: text,
@@ -769,16 +808,16 @@ struct AXTextGeometryResolver {
                 return
             }
 
-            for child in AXHelper.childElements(of: element) {
+            for child in children(of: element) {
                 walk(child, depth: depth + 1)
             }
         }
 
-        for child in AXHelper.childElements(of: root) {
+        for child in children(of: root) {
             walk(child, depth: 1)
         }
 
-        return runs
+        return startingAtTheEnd ? runs.reversed() : runs
     }
 
     /// Confirms a BoundsForRange result actually belongs to the focused field's neighborhood.

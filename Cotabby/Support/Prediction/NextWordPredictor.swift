@@ -712,7 +712,7 @@ nonisolated enum NextWordPredictor {
             raw.unicodeScalars.contains { $0.properties.isAlphabetic && $0.value > 0x24F }
         }
         if inAnotherScript.count >= 2 { return true }
-        let foreign = recent.filter { raw in
+        func isForeign(_ raw: Substring) -> Bool {
             let word = raw.trimmingCharacters(in: .punctuationCharacters.union(.symbols))
             guard let first = word.first, word.contains(where: \.isLetter) else { return false }
             if word.unicodeScalars.contains(where: { $0.properties.isAlphabetic && $0.value > 0x24F }) { return true }
@@ -735,8 +735,18 @@ nonisolated enum NextWordPredictor {
                 return model.contains(part) || isKnownWord(part) || KnownMisspellings.fix(for: part) != nil
             }
         }
-        return foreign.count >= 3
+        let foreign = recent.filter(isForeign).count
+        guard foreign == 3 else { return foreign > 3 }
+        // Three is also what a sentence about tools holds (`move the kubectl and terraform configs to
+        // ansible`), and the strip went quiet in just the sentences with the most in them. The words
+        // before settle it: a writer who has been writing English still is. The fourth unknown word
+        // in five decides it all the same, so a real change of language costs one word more.
+        let earlier = lastWords(of: finished, count: 5 + wordsThatShowTheLanguage).dropLast(5)
+        return earlier.count < wordsThatShowTheLanguage || earlier.filter(isForeign).count * 4 > earlier.count
     }
+
+    /// How many words before the last five `isOtherLanguage` looks at when those are not clear.
+    private static let wordsThatShowTheLanguage = 8
 
     /// How likely `word` is to come next after `textBefore` (which should end at a word boundary),
     /// by the same backoff as `predict`, from the bundled table only. 0 when the table never saw it

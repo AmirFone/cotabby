@@ -562,6 +562,9 @@ extension SuggestionCoordinator {
             return
         }
         dismissedTypo = DismissedTypo(precedingText: context.precedingText)
+        if let word = CurrentWordExtractor.extractTrailingWord(from: context.precedingText)?.result.word {
+            sentenceFixPresenter?.noteOfferDismissed(typed: word)
+        }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.focusModel.snapshot.context?.focusChangeSequence == context.focusChangeSequence else { return }
             self.noteTextForWordStrip(context)
@@ -619,6 +622,7 @@ extension SuggestionCoordinator {
         let decision = inputs.decide(settings: typoGateSettings(before: precedingText))
         isSpellingPendingForLastKey = decision != .proceed && !holdsBack(decision, precedingText: precedingText)
         preparedTypoGate = PreparedTypoGate(precedingText: precedingText, textAfter: textAfter, inputs: inputs)
+        rememberOffer(decision, precedingText: precedingText)
         traceTyping("prepared")
         return decision
     }
@@ -886,6 +890,27 @@ extension SuggestionCoordinator {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.midWordBarHoldSeconds, execute: held)
     }
 
+    /// Keeps an offer for a finished word in case the writer types past it (`PassedOffers`). Noted at
+    /// the key and again when the bar is drawn: in an app that is slow to show keys the bar for a
+    /// word is often never drawn, the next letter being there already when the word is first read.
+    private func rememberOffer(_ decision: TypoGateDecision, precedingText: String) {
+        guard let sentenceFixPresenter, !TypoGate.isMidWord(precedingText) else { return }
+        let typed: String, options: [String]
+        switch decision {
+        case let .offerCorrection(word, correctedWord):
+            (typed, options) = (word, [correctedWord])
+        case let .offerRankedCorrection(word, candidates), let .offerChoices(word, candidates):
+            (typed, options) = (word, candidates.map(\.term).filter { $0 != word })
+        // A real word that looks wrong here is a guess about meaning, not a slip: asked once, by the bar.
+        case .offerRealWordFix, .applyCorrection, .proceed, .suppress:
+            return
+        }
+        sentenceFixPresenter.noteOffer(
+            typed: typed, options: Array(options.prefix(2)),
+            textBefore: CurrentWordExtractor.textBeforeTrailingWord(in: precedingText) ?? ""
+        )
+    }
+
     /// The word a decision would put first in the spelling bar, when it offers one.
     private static func firstFix(in decision: TypoGateDecision) -> String? {
         switch decision {
@@ -909,6 +934,7 @@ extension SuggestionCoordinator {
     ) -> Bool {
         // The spelling bar or a suppressed typo owns this word; predictions wait.
         wordPredictionPresenter?.hidePredictions(because: "the spelling bar or a held slip has this word")
+        rememberOffer(decision, precedingText: rawContext.precedingText)
         reportDecision(decision, inputs: inputs, precedingText: rawContext.precedingText)
 
         switch decision {
@@ -1065,7 +1091,8 @@ extension SuggestionCoordinator {
     /// Feeds the word strip unless another Cotabby card owns the caret; two panels would stack.
     /// True when `text` is `earlier` with its end deleted and stops right after a finished word.
     static func isDeletedBackToAFinishedWord(_ text: String, from earlier: String) -> Bool {
-        guard text.count < earlier.count, earlier.hasPrefix(text), let last = text.last else { return false }
+        guard let earlier = CaretWindowStart.realigned(earlier, to: text), text.count < earlier.count, earlier.hasPrefix(text),
+              let last = text.last else { return false }
         return last.isWhitespace || last.isPunctuation
     }
 
@@ -1165,6 +1192,7 @@ extension SuggestionCoordinator {
             memory: personalCorrectionMemory,
             bigrams: bigramContextModel,
             refiner: wordIntentRefiner,
+            textBeginsMidField: focusModel.snapshot.context?.textBeginsMidField ?? false,
             personalPairCount: personalPhraseModel.map { phrases in
                 { phrases.pairCount(first: $0, second: $1) }
             },
@@ -1314,6 +1342,11 @@ extension SuggestionCoordinator {
         return spellChecker.bestCorrection(for: word) == nil
             ? .uncorrectableTypo
             : .correctableTypo
+    }
+
+    /// Whether a word offered a fix a moment ago still needs one: not since kept or put on the list.
+    func isStillASlip(_ word: String) -> Bool {
+        completionSpellingAssessment(for: word) != .known
     }
 
     /// Replaces a completed typo after Space without creating a visible correction session.

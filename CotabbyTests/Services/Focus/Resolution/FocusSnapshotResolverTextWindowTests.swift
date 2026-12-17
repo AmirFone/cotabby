@@ -6,8 +6,9 @@ import XCTest
 /// around the caret, without a live field: each read is a `CFString` built by hand, the shape
 /// Accessibility hands the resolver.
 ///
-/// Two promises are pinned. The cut is the same, unit for unit, as the one the resolver made when
-/// it sliced through `NSString` (kept below as `legacyWindow`, the oracle). And the strings it
+/// Three promises are pinned. The cut is the same, unit for unit, as the one the resolver made when
+/// it sliced through `NSString` (kept below as `legacyWindow`, the oracle). Its beginning stays put
+/// while the writer types on (`CaretWindowStart`). And the strings it
 /// returns are native Swift strings, not wrappers over the CF object: on a wrapper every
 /// `Character` operation downstream runs many times slower (see `nativeSlice`).
 final class FocusSnapshotResolverTextWindowTests: XCTestCase {
@@ -49,7 +50,7 @@ final class FocusSnapshotResolverTextWindowTests: XCTestCase {
         }
         let safeLocation = min(max(selection.location, 0), nsText.length)
         let safeEnd = min(max(selection.location + selection.length, safeLocation), nsText.length)
-        let beforeStart = max(0, safeLocation - window)
+        let beforeStart = CaretWindowStart.offset(caret: safeLocation, limit: window)
         let afterEnd = min(nsText.length, safeEnd + window)
         let composed = nsText.rangeOfComposedCharacterSequences(
             for: NSRange(location: beforeStart, length: afterEnd - beforeStart)
@@ -99,16 +100,31 @@ final class FocusSnapshotResolverTextWindowTests: XCTestCase {
     }
 
     func test_caretTextWindow_widensAWindowEdgeThatFallsInsideAnEmoji() {
-        // #given a caret whose window would start on the second half of the emoji
-        let (text, emojiAt) = Self.utf16Read()
-        let selection = NSRange(location: emojiAt + 1 + Self.window, length: 0)
+        // #given an emoji whose second half is where the window of a caret further on starts
+        let start = CaretWindowStart.step
+        let text = String(repeating: "a", count: start - 1) + Self.emoji + String(repeating: "b", count: Self.window)
+        let caret = NSRange(location: start + Self.window, length: 0)
 
         // #when
-        let cut = FocusSnapshotResolver.caretTextWindow(text: text, selection: selection)
+        let cut = FocusSnapshotResolver.caretTextWindow(text: text, selection: caret)
 
-        // #then the whole emoji is kept, one unit past the nominal window
+        // #then the whole emoji is kept, one unit past the window
         XCTAssertTrue(cut.precedingText.hasPrefix(Self.emoji))
         XCTAssertEqual(cut.precedingText.utf16.count, Self.window + 1)
+    }
+
+    func test_caretTextWindow_keepsItsBeginningWhileTheWriterTypesOn() {
+        // #given a text longer than the window, its every word different
+        let text = (0..<4_000).map { "word\($0)" }.joined(separator: " ")
+        let carets = (Self.window + 1)..<(Self.window + 3 * CaretWindowStart.step)
+
+        // #when it is cut for each caret in turn
+        let cuts = carets.map { FocusSnapshotResolver.caretTextWindow(text: text, selection: NSRange(location: $0, length: 0)).precedingText }
+
+        // #then each cut is the one before and a letter, but for one move of the beginning per step
+        let moves = zip(cuts, cuts.dropFirst()).filter { !$1.hasPrefix($0) }.count
+        XCTAssertEqual(moves, 2)
+        XCTAssertTrue(cuts.allSatisfy { (Self.window..<Self.window + CaretWindowStart.step).contains($0.utf16.count) })
     }
 
     func test_caretTextWindow_readsHalfAnEmojiAsOneReplacementCharacter() {

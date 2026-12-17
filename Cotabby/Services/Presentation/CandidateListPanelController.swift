@@ -14,6 +14,10 @@ final class CandidateListPanelController: CandidateListPanelPresenting {
     /// A choice from a strip word's right-click menu (`WordStripMenuChoice`). Set by the app's
     /// composition root on the strip's panel only, so the other lists keep no menu.
     var onWordMenu: ((String, WordStripMenuChoice) -> Void)?
+    /// "Give Feedback…" from the strip's or the bar's right-click menu, with the words on screen.
+    var onFeedback: (([String]) -> Void)?
+    /// The words on screen now, empty with nothing up.
+    var wordsOnScreen: [String] { isVisible ? model.wordsOnScreen : [] }
 
     /// Long enough to read "teh → the", short enough to be gone before the next word is typed.
     private static let flashDurationSeconds: TimeInterval = 1.1
@@ -58,7 +62,8 @@ final class CandidateListPanelController: CandidateListPanelPresenting {
         let view = CandidateListHostingView(rootView: CandidateListView(
             model: model,
             onSelect: { [weak self] index in self?.onSelectIndex?(index) },
-            onWordMenu: { [weak self] word, choice in self?.onWordMenu?(word, choice) }
+            onWordMenu: { [weak self] word, choice in self?.onWordMenu?(word, choice) },
+            onFeedback: { [weak self] words in self?.onFeedback?(words) }
         ))
         // By default a hosting view also keeps its window's minimum and maximum size in step with
         // the content, resizing the window itself on every content change. `flushPlacement` already

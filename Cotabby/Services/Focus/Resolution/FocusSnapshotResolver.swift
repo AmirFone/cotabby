@@ -336,7 +336,8 @@ struct FocusSnapshotResolver {
             resolvedFieldStyle: resolvedFieldStyle,
             windowTitle: capturedSurface.windowTitle,
             fieldPlaceholder: capturedSurface.fieldPlaceholder,
-            textIsWhole: resolvedCandidate.unansweredAfterText == unansweredAtStart
+            textIsWhole: resolvedCandidate.unansweredAfterText == unansweredAtStart,
+            textBeginsMidField: resolvedCandidate.textBeginsMidField || textWindow.beginsMidField
         )
 
         if resolvedCandidate.isSecure {
@@ -415,7 +416,7 @@ struct FocusSnapshotResolver {
             return nil
         }
 
-        var seen = Set<String>()
+        var seen = Set<AXHelper.ElementKey>()
         let shallow = shallowCandidateElements(around: focusedReading.element, seen: &seen)
         if let resolved = winner(in: shallow.ordered) {
             return resolved
@@ -427,7 +428,7 @@ struct FocusSnapshotResolver {
                 guard let element else {
                     return
                 }
-                guard seen.insert(AXHelper.elementIdentity(for: element)).inserted else {
+                guard seen.insert(AXHelper.ElementKey(element: element)).inserted else {
                     return
                 }
                 deepCandidates.append(element)
@@ -445,9 +446,9 @@ struct FocusSnapshotResolver {
         )
     }
 
-    /// Cuts the text before and after the selection out of one field read, at most
-    /// `focusedTextContextWindowUTF16` units each way, and rewrites `selection` into the cut's
-    /// coordinate space. `NSRange` is UTF-16 based, so the edges are found through `NSString`
+    /// Cuts the text before and after the selection out of one field read, about
+    /// `focusedTextContextWindowUTF16` units each way (before the caret up to one step more, see
+    /// `CaretWindowStart`), and rewrites `selection` into the cut's coordinate space. `NSRange` is UTF-16 based, so the edges are found through `NSString`
     /// (which also widens them so no composed character is cut in half), but the two strings are
     /// copied out natively by `nativeSlice`, never with `NSString.substring`.
     ///
@@ -464,7 +465,7 @@ struct FocusSnapshotResolver {
             ? Int.max
             : selection.location + selection.length
         let safeEnd = min(max(requestedEnd, safeLocation), nsText.length)
-        let beforeStart = max(0, safeLocation - Self.focusedTextContextWindowUTF16)
+        let beforeStart = CaretWindowStart.offset(caret: safeLocation, limit: Self.focusedTextContextWindowUTF16)
         let afterEnd = min(nsText.length, safeEnd + Self.focusedTextContextWindowUTF16)
         let rawWindow = NSRange(location: beforeStart, length: afterEnd - beforeStart)
         let composedWindow = nsText.rangeOfComposedCharacterSequences(for: rawWindow)
@@ -480,7 +481,8 @@ struct FocusSnapshotResolver {
         return CaretTextWindow(
             precedingText: nativeSlice(of: text, utf16Range: composedWindow.location..<caret),
             trailingText: nativeSlice(of: text, utf16Range: (caret + adjustedLength)..<windowEnd),
-            selection: NSRange(location: adjustedLocation, length: adjustedLength)
+            selection: NSRange(location: adjustedLocation, length: adjustedLength),
+            beginsMidField: composedWindow.location > 0
         )
     }
 
@@ -541,7 +543,7 @@ struct FocusSnapshotResolver {
     /// editable, AXWebArea → AXGroup → … → AXTextField, so the BFS exists as the fallback for the
     /// cases where this shallow neighborhood misses the real target).
     private func shallowCandidateElements(
-        around focusedElement: AXUIElement, seen: inout Set<String>
+        around focusedElement: AXUIElement, seen: inout Set<AXHelper.ElementKey>
     ) -> (ordered: [AXUIElement], ancestors: [AXUIElement]) {
         var ordered: [AXUIElement] = []
 
@@ -550,7 +552,7 @@ struct FocusSnapshotResolver {
                 return
             }
 
-            let identity = AXHelper.elementIdentity(for: element)
+            let identity = AXHelper.ElementKey(element: element)
             guard seen.insert(identity).inserted else {
                 return
             }
@@ -599,12 +601,12 @@ struct FocusSnapshotResolver {
         let maxAppended = 12
         var visited = 0
         var appended = 0
-        var seenIdentity = Set<String>()
+        var seenIdentity = Set<AXHelper.ElementKey>()
         var queue: [(element: AXUIElement, depth: Int)] = roots.map { ($0, 0) }
 
         while !queue.isEmpty, visited < maxVisits, appended < maxAppended {
             let (element, depth) = queue.removeFirst()
-            guard seenIdentity.insert(AXHelper.elementIdentity(for: element)).inserted else {
+            guard seenIdentity.insert(AXHelper.ElementKey(element: element)).inserted else {
                 continue
             }
             visited += 1
@@ -685,13 +687,13 @@ struct FocusSnapshotResolver {
         let maxDepth = 10
         let maxNodes = 200
         var visited = 0
-        var seen = Set<String>()
+        var seen = Set<AXHelper.ElementKey>()
         var bestResult: (result: CaretGeometryResult, depth: Int)?
 
         while !queue.isEmpty, visited < maxNodes {
             let (element, depth) = queue.removeFirst()
 
-            let identity = AXHelper.elementIdentity(for: element)
+            let identity = AXHelper.ElementKey(element: element)
             guard seen.insert(identity).inserted else { continue }
             visited += 1
 
@@ -833,12 +835,13 @@ struct FocusSnapshotResolver {
         // and `textValue` stay consistent; otherwise use a bounded native text window when the host
         // supports `AXStringForRange`, falling back to the full value for older/native controls.
         let textSelection = markerSelection.map {
-            AXTextSelection(text: $0.text, selection: $0.selection)
+            AXTextSelection(text: $0.text, selection: $0.selection, beginsMidField: $0.beginsMidField)
         } ?? nativeTextSelection
         let selection = textSelection?.selection
         let selectionForGeometry = nativeSelection ?? markerSelection?.selection
         let textValue = textSelection?.text
         let unansweredAfterText = AXHelper.unansweredReadCount
+        let textBeginsMidField = textSelection?.beginsMidField ?? false
 
         if let markerSelection {
             let textLength = (markerSelection.text as NSString).length
@@ -941,6 +944,7 @@ struct FocusSnapshotResolver {
             subrole: subrole,
             textValue: textValue,
             unansweredAfterText: unansweredAfterText,
+            textBeginsMidField: textBeginsMidField,
             selection: selection,
             caretRect: caretRect,
             caretQuality: caretQuality,
@@ -958,8 +962,8 @@ struct FocusSnapshotResolver {
     /// Reads the smallest native text window the host can provide around the current selection.
     ///
     /// `AXStringForRange` is the important fast path for large Chrome and WebKit fields: instead of
-    /// pulling the whole `AXValue`, we ask for at most `focusedTextContextWindowUTF16` units before
-    /// and after the caret. Apps that do not expose the parameterized string API still fall back to
+    /// pulling the whole `AXValue`, we ask for about `focusedTextContextWindowUTF16` units before
+    /// and after the caret (`CaretWindowStart`). Apps that do not expose the parameterized string API still fall back to
     /// `AXValue`, preserving compatibility.
     private func nativeTextWindow(
         on element: AXUIElement,
@@ -995,17 +999,20 @@ struct FocusSnapshotResolver {
             : selection.location + selection.length
         let safeEnd = min(max(requestedEnd, safeLocation), documentLength)
 
-        let beforeLength = min(safeLocation, Self.focusedTextContextWindowUTF16)
-        let beforeStart = safeLocation - beforeLength
+        let beforeStart = CaretWindowStart.offset(caret: safeLocation, limit: Self.focusedTextContextWindowUTF16)
+        let beforeLength = safeLocation - beforeStart
         let afterStart = safeEnd
         let afterLength = min(max(documentLength - afterStart, 0), Self.focusedTextContextWindowUTF16)
 
+        // As for the text after the caret below: an app that did not answer this is not asked for
+        // its biggest attribute next.
+        let unansweredBeforeText = AXHelper.unansweredReadCount
         guard let beforeText = AXHelper.parameterizedStringValue(
             for: kAXStringForRangeParameterizedAttribute as CFString,
             range: NSRange(location: beforeStart, length: beforeLength),
             on: element
         ) else {
-            return fullTextSelection()
+            return AXHelper.unansweredReadCount == unansweredBeforeText ? fullTextSelection() : nil
         }
 
         let selectedText: String
@@ -1056,7 +1063,8 @@ struct FocusSnapshotResolver {
             selection: NSRange(
                 location: (beforeText as NSString).length,
                 length: (selectedText as NSString).length
-            )
+            ),
+            beginsMidField: beforeStart > 0
         )
     }
 
@@ -1091,6 +1099,7 @@ private struct FocusedElementReading {
 private struct AXTextSelection {
     let text: String
     let selection: NSRange
+    var beginsMidField = false
 }
 
 /// What a snapshot keeps of one field read: native copies of the text on either side of the
@@ -1100,6 +1109,7 @@ nonisolated struct CaretTextWindow: Equatable {
     let precedingText: String
     let trailingText: String
     let selection: NSRange
+    var beginsMidField = false
 }
 
 /// AX data read from one candidate element near the current focus.
@@ -1113,6 +1123,8 @@ private struct AXFocusCandidate {
     /// `AXHelper.unansweredReadCount` right after this candidate's text was read. A capture
     /// whose count was the same when it began had every text read answered (`textIsWhole`).
     let unansweredAfterText: Int
+    /// The text read begins somewhere inside the field: what stands before it was not read.
+    let textBeginsMidField: Bool
     let selection: NSRange?
     let caretRect: CGRect?
     let caretQuality: CaretGeometryQuality?

@@ -26,6 +26,7 @@ struct TrainingDataSection: View {
     @State private var hasSavedData = false
     @State private var exportStatus: String?
     @State private var isConfirmingDelete = false
+    @State private var problems: [ProblemNote] = []
 
     var body: some View {
         Section("Training Data") {
@@ -86,6 +87,10 @@ struct TrainingDataSection: View {
                 }
             }
         }
+        ProblemNotesSection(problems: problems) { note in
+            trainingLog.deleteProblem(id: note.id)
+            readWhatIsSaved()
+        }
         // The file changes while this pane is open: the writer types in another app and comes back,
         // or flips the switch. Reading it once, when the pane appeared, left the line and the
         // buttons describing a file from minutes ago. So it is read again whenever the writer could
@@ -110,8 +115,9 @@ struct TrainingDataSection: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Everything in the training record is removed from this Mac: the saved sentences and the words, fixes " +
-                "and text before them saved alongside. Files you already exported are not touched. This can't be undone.")
+            Text("Everything in the training record is removed from this Mac: the saved sentences, the words, fixes " +
+                "and text before them saved alongside, and your problem notes. "
+                + "Files you already exported are not touched. This can't be undone.")
         }
     }
 
@@ -119,6 +125,7 @@ struct TrainingDataSection: View {
     private func readWhatIsSaved() {
         sentenceCount = trainingLog.sentenceCount()
         hasSavedData = trainingLog.hasSavedData()
+        problems = trainingLog.problems()
     }
 
     /// The line next to the buttons. It says "saving" or "not saving" in words, because the switch

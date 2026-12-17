@@ -96,6 +96,10 @@ final class InputMonitor {
     /// compatibility guard uses this to pause focus-tree reads before Calendar handles its fragile
     /// date/time disclosure click. No pointer event is consumed or modified.
     var onPointerDown: (@MainActor (CGPoint) -> Void)?
+    /// How many clicks in a row a left click makes, as macOS counts them by the writer's own
+    /// double-click speed. Separate from `onPointerDown`, whose listeners care only that the caret
+    /// may have moved.
+    var onClickCount: (@MainActor (Int) -> Void)?
 
     /// While an emoji capture session is active, the picker controller decides per key whether the
     /// active tap should swallow it (navigation, Return/Tab, Escape) or let it reach the field
@@ -812,6 +816,7 @@ final class InputMonitor {
 
         case .leftMouseDown, .rightMouseDown:
             handleObserverPointerDown(at: event.location)
+            if type == .leftMouseDown { onClickCount?(Int(event.getIntegerValueField(.mouseEventClickState))) }
             return Unmanaged.passUnretained(event)
 
         default:

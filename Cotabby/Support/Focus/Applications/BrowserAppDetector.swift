@@ -51,6 +51,7 @@ nonisolated enum BrowserAppDetector {
     /// here without a broad `com.todesktop.` prefix that would also prime unrelated ToDesktop apps.
     private static let electronEditorBundleIdentifiers: Set<String> = [
         "com.clickup.desktop-app",
+        "com.openai.codex",              // ChatGPT since July 2026 (the older app is com.openai.chat, native)
         "com.microsoft.vscode",          // Visual Studio Code
         "com.microsoft.vscodeinsiders",  // VS Code - Insiders
         "com.vscodium"                   // VSCodium (FOSS VS Code build)

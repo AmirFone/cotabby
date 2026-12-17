@@ -70,6 +70,9 @@ final class TrainingLog {
     private var firstUptime: UInt64?
     private var recentDecisions: [SpellingDecisionRecord] = []
     private static let decisionsRemembered = 4
+    /// The last half minute, in memory, for a note the writer may leave about it (`ProblemNote`).
+    /// Kept with the record off as well; nothing of it is written unless they press Save.
+    private var recentActivity = RecentActivity()
     /// Where the file is written. The app hands in `backgroundDisk`; with nil (the tests) a line
     /// is on disk before the call that recorded it returns.
     ///
@@ -161,6 +164,7 @@ final class TrainingLog {
     /// in between, and compared with one record the second look was written as a new decision:
     /// in six days of the writer's record three fixes in ten were there twice.
     func noteDecision(_ record: SpellingDecisionRecord) {
+        remember(.decision(record))
         guard isRecording, !recentDecisions.contains(record), Self.isProse(record.before, record.typed) else { return }
         recentDecisions.append(record)
         if recentDecisions.count > Self.decisionsRemembered { recentDecisions.removeFirst() }
@@ -177,6 +181,7 @@ final class TrainingLog {
     /// is kept by its outline (`RecentWords.shape(of:)`), which holds its slot, so where the
     /// word meant stood is still counted, and nothing to read it back from.
     func noteStrip(_ use: StripUse, preview: (StripUse) -> NextWordPreview? = { _ in nil }) {
+        remember(.strip(use))
         guard isRecording, Self.isProse(use.before, use.word) else { return }
         var use = Self.withAddressesOutlined(use)
         use.preview = preview(use)
@@ -203,6 +208,7 @@ final class TrainingLog {
     /// address) is not tested as prose: it holds no text, and read as an address it threw away
     /// the very note it was made to keep. The text before it still is.
     func note(_ note: TrainingNote) {
+        remember(.note(note))
         guard isRecording else { return }
         let word = note.word == RecentWords.shape(of: note.word) ? "" : note.word
         guard Self.isProse(note.before, word) else { return }
@@ -246,6 +252,65 @@ final class TrainingLog {
     /// A fix made to a finished sentence, once the writer has typed on (kept) or undone it.
     func noteSentenceFix(original: String, corrected: String, kept: Bool) {
         append(.sentenceFix(original: original, corrected: corrected, kept: kept))
+    }
+
+    // MARK: - Problem notes
+
+    /// What Cotabby did in the last half minute, for the note being written.
+    var recentSummary: RecentActivity.Summary { recentActivity.summary(at: uptimeNanoseconds()) }
+
+    private func remember(_ event: TrainingLogEvent) {
+        recentActivity.add(event, at: uptimeNanoseconds())
+    }
+
+    /// Saves a note the writer wrote and pressed Save on. Written whether or not the record is on:
+    /// the switch is about what Cotabby saves by itself.
+    func noteProblem(_ note: ProblemNote) {
+        appendAlways(.problem(note))
+    }
+
+    /// The notes in the file, newest first, for the list in Settings.
+    func problems() -> [ProblemNote] {
+        waitForDisk()
+        guard let fileURL, let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe) else { return [] }
+        return Self.problemLines(in: data).compactMap { Self.problem(in: data[$0]) }.reversed()
+    }
+
+    /// Takes one note out of the file and leaves every other line as it is.
+    func deleteProblem(id: String) {
+        waitForDisk()
+        guard let fileURL, let data = try? Data(contentsOf: fileURL) else { return }
+        guard let line = Self.problemLines(in: data).first(where: { Self.problem(in: data[$0])?.id == id }) else { return }
+        var kept = data
+        kept.removeSubrange(line.lowerBound..<min(line.upperBound + 1, data.endIndex))
+        do {
+            try kept.write(to: fileURL, options: .atomic)
+            // Replacing the file gives it the folder's usual permissions; it stays the writer's own.
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        } catch {
+            CotabbyLogger.app.error("Could not delete a problem note: \(error.localizedDescription)")
+        }
+    }
+
+    /// Where the lines holding a note are. Found by their marker, as `sentenceCount` does, so a
+    /// file of many megabytes is not parsed to show three notes.
+    private nonisolated static func problemLines(in data: Data) -> [Range<Data.Index>] {
+        let marker = Data(#""event":"problem""#.utf8), lineBreak = UInt8(ascii: "\n")
+        var lines: [Range<Data.Index>] = []
+        var from = data.startIndex
+        while let found = data.range(of: marker, in: from..<data.endIndex) {
+            let start = data[..<found.lowerBound].lastIndex(of: lineBreak).map { $0 + 1 } ?? data.startIndex
+            let end = data[found.upperBound...].firstIndex(of: lineBreak) ?? data.endIndex
+            lines.append(start..<end)
+            from = end
+        }
+        return lines
+    }
+
+    private nonisolated static func problem(in line: Data) -> ProblemNote? {
+        guard let json = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+              case let .problem(note)? = TrainingLogEvent(json: json) else { return nil }
+        return note
     }
 
     // MARK: - For the writer
@@ -347,6 +412,11 @@ final class TrainingLog {
 
     private func append(_ event: TrainingLogEvent) {
         guard isRecording else { return }
+        appendAlways(event)
+    }
+
+    private func appendAlways(_ event: TrainingLogEvent) {
+        guard fileURL != nil else { return }
         // The first line of a launch is preceded by the line that says which build wrote it.
         if order == 0, let session = session?() {
             write(TrainingLogLine(session, stamp: nextStamp()))

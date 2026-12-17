@@ -32,7 +32,8 @@ enum CotabbyTestFixtures {
         focusedURLString: String? = nil,
         windowTitle: String? = nil,
         fieldPlaceholder: String? = nil,
-        textIsWhole: Bool = true
+        textIsWhole: Bool = true,
+        textBeginsMidField: Bool = false
     ) -> FocusedInputSnapshot {
         let resolvedSelection = selection
             ?? NSRange(location: (precedingText as NSString).length, length: 0)
@@ -60,7 +61,8 @@ enum CotabbyTestFixtures {
             focusedURLString: focusedURLString,
             windowTitle: windowTitle,
             fieldPlaceholder: fieldPlaceholder,
-            textIsWhole: textIsWhole
+            textIsWhole: textIsWhole,
+            textBeginsMidField: textBeginsMidField
         )
     }
 
@@ -75,6 +77,7 @@ enum CotabbyTestFixtures {
         observedCharWidth: CGFloat? = nil,
         observedContentEdges: ObservedContentEdges? = nil,
         precedingText: String = "Hello",
+        textBeginsMidField: Bool = false,
         trailingText: String = "",
         selection: NSRange? = nil,
         isSecure: Bool = false,
@@ -106,7 +109,8 @@ enum CotabbyTestFixtures {
                 focusChangeSequence: focusChangeSequence,
                 focusedURLString: focusedURLString,
                 windowTitle: windowTitle,
-                fieldPlaceholder: fieldPlaceholder
+                fieldPlaceholder: fieldPlaceholder,
+                textBeginsMidField: textBeginsMidField
             ),
             generation: generation
         )

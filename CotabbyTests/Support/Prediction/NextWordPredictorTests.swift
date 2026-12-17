@@ -1087,6 +1087,20 @@ final class NextWordPredictorTests: XCTestCase {
         XCTAssertTrue(NextWordPredictor.isOtherLanguage("the pero como esta to ", model: model, isKnownWord: known.contains))
     }
 
+    func test_threeToolNamesInAnEnglishSentence_doNotSilenceTheStrip() {
+        // #given a sentence about tools no list has, well under way
+        let known = Set("we are going to move all of the old and new settings from into for".split(separator: " ").map(String.init))
+        func isOther(_ text: String) -> Bool { NextWordPredictor.isOtherLanguage(text, model: model, isKnownWord: known.contains) }
+        let english = "we are going to move all of the old settings from "
+
+        // #then it is still English, until four words in five are unknown
+        XCTAssertFalse(isOther(english + "zorbctl and quexform into blarfible "))
+        XCTAssertTrue(isOther(english + "zorbctl quexform blarfible and mirnoth "))
+        // #and with nothing before them, or as many unknown words before, nothing has changed
+        XCTAssertTrue(isOther("zorbctl and quexform into blarfible "))
+        XCTAssertTrue(isOther("pero como esta to the old mirnoth vandel zorbctl and quexform into blarfible "))
+    }
+
     func test_wordsFromTheSupplement_doNotReadAsAnotherLanguage() {
         // #given two English words in a row that the n-gram table has no entry for
         let text = "zorbling quexel blarfing "

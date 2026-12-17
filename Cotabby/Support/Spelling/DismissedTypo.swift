@@ -25,7 +25,8 @@ nonisolated struct DismissedTypo: Equatable, Sendable {
     /// the word just finished with a space or punctuation.
     func covers(precedingText: String) -> Bool {
         guard let current = CurrentWordExtractor.extractTrailingWord(from: precedingText),
-              CurrentWordExtractor.textBeforeTrailingWord(in: precedingText) == textBefore else { return false }
+              CurrentWordExtractor.textBeforeTrailingWord(in: precedingText)
+                == CaretWindowStart.realigned(textBefore, to: precedingText) else { return false }
         return current.result.word.lowercased().hasPrefix(word.lowercased())
     }
 }

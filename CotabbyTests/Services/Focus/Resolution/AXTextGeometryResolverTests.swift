@@ -32,6 +32,73 @@ final class AXTextGeometryResolverTests: XCTestCase {
         return (field, window)
     }
 
+    // MARK: - Branch 2.5: text pieces of a long field
+
+    /// A field that gives no character bounds, only one static text per line with its frame, as
+    /// some web editors do.
+    private final class LinesOnlyField: NSView {
+        static let lineHeight: CGFloat = 2
+        var lines: [String] = []
+        /// Held here because Accessibility keeps no strong reference to the elements it hands out.
+        private lazy var pieces: [NSAccessibilityElement] = makePieces()
+
+        override func isAccessibilityElement() -> Bool { true }
+        override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
+        override func accessibilityIdentifier() -> String { "cotabby-lines-only-field" }
+        override func accessibilityChildren() -> [Any]? { pieces }
+
+        private func makePieces() -> [NSAccessibilityElement] {
+            guard let window else { return [] }
+            let frame = window.convertToScreen(convert(bounds, to: nil))
+            return lines.enumerated().map { index, line in
+                let piece = NSAccessibilityElement()
+                piece.setAccessibilityRole(.staticText)
+                piece.setAccessibilityValue(line)
+                piece.setAccessibilityParent(self)
+                piece.setAccessibilityFrame(NSRect(
+                    x: frame.minX, y: frame.maxY - CGFloat(index + 1) * Self.lineHeight,
+                    width: CGFloat(line.count) * 6, height: Self.lineHeight
+                ))
+                return piece
+            }
+        }
+    }
+
+    private func element(withIdentifier identifier: String, under root: AXUIElement, depth: Int = 0) -> AXUIElement? {
+        if AXHelper.accessibilityIdentifier(of: root) == identifier { return root }
+        guard depth < 6 else { return nil }
+        return AXHelper.childElements(of: root).lazy.compactMap { self.element(withIdentifier: identifier, under: $0, depth: depth + 1) }.first
+    }
+
+    func test_resolveCaretRect_belowMoreLinesThanTheWalkVisits_isOnTheLastLine() throws {
+        // #given a field of 400 lines, more than the walk visits, and the caret at its end
+        let field = LinesOnlyField(frame: NSRect(x: 0, y: 0, width: 400, height: 400 * LinesOnlyField.lineHeight))
+        field.lines = (0..<399).map { "pasted line \($0)" } + ["Can you look at t"]
+        let window = NSWindow(contentRect: field.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(field)
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        let application = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
+        guard let target = element(withIdentifier: "cotabby-lines-only-field", under: application) else {
+            throw XCTSkip("Self-process AX is unavailable in this environment")
+        }
+        let text = field.lines.joined(separator: "\n")
+
+        // #when the caret is looked for there, and at the start of the text
+        func caret(at location: Int) -> CGRect? {
+            resolver.resolveCaretRect(
+                for: target, selection: NSRange(location: location, length: 0),
+                supportsBoundsForRange: false, supportsFrame: false, cocoaAnchorFrame: nil, textValue: text
+            )?.rect
+        }
+        let frame = window.convertToScreen(field.convert(field.bounds, to: nil))
+
+        // #then it is on the last line and on the first
+        XCTAssertEqual(try XCTUnwrap(caret(at: (text as NSString).length)).minY, frame.minY, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(caret(at: 0)).maxY, frame.maxY, accuracy: 1)
+    }
+
     // MARK: - Branch 1: Optimistic BoundsForRange
 
     func test_resolveCaretRect_returnsRealGeometry_forNativeTextField() throws {

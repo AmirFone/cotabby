@@ -51,13 +51,13 @@ final class ChromiumAccessibilityEnabler {
             return
         }
 
-        guard pid > 0, !unsupportedPIDs.contains(pid) else {
+        guard pid > 0 else {
             return
         }
 
         let reassertForElectronEditor = isActivationEdge
             && BrowserAppDetector.isElectronEditor(bundleIdentifier: application.bundleIdentifier)
-        guard !primedPIDs.contains(pid) || reassertForElectronEditor else {
+        guard !(primedPIDs.contains(pid) || unsupportedPIDs.contains(pid)) || reassertForElectronEditor else {
             return
         }
 

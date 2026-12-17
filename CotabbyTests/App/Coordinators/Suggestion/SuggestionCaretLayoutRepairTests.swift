@@ -87,7 +87,8 @@ final class SuggestionCaretLayoutRepairTests: XCTestCase {
         let context = CotabbyTestFixtures.focusedInputContext(
             inputFrameRect: CGRect(x: 0, y: 0, width: 600, height: 400),
             caretQuality: .estimated,
-            precedingText: cappedPrefix
+            precedingText: cappedPrefix,
+            textBeginsMidField: true
         )
 
         let anchor = SuggestionCoordinator.layoutRepairedAnchor(

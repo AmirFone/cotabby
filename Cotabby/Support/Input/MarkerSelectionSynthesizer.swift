@@ -9,6 +9,8 @@ import Foundation
 struct MarkerSelection: Equatable {
     let text: String
     let selection: NSRange
+    /// The text kept begins somewhere inside the document.
+    var beginsMidField = false
 }
 
 /// Pure logic for turning the three text fragments around a caret (before / selected / after),
@@ -30,25 +32,30 @@ enum MarkerSelectionSynthesizer {
         beforeCaret: String,
         selected: String,
         afterCaret: String,
-        window: Int = defaultWindow
+        window: Int = defaultWindow,
+        step: Int = CaretWindowStart.step
     ) -> MarkerSelection {
-        let windowedBefore = suffix(of: beforeCaret, limit: window)
+        let windowedBefore = suffix(of: beforeCaret, limit: window, step: step)
         let windowedAfter = prefix(of: afterCaret, limit: window)
         let text = windowedBefore + selected + windowedAfter
 
         let location = (windowedBefore as NSString).length
         let length = (selected as NSString).length
 
-        return MarkerSelection(text: text, selection: NSRange(location: location, length: length))
+        return MarkerSelection(
+            text: text, selection: NSRange(location: location, length: length), beginsMidField: location < (beforeCaret as NSString).length
+        )
     }
 
     /// Trailing window measured in UTF-16 units so the kept slice lines up with `NSString` lengths.
-    /// Trimming on a UTF-16 boundary could split a surrogate pair, so we widen to the nearest
-    /// `Character` boundary that keeps the slice within the limit.
-    private static func suffix(of string: String, limit: Int) -> String {
+    /// It begins at a whole step from the start of the text (`CaretWindowStart`), so the same text
+    /// with one more letter typed keeps its beginning. Cutting on a UTF-16 boundary could split a
+    /// surrogate pair, so the slice is widened to the nearest `Character` boundary.
+    private static func suffix(of string: String, limit: Int, step: Int) -> String {
         let ns = string as NSString
-        guard ns.length > limit else { return string }
-        let range = ns.rangeOfComposedCharacterSequences(for: NSRange(location: ns.length - limit, length: limit))
+        let start = CaretWindowStart.offset(caret: ns.length, limit: limit, step: step)
+        guard start > 0 else { return string }
+        let range = ns.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: ns.length - start))
         return ns.substring(with: range)
     }
 

@@ -25,6 +25,8 @@ struct MenuBarView: View {
     let appUpdateManager: AppUpdateManager
     let onOpenSettings: () -> Void
     let onReportFeedback: () -> Void
+    /// Opens the problem note's card (`ProblemNoteController`).
+    let onGiveFeedback: () -> Void
 
     /// Captures the popover's host window so `Button` actions that open another window can dismiss
     /// the popover behind them. SwiftUI's `\.dismiss` does not work for `MenuBarExtra(.window)`.
@@ -324,6 +326,13 @@ struct MenuBarView: View {
                 onOpenSettings()
             }
             .buttonStyle(.borderless)
+
+            Button("Give Feedback") {
+                popoverDismisser.dismiss()
+                onGiveFeedback()
+            }
+            .buttonStyle(.borderless)
+            .help("Say what went wrong (\u{2303}\u{2325}F anywhere)")
 
             Button("Check for Updates") {
                 appUpdateManager.checkForUpdates()

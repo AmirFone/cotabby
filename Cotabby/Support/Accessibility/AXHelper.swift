@@ -755,6 +755,14 @@ enum AXHelper {
         return modifiers == 0
     }
 
+    /// An element as a member of a set. `CFHash` alone is no identity: two live elements of one app
+    /// whose numbers differ by 4095 share it, so equality is asked of `CFEqual`.
+    struct ElementKey: Hashable {
+        let element: AXUIElement
+        static func == (one: ElementKey, other: ElementKey) -> Bool { CFEqual(one.element, other.element) }
+        func hash(into hasher: inout Hasher) { hasher.combine(CFHash(element)) }
+    }
+
     static func elementIdentity(for element: AXUIElement) -> String {
         var pid: pid_t = 0
         AXUIElementGetPid(element, &pid)

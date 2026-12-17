@@ -62,6 +62,8 @@ final class SentenceCheckController: SentenceFixPresenting, InlineCapturePartici
         /// were remembered although the sentence stayed as it was.
         var decisions: [Decision] = []
         var selected = 1
+        /// When a card that brings a passed offer back went up (`askAboutPassedOffers`), else nil.
+        var cameBackAt: UInt64?
 
         var presentation: SentenceReviewPresentation {
             SentenceReviewPresentation(sentence: finished.sentence, flags: flags, current: current, selectedIndex: selected)
@@ -88,6 +90,12 @@ final class SentenceCheckController: SentenceFixPresenting, InlineCapturePartici
     /// all under a quarter second, and a pause to think or read is a second or more.
     static let pauseDelayNanoseconds: UInt64 = 700_000_000
     static let minimumEditConfidence = 0.5
+    /// How long the writer must have stopped before an offer they typed past is brought back. A
+    /// little longer than for the line itself: the strip gives up its place to the card.
+    static let passedOfferDelaySeconds = 1.0
+    /// A Tab this soon after such a card went up was meant for the strip that stood there. It picks
+    /// nothing and stays from the app, where it would move the focus.
+    static let tabBelongsToTheStripNanoseconds: UInt64 = 350_000_000
     private static let escapeKeyCode: CGKeyCode = 53
 
     private let panel: any CandidateListPanelPresenting
@@ -139,12 +147,28 @@ final class SentenceCheckController: SentenceFixPresenting, InlineCapturePartici
     /// The look at an unfinished line that is waiting for the writer to stop.
     private var pauseCheck: Task<Void, Never>?
     private var fixOutcomes = SentenceFixOutcomeTracker()
+    private var passedOffers = PassedOffers()
+    private var passedOfferTimer: DispatchWorkItem?
     private var checkedFocusChangeSequence: UInt64?
 
     var onCaptureStateChanged: (() -> Void)?
     /// Lets the suggestion coordinator clear ghost text so Tab has exactly one meaning.
     var onWillShowFix: (() -> Void)?
     var onCommitted: (() -> Void)?
+
+    /// What bringing passed offers back needs to know about the rest of the app. Nil leaves it off.
+    struct PassedOfferRules {
+        /// Spelling offers are on for the app in front.
+        var isEnabled: () -> Bool
+        /// Still a misspelling the writer has not chosen to keep.
+        var isStillASlip: (String) -> Bool
+        /// The read is from before the latest keys, so nothing may be typed over it.
+        var isBehindTheKeys: (String) -> Bool = { _ in false }
+        var isAnotherPanelUp: () -> Bool = { false }
+        /// Told how many words a card that went up asks about, for the training record.
+        var onAsked: (Int) -> Void = { _ in }
+    }
+    var passedOfferRules: PassedOfferRules?
     /// A sentence fix the writer kept (`true`, they typed on) or undid (`false`), with the sentence
     /// before and after it.
     var onLocalFixOutcome: ((_ original: String, _ corrected: String, _ kept: Bool) -> Void)?
@@ -228,7 +252,47 @@ final class SentenceCheckController: SentenceFixPresenting, InlineCapturePartici
         pauseCheck?.cancel()
         pauseCheck = nil
         modelTask?.cancel()
+        passedOfferTimer?.cancel()
         hideCard()
+    }
+
+    // MARK: - Offers the writer typed past
+
+    func noteOffer(typed: String, options: [String], textBefore: String) {
+        passedOffers.note(typed: typed, options: options, textBefore: textBefore)
+    }
+
+    func noteOfferDismissed(typed: String) {
+        passedOffers.settle(typed)
+    }
+
+    /// Waits for the writer to stop. Started by the key and not by a read of the field, so it also
+    /// works in an app that shows keys so late that the spelling stages never saw the word.
+    private func waitForAPause(after event: CapturedInputEvent) {
+        passedOfferTimer?.cancel()
+        passedOfferTimer = nil
+        guard passedOfferRules != nil, event.kind == .textMutation else { return }
+        let timer = DispatchWorkItem { [weak self] in self?.askAboutPassedOffers() }
+        passedOfferTimer = timer
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.passedOfferDelaySeconds, execute: timer)
+    }
+
+    /// Puts the slips that were offered a fix and typed past on the review card, all at once. Typing
+    /// on closes it like any card, and the same place is not asked about again.
+    func askAboutPassedOffers() {
+        guard let rules = passedOfferRules, rules.isEnabled(), !isShowingFix, !rules.isAnotherPanelUp() else { return }
+        focusModel.refreshNow()
+        guard let context = focusModel.snapshot.context, !context.isSecure, context.selection.length == 0,
+              !rules.isBehindTheKeys(context.precedingText),
+              let question = passedOffers.question(in: context.precedingText, isStillASlip: rules.isStillASlip) else { return }
+        let flags = question.flags.filter { !passedOverFlags.contains(Self.flagKey($0, in: question.line.sentence)) }
+        passedOffers.noteAsked(question.flags)
+        guard !flags.isEmpty else { return }
+        startReview(
+            of: question.line, flags: flags, caretRect: context.caretRect, focusChangeSequence: context.focusChangeSequence,
+            cameBackAt: DispatchTime.now().uptimeNanoseconds
+        )
+        rules.onAsked(flags.count)
     }
 
     // MARK: - Scheduling
@@ -502,12 +566,15 @@ final class SentenceCheckController: SentenceFixPresenting, InlineCapturePartici
 
     // MARK: - Review
 
-    private func startReview(of finished: FinishedSentence, flags: [SentenceFlag], caretRect: CGRect, focusChangeSequence: UInt64) {
+    private func startReview(
+        of finished: FinishedSentence, flags: [SentenceFlag], caretRect: CGRect, focusChangeSequence: UInt64, cameBackAt: UInt64? = nil
+    ) {
         guard !flags.isEmpty else { return }
         // This card takes the sentence over from a cloud check that is still in its pause.
         cancelWaiting()
         onWillShowFix?()
-        let review = Review(finished: finished, flags: flags, focusChangeSequence: focusChangeSequence, caretRect: caretRect)
+        var review = Review(finished: finished, flags: flags, focusChangeSequence: focusChangeSequence, caretRect: caretRect)
+        review.cameBackAt = cameBackAt
         phase = .reviewing(review)
         panel.showSentenceReview(review.presentation, caretRect: caretRect, acceptKeyLabel: acceptKeyLabel())
         qualityMetricsStore.recordSentenceFixOffered()
@@ -523,7 +590,10 @@ final class SentenceCheckController: SentenceFixPresenting, InlineCapturePartici
         if modifiers == .option, let slot = KeyCode.digits.firstIndex(of: event.keyCode), slot < optionCount {
             choose(slot)
         } else if isWordAcceptKey(InputMonitorKeyEvent(keyCode: event.keyCode, flags: event.flags)) {
-            choose(review.selected)
+            let wasForTheStrip = review.cameBackAt.map {
+                DispatchTime.now().uptimeNanoseconds &- $0 < Self.tabBelongsToTheStripNanoseconds
+            } ?? false
+            if !wasForTheStrip { choose(review.selected) }
         } else if event.keyCode == Self.escapeKeyCode {
             choose(0)
         } else if modifiers.isEmpty, event.keyCode == KeyCode.left || event.keyCode == KeyCode.right {
@@ -571,6 +641,7 @@ final class SentenceCheckController: SentenceFixPresenting, InlineCapturePartici
                 guard let self else { return }
                 self.focusModel.refreshNow()
                 guard let precedingText = self.focusModel.snapshot.context?.precedingText,
+                      self.passedOfferRules?.isBehindTheKeys(precedingText) != true,
                       let plan = SentenceRewritePlanner.plan(precedingText: precedingText, finished: finished, corrected: corrected),
                       self.inserter.replace(deletingUTF16Count: plan.backspaceCount, with: plan.replacementText) else {
                     return
@@ -719,6 +790,7 @@ final class SentenceCheckController: SentenceFixPresenting, InlineCapturePartici
         // The writer is typing: the look at the unfinished line waits for the next pause.
         pauseCheck?.cancel()
         pauseCheck = nil
+        waitForAPause(after: event)
         if case .reviewing(let review) = phase {
             return observeReview(event, review: review)
         }

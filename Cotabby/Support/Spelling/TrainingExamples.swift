@@ -46,6 +46,9 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
     /// Something that went right or wrong around a word that none of the above says: whether an
     /// edit Cotabby typed landed, why a pick typed nothing, why a fix was not made.
     case note(TrainingNote)
+    /// A note the writer wrote about something that went wrong, with the moment it is about. The one
+    /// event that is saved with the record switched off: pressing Save on the card is the yes.
+    case problem(ProblemNote)
 
     /// The event as the JSON object written to the file.
     var json: [String: Any] {
@@ -99,6 +102,8 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
             return object
         case let .note(note):
             return note.json
+        case let .problem(note):
+            return ["event": "problem", "problem": JSONBridge.object(from: note) ?? [:]]
         case let .sentenceFix(original, corrected, kept):
             return ["event": "sentenceFix", "original": original, "corrected": corrected, "kept": kept]
         }
@@ -107,7 +112,7 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
     /// Nil for a line this build does not understand, which the builder then skips: a file written
     /// by a newer build must not make an export fail.
     init?(json: [String: Any]) {
-        guard let event = Self.event(from: json) else { return nil }
+        guard let event = Self.problem(from: json) ?? Self.event(from: json) else { return nil }
         self = event
     }
 
@@ -135,6 +140,11 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
         default:
             return nil
         }
+    }
+
+    private static func problem(from json: [String: Any]) -> TrainingLogEvent? {
+        guard json["event"] as? String == "problem", let note = json["problem"] else { return nil }
+        return JSONBridge.value(ProblemNote.self, from: note).map(TrainingLogEvent.problem)
     }
 
     private static func sentencePass(from json: [String: Any]) -> TrainingLogEvent? {
@@ -203,6 +213,19 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
         guard let original = json["original"] as? String, let corrected = json["corrected"] as? String,
               let kept = json["kept"] as? Bool else { return nil }
         return .sentenceFix(original: original, corrected: corrected, kept: kept)
+    }
+}
+
+/// Between a `Codable` value and the plain dictionaries the log's lines are built from.
+nonisolated enum JSONBridge {
+    static func object(from value: some Encodable) -> Any? {
+        (try? JSONEncoder().encode(value)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+    }
+
+    static func value<Value: Decodable>(_ type: Value.Type, from object: Any) -> Value? {
+        guard JSONSerialization.isValidJSONObject(object),
+              let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
     }
 }
 
@@ -466,7 +489,8 @@ nonisolated struct TrainingExample: Codable, Equatable, Sendable {
     }
 
     /// `sentence`; `word` for a fix that could not be placed in a recorded sentence; `strip` or
-    /// `decision` for one of those events that could not be placed either.
+    /// `decision` for one of those events that could not be placed either; `problem` for a note the
+    /// writer left.
     let scope: String
     let day: String?
     let typed: String
@@ -486,6 +510,9 @@ nonisolated struct TrainingExample: Codable, Equatable, Sendable {
     /// these, examples line up in time, also the single events whose sentence was never saved.
     var run: String?
     var at: Int?
+    /// The writer's own note about something that went wrong (`scope` is `problem`, and the text
+    /// fields above are empty: everything is in here).
+    var problem: ProblemNote?
 }
 
 nonisolated enum TrainingExampleBuilder {
@@ -497,6 +524,7 @@ nonisolated enum TrainingExampleBuilder {
     /// The same for lines read from the file, which also carry their place in the stream.
     static func examples(fromLines lines: [TrainingLogLine]) -> [TrainingExample] {
         var assembly = Assembly()
+        var problems: [TrainingExample] = []
         for (position, line) in lines.enumerated() {
             let place = Place(position: position, stamp: line.stamp)
             switch line.event {
@@ -505,11 +533,7 @@ nonisolated enum TrainingExampleBuilder {
             case let .sentence(text, day, context, app):
                 assembly.addSentence(text, day: day, context: context, app: app, place: place)
             case let .sentenceFix(original, corrected, kept):
-                if kept {
-                    assembly.noteKeptFix(original: original, corrected: corrected, place: place)
-                } else {
-                    assembly.noteUndoneFix(original: original, corrected: corrected, place: place)
-                }
+                assembly.noteFix(original: original, corrected: corrected, kept: kept, place: place)
             case let .decision(record):
                 assembly.pendingDetails.append(Detail(decision: record, place: place))
             case let .strip(use):
@@ -522,6 +546,8 @@ nonisolated enum TrainingExampleBuilder {
                 assembly.session = .init(
                     version: version, stripModel: stripModel, hasSentenceModel: hasSentenceModel, memoryGB: memoryGB
                 )
+            case let .problem(note):
+                problems.append(example(for: note, stamp: line.stamp, session: assembly.session))
             }
         }
         assembly.placeWaitingDetails()
@@ -531,7 +557,17 @@ nonisolated enum TrainingExampleBuilder {
             draft.session = assembly.session
             return draft
         }
-        return (assembly.drafts + looseWords + looseDetails).map(\.example)
+        // The writer's notes first: they are the reason an export is read by a person at all.
+        return problems + (assembly.drafts + looseWords + looseDetails).map(\.example)
+    }
+
+    private static func example(
+        for note: ProblemNote, stamp: TrainingLogLine.Stamp?, session: TrainingExample.Session?
+    ) -> TrainingExample {
+        TrainingExample(
+            scope: "problem", day: stamp?.day, typed: "", final: "", accepted: [], rejected: [],
+            app: note.moment.app, session: session, run: stamp?.run, at: stamp?.milliseconds, problem: note
+        )
     }
 
     /// Where a line stood in the stream.
@@ -628,6 +664,14 @@ nonisolated enum TrainingExampleBuilder {
                 guard let index = drafts.indices.suffix(2).reversed().first(where: { drafts[$0].holds(detail) }) else { return true }
                 drafts[index].details.append(detail)
                 return false
+            }
+        }
+
+        mutating func noteFix(original: String, corrected: String, kept: Bool, place: Place) {
+            if kept {
+                noteKeptFix(original: original, corrected: corrected, place: place)
+            } else {
+                noteUndoneFix(original: original, corrected: corrected, place: place)
             }
         }
 

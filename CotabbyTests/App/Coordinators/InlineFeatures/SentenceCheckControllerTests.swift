@@ -89,6 +89,66 @@ final class SentenceCheckControllerTests: XCTestCase {
         XCTAssertFalse(harness.controller.isShowingFix)
     }
 
+    // MARK: - Offers the writer typed past
+
+    private func passedOfferHarness(_ text: String = "this is the worng build ") -> Harness {
+        let harness = makeHarness(sentence: text, proofread: { _ in nil })
+        harness.controller.passedOfferRules = .init(isEnabled: { true }, isStillASlip: { _ in true })
+        harness.controller.noteOffer(typed: "worng", options: ["wrong", "wring"], textBefore: "this is the ")
+        return harness
+    }
+
+    func test_passedOffer_isAskedOnceTheWriterPauses_andTabFixesIt() async throws {
+        // #given a slip typed past, and a key just heard
+        let harness = passedOfferHarness()
+        _ = harness.controller.observe(Self.letter)
+        XCTAssertTrue(harness.panel.reviews.isEmpty)
+
+        // #when the writer stops for a second
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        XCTAssertEqual(harness.panel.reviews.count, 1)
+        XCTAssertTrue(harness.controller.isShowingFix)
+
+        // #then a Tab at that very moment was for the strip: it is kept from the app and picks nothing
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        XCTAssertTrue(harness.controller.isShowingFix)
+
+        // #and a Tab once the card has been seen fixes the word and keeps what was typed after it
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(harness.inserter.replacements.first?.text, "rong build ")
+    }
+
+    func test_passedOffer_typingOnClosesTheCard_andItDoesNotComeBack() {
+        let harness = passedOfferHarness()
+        harness.controller.askAboutPassedOffers()
+        XCTAssertFalse(harness.controller.observe(Self.letter))
+        XCTAssertFalse(harness.controller.isShowingFix)
+        harness.controller.askAboutPassedOffers()
+        XCTAssertEqual(harness.panel.reviews.count, 1)
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+    }
+
+    func test_passedOffer_dismissedOnTheBar_orSwitchedOff_isNotAsked() {
+        let dismissed = passedOfferHarness()
+        dismissed.controller.noteOfferDismissed(typed: "worng")
+        dismissed.controller.askAboutPassedOffers()
+        XCTAssertTrue(dismissed.panel.reviews.isEmpty)
+
+        let off = passedOfferHarness()
+        off.controller.passedOfferRules?.isEnabled = { false }
+        off.controller.askAboutPassedOffers()
+        XCTAssertTrue(off.panel.reviews.isEmpty)
+    }
+
+    func test_passedOffer_onAReadFromBeforeTheKeys_isNotAsked() {
+        let harness = passedOfferHarness()
+        harness.controller.passedOfferRules?.isBehindTheKeys = { _ in true }
+        harness.controller.askAboutPassedOffers()
+        XCTAssertTrue(harness.panel.reviews.isEmpty)
+    }
+
     func test_review_escapeKeepsTheTypedWord() {
         let harness = makeHarness(sentence: "I went their with adres book. ", proofread: Self.twoFlags)
         harness.controller.noteTypedText(harness.focus.snapshot.context!.precedingText, caretRect: .zero, focusChangeSequence: 1)
@@ -593,6 +653,8 @@ final class SentenceCheckControllerTests: XCTestCase {
         DispatchQueue.main.async { fence.fulfill() }
         wait(for: [fence], timeout: 1)
     }
+
+    private static let letter = CapturedInputEvent(kind: .textMutation, keyCode: 0, characters: "a", flags: [])
 
     private static func key(_ keyCode: CGKeyCode) -> CapturedInputEvent {
         CapturedInputEvent(kind: .navigation, keyCode: keyCode, characters: "", flags: [])

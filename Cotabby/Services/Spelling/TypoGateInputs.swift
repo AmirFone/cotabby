@@ -17,6 +17,8 @@ struct SpellingEngineDependencies {
     let memory: PersonalCorrectionMemory?
     let bigrams: BigramContextModel?
     let refiner: WordIntentRefiner?
+    /// The text read is not the field's whole text (`FocusedInputSnapshot.textBeginsMidField`).
+    var textBeginsMidField = false
     /// How often the writer has written `second` right after `first` (their own sentences), so a fix
     /// that fits the writer's phrasing outranks one that only fits books.
     var personalPairCount: ((_ first: String, _ second: String) -> Int)?
@@ -131,7 +133,7 @@ final class TypoGateInputs {
         // for a word inside code the writer marked with backticks (`git comit`): the command may
         // be meant as typed, so it is offered and never changed unasked. And for the first word of
         // a quotation, which may be quoted for how it is spelled (`it is called "adress `).
-        if isJoined || CurrentWordExtractor.isInsideMarkedCode(precedingText) || CurrentWordExtractor.opensAQuotation(precedingText) {
+        if isJoined || isInsideMarkedCode || CurrentWordExtractor.opensAQuotation(precedingText) {
             guard settings.offerTypoCorrections else { return .proceed }
             var offersOnly = TypoGate.Settings(
                 suppressCompletionsOnTypo: settings.suppressCompletionsOnTypo, offerTypoCorrections: true, automaticallyFixTypos: false
@@ -609,6 +611,10 @@ final class TypoGateInputs {
         return ranked.indices.map {
             AutoFixFeatures.vector(typo: word, ranked: ranked, index: $0, capitalizedMidSentence: capitalized)
         }
+    }
+
+    private var isInsideMarkedCode: Bool {
+        CurrentWordExtractor.isInsideMarkedCode(precedingText, beginsMidField: dependencies.textBeginsMidField)
     }
 
     func rankedCandidates(forFinishedWord word: String) -> [RankedSpellingCandidate] {

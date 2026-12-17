@@ -96,8 +96,9 @@ nonisolated struct AutoFixOutcomeTracker {
     func isAwaitingFix(in precedingText: String, field: UInt64 = 0, element: String? = nil) -> Bool {
         pending.contains { item in
             guard !item.wasSeen, item.isIn(field: field, element: element),
-                  precedingText.hasPrefix(item.textBefore) else { return false }
-            let rest = precedingText.dropFirst(item.textBefore.count)
+                  let textBefore = CaretWindowStart.realigned(item.textBefore, to: precedingText),
+                  precedingText.hasPrefix(textBefore) else { return false }
+            let rest = precedingText.dropFirst(textBefore.count)
             let word = rest.prefix { $0.isLetter || $0 == "'" || $0 == "’" }
             let after = rest.dropFirst(word.count)
             return word.lowercased() == item.typo && !after.isEmpty
@@ -134,6 +135,7 @@ nonisolated struct AutoFixOutcomeTracker {
             // Both names are kept current: an app can give the box a new element first and a new
             // number later, and a fix that still carried the old element then matched neither.
             if let element { item.element = element }
+            item.textBefore = CaretWindowStart.realigned(item.textBefore, to: precedingText) ?? item.textBefore
             switch Self.step(for: &item, precedingText: precedingText, trailingText: trailingText) {
             case .wait:
                 return item

@@ -327,7 +327,7 @@ private extension Character {
     }
 }
 
-private extension String {
+nonisolated extension String {
     func trimmingTrailingWhitespace() -> String {
         var view = Substring(self)
         while let last = view.last, last.isWhitespace {

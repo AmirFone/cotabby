@@ -27,6 +27,8 @@ struct FocusedInputContext: Equatable, Sendable {
     /// layout estimator can anchor to the field's real padding instead of guessed insets.
     let observedContentEdges: ObservedContentEdges?
     let precedingText: String
+    /// See `FocusedInputSnapshot.textBeginsMidField`.
+    let textBeginsMidField: Bool
     let trailingText: String
     let selection: NSRange
     let isSecure: Bool
@@ -62,6 +64,7 @@ struct FocusedInputContext: Equatable, Sendable {
         observedCharWidth = snapshot.observedCharWidth
         observedContentEdges = snapshot.observedContentEdges
         precedingText = snapshot.precedingText
+        textBeginsMidField = snapshot.textBeginsMidField
         trailingText = snapshot.trailingText
         selection = snapshot.selection
         isSecure = snapshot.isSecure

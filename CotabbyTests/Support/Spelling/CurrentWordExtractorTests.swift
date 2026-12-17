@@ -481,6 +481,64 @@ final class CurrentWordExtractorTests: XCTestCase {
         XCTAssertFalse(CurrentWordExtractor.isInsideMarkedCode(text))
     }
 
+    func test_isInsideMarkedCode_aSpanInThreeBackticksOnOneLine_opensNoBlock() {
+        // #given a line that is one span, closed where it ends
+        let text = "```git commit```\nThen recieve "
+
+        // #when / #then the next line is prose
+        XCTAssertFalse(CurrentWordExtractor.isInsideMarkedCode(text))
+    }
+
+    func test_isInsideMarkedCode_aFenceWithALanguage_opensABlockEvenAfterAStrayFence() {
+        // #given a fence nobody closed and a block opened after it
+        let text = "```\nNotes\n\n```swift\nlet totl "
+
+        // #when / #then the caret is in code
+        XCTAssertTrue(CurrentWordExtractor.isInsideMarkedCode(text))
+    }
+
+    /// Pages of Markdown with code blocks, cut at every line as a long field is cut.
+    func test_isInsideMarkedCode_whereverALongTextIsCut_tellsProseFromCode() {
+        for opening in ["```", "```json", "  ```"] {
+            // #given a page whose blocks stand between empty lines, and a caret after it or in it
+            let step = "Run this and read the result:\n\n\(opening)\nnpm run build\n\nconst total = 4;\n```\n\n"
+            let page = String(repeating: step, count: 80)
+            let lines = step.split(separator: "\n", omittingEmptySubsequences: false).dropLast()
+            for cut in lines.indices {
+                let start = lines[..<cut].reduce(0) { $0 + $1.count + 1 }
+                let rest = String(page.dropFirst(start))
+
+                // #when / #then prose below is prose, and an open block is code
+                XCTAssertFalse(CurrentWordExtractor.isInsideMarkedCode(rest + "Then recieve ", beginsMidField: true), "\(opening) cut at line \(cut)")
+                XCTAssertTrue(CurrentWordExtractor.isInsideMarkedCode(rest + "\(opening)\ngit comit ", beginsMidField: true), "\(opening) cut at line \(cut)")
+            }
+        }
+    }
+
+    func test_isInsideMarkedCode_longTextReadWhole_countsFromItsBeginning() {
+        // #given blocks with an empty line at their end or start, in a text longer than the smaller window
+        let log = String(repeating: "worker 4 finished in 12 ms\n", count: 180)
+        XCTAssertFalse(CurrentWordExtractor.isInsideMarkedCode("The log:\n```\n\(log)\n```\nWe recieve "))
+        XCTAssertTrue(CurrentWordExtractor.isInsideMarkedCode("The log:\n```\n\(log)\n```\nand\n```\ngit comit "))
+        XCTAssertTrue(CurrentWordExtractor.isInsideMarkedCode("The log:\n```\n\n\(log)git comit "))
+    }
+
+    func test_isInsideMarkedCode_belowAPasteTooLongToBeReadWhole_isProse() {
+        // #given the end of a fenced paste whose beginning was not read, with no empty line around the fence
+        let rows = String(repeating: "    \"status\": \"active\",\n", count: 300) + "}\n"
+        XCTAssertFalse(CurrentWordExtractor.isInsideMarkedCode(rows + "```\nCan you recieve ", beginsMidField: true))
+        // #and the same fence below a line that leads up to a block
+        let prose = String(repeating: "We went over the plan again today.\n", count: 300)
+        XCTAssertTrue(CurrentWordExtractor.isInsideMarkedCode(prose + "Here it is:\n```\ngit comit ", beginsMidField: true))
+    }
+
+    func test_isInsideMarkedCode_proseTypedBehindTheClosingFence_isProse() {
+        for behind in [" Can you tell me why we recieve ", ".\nWe recieve ", " and wait for it.\nWe recieve "] {
+            XCTAssertFalse(CurrentWordExtractor.isInsideMarkedCode("Look:\n```\nnpm run build\n```" + behind), behind)
+        }
+        XCTAssertTrue(CurrentWordExtractor.isInsideMarkedCode("Look:\n```swift \nlet comit "))
+    }
+
     func test_isInsideMarkedCode_textWithNoBackticks_isFalse() {
         XCTAssertFalse(CurrentWordExtractor.isInsideMarkedCode("We recieve the notes "))
     }

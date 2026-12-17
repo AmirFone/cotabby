@@ -307,27 +307,78 @@ enum CurrentWordExtractor {
     /// slip-like command or flag was changed unasked. The spelling gate offers fixes inside code
     /// and never makes one.
     ///
+    /// A fence line is three backticks; with another backtick after them the line is an inline
+    /// span. A fence with a language name (one word) only ever opens a block. With more words behind
+    /// it, it is a closing fence the writer typed on after: read as an opening one, it made all
+    /// the rest of the message code.
+    ///
+    /// Long text arrives without its beginning, and the cut can fall inside a block. Counted from
+    /// there, every fence is taken for its opposite, and all the prose below a pasted page of
+    /// Markdown read as code. For such a text (`beginsMidField`) `startsInsideABlock` settles which
+    /// side it begins on. A text that was read whole begins outside, whatever it looks like.
+    ///
     /// Read as UTF-8 bytes: the backtick and the line feed are ASCII, which never occurs inside
-    /// another character's bytes, and this runs at every finished word over a field of up to
-    /// 8,192 units. Text with no backtick in it, nearly all of it, costs one scan for that byte.
-    static func isInsideMarkedCode(_ precedingText: String) -> Bool {
-        let backtick = UInt8(ascii: "`")
+    /// another character's bytes, and this runs at every finished word over a field of 8,192
+    /// units or more. Text with no backtick in it, nearly all of it, costs one scan for that byte.
+    static func isInsideMarkedCode(_ precedingText: String, beginsMidField: Bool = false) -> Bool {
         let bytes = precedingText.utf8
         guard bytes.contains(backtick) else { return false }
-        let fence = Array("```".utf8)
-        let isFence = { (line: Substring.UTF8View.SubSequence) in
-            line.drop { $0 == UInt8(ascii: " ") || $0 == UInt8(ascii: "\t") }.starts(with: fence)
-        }
-        var isInFence = false
-        var currentLine = bytes[...]
-        for line in bytes[...].split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false) {
-            currentLine = line
-            if isFence(line) { isInFence.toggle() }
-        }
+        let lines = bytes[...].split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
+        let fences = lines.indices.compactMap { index in fence(in: lines[index]).map { (line: index, opens: $0 == .opening) } }
+        var isInFence = beginsMidField && startsInsideABlock(lines: lines, fences: fences)
+        for fence in fences { isInFence = fence.opens || !isInFence }
         // On a fence's own line the caret is in its language name after an opening fence, and
         // past the block after a closing one.
-        if isFence(currentLine) { return isInFence }
-        return isInFence || currentLine.lazy.filter { $0 == backtick }.count % 2 == 1
+        if fences.last?.line == lines.indices.last { return isInFence }
+        return isInFence || (lines.last ?? bytes[...]).lazy.filter { $0 == backtick }.count % 2 == 1
+    }
+
+    private static let backtick = UInt8(ascii: "`")
+
+    private enum Fence {
+        /// Three backticks and a language name.
+        case opening
+        /// Three backticks alone, which open a block or close one.
+        case bare
+    }
+
+    private static func isBlank(_ byte: UInt8) -> Bool {
+        byte == UInt8(ascii: " ") || byte == UInt8(ascii: "\t") || byte == UInt8(ascii: "\r")
+    }
+
+    private static func fence(in line: Substring.UTF8View) -> Fence? {
+        let marked = line.drop(while: isBlank)
+        guard marked.prefix(3).elementsEqual(repeatElement(backtick, count: 3)) else { return nil }
+        let name = marked.drop { $0 == backtick }.drop(while: isBlank)
+        guard !name.contains(backtick) else { return nil }
+        let isOneWord = name.first.map { (UInt8(ascii: "A")...UInt8(ascii: "z")).contains($0) } == true
+            && !name.reversed().drop(while: isBlank).contains(where: isBlank)
+        return isOneWord ? .opening : .bare
+    }
+
+    /// Whether a text that may have lost its beginning starts inside a fenced block, from what
+    /// stands around its fences: a language name opens, an empty line in front and none behind
+    /// opens, the reverse closes. Each fence that shows its side votes for where the text began,
+    /// since fences take turns. The last one does not vote by its empty lines: what follows it is
+    /// the line being typed.
+    ///
+    /// With no vote either way, the line above the first fence decides. One that leads up to a block
+    /// (`Here is the log:`) or is empty stands outside; anything else is most likely the end of a
+    /// paste too long to be read whole, which is how most blocks that lose their beginning do.
+    private static func startsInsideABlock(lines: [Substring.UTF8View], fences: [(line: Int, opens: Bool)]) -> Bool {
+        let isEmpty = { (index: Int) in
+            !lines.indices.contains(index) || lines[index].allSatisfy(isBlank)
+        }
+        var votesForInside = 0
+        for (turn, fence) in fences.enumerated() {
+            let followsEmpty = isEmpty(fence.line - 1)
+            let opens = fence.opens || followsEmpty
+            guard fence.opens || (turn < fences.count - 1 && followsEmpty != isEmpty(fence.line + 1)) else { continue }
+            votesForInside += opens == (turn % 2 == 0) ? -1 : 1
+        }
+        guard votesForInside == 0, let first = fences.first, !first.opens, !isEmpty(first.line - 1) else { return votesForInside > 0 }
+        let last = lines[first.line - 1].last { !isBlank($0) }
+        return !":.?!".utf8.contains(last ?? 0)
     }
 
     /// Filter out tokens that are not natural-language words so we never slap a "typo" flag onto the

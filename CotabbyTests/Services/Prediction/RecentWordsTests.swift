@@ -314,6 +314,24 @@ final class RecentWordsTests: XCTestCase {
         XCTAssertEqual(finished, "release-notes")
     }
 
+    func test_tokenFinished_whereTheWindowMovesOnAStep_isTheToken() {
+        // #given a note whose window loses a step of its beginning with the space just typed
+        let limit = FocusSnapshotResolver.focusedTextContextWindowUTF16 + CaretWindowStart.step - 1
+        let filler = String(repeating: "We went over the plan. ", count: 600)
+        let note = String(filler.suffix(limit - "release-notes".count)) + "release-notes"
+        let read = { (text: String) in
+            FocusSnapshotResolver.caretTextWindow(
+                text: text, selection: NSRange(location: (text as NSString).length, length: 0)
+            ).precedingText
+        }
+        let (before, now) = (read(note), read(note + " "))
+        XCTAssertLessThan(now.utf16.count, before.utf16.count, "the window has to move for this test to say anything")
+
+        // #when the space is noticed, the later read being the shorter one
+        // #then the token is found all the same
+        XCTAssertEqual(RecentWords.tokenFinished(before: before, now: now), "release-notes")
+    }
+
     func test_tokenFinished_whenTheFullWindowChangedNearTheCaret_isNothing() {
         // #given two full windows whose last letters differ, not only slide on
         let text = String(repeating: "We went over the plan. ", count: 400)
