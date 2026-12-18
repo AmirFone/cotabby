@@ -50,6 +50,15 @@ nonisolated struct ProblemNote: Codable, Equatable, Sendable, Identifiable {
     let text: String
     let moment: Moment
     var version: String?
+    /// The file name of the picture of the screen saved with the note, in the folder beside the
+    /// record (`TrainingLog.pictureFolderName`). Nil for a note without one, and for every note
+    /// written before notes could have one.
+    var picture: String?
+    /// The picture itself, as PNG, in an export only: there it is written into the note as
+    /// base64 (how `JSONEncoder` writes `Data`), so the export is one file that can be handed
+    /// over whole. The live record keeps the picture as a file and this stays nil there, so the
+    /// record a writer opens stays small and readable.
+    var picturePNG: Data?
 
     init(id: String = UUID().uuidString, kind: Kind, text: String, moment: Moment, version: String? = nil) {
         self.id = id
@@ -63,6 +72,12 @@ nonisolated struct ProblemNote: Codable, Equatable, Sendable, Identifiable {
     /// the caret (an open code block, a long paste).
     static let mostBefore = 4_000
     static let mostAfter = 500
+
+    /// The AX identifier of the card's window. The focus tracker lets Cotabby work in the card's one
+    /// text box (`SelfCaptureGate`): the writer types a note as they type anything, slips included,
+    /// and asked for the strip and the fixes there too. Set on the window and not on the box, because
+    /// the box is a SwiftUI `TextField` and its identifier never reaches the AppKit field.
+    static let cardAccessibilityIdentifier = "com.cotabby.problem-note.card"
 }
 
 /// What Cotabby did in the last half minute, kept in memory and written only into a note the writer

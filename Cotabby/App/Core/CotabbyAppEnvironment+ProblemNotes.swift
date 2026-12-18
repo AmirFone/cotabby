@@ -31,13 +31,30 @@ extension CotabbyAppEnvironment {
                     recent: trainingLog.recentSummary
                 )
             },
-            save: { if !trainingLog.noteProblem($0) { throw ProblemNoteNotSaved() } }
+            save: { note, picture in if !trainingLog.noteProblem(note, picture: picture) { throw ProblemNoteNotSaved() } },
+            takePicture: { [weak focusModel] in
+                // The field the writer was in, read now: once the card is up, the focus is the card.
+                guard let context = focusModel?.snapshot.context, !context.isSecure,
+                      context.bundleIdentifier != Bundle.main.bundleIdentifier else { return nil }
+                return await pictureOfTheScreen(around: context)
+            }
         )
+    }
+
+    /// The window around the field, as a PNG, the size the review of a note needs: enough lines
+    /// above the caret to see what was being written, and small enough to keep many of. Nil without
+    /// Screen Recording permission or a window to take. ScreenCaptureKit takes the app's own window
+    /// alone, so none of Cotabby's panels is in it.
+    private static func pictureOfTheScreen(around context: FocusedInputSnapshot) async -> Data? {
+        guard CGPreflightScreenCaptureAccess(),
+              let shot = try? await WindowScreenshotService().captureSnapshot(around: context, snapshotDimension: 1_400)
+        else { return nil }
+        return NSBitmapImageRep(cgImage: shot.image).representation(using: .png, properties: [:])
     }
 
     static func listen(
         for notes: ProblemNoteController, inputMonitor: InputMonitor, focusModel: FocusTrackingModel,
-        panels: [CandidateListPanelController]
+        panels: [CandidateListPanelController], trainingLog: TrainingLog
     ) {
         for panel in panels {
             panel.onFeedback = { [weak notes] shown in notes?.open(near: NSEvent.mouseLocation, shown: shown) }
@@ -48,11 +65,14 @@ extension CotabbyAppEnvironment {
                 isSecureField: focusModel?.snapshot.context?.isSecure ?? false
             ))
         }
-        // The card has the keyboard while it is up, and what is typed there is not the writer's
-        // text: no strip, no fixes, and nothing of it in the training record. Only while it has
-        // it: left up behind a click into the text, the card is not what is being typed in.
-        let wasProcessing = inputMonitor.shouldProcessEventsProvider
-        inputMonitor.shouldProcessEventsProvider = { [weak notes] in notes?.cardHasKeys != true && wasProcessing() }
+        // What is typed in the card is not the writer's text, so none of it goes into the training
+        // record. It is still typed by the same writer, slips and all, and the strip and the fixes
+        // work there as in any field: the card's box is one of the two of Cotabby's own that the
+        // focus tracker reads (`ProblemNote.cardAccessibilityIdentifier`). They used to stand down
+        // for the whole card, and the note asking for help was the one place without it.
+        trainingLog.standsDown = { [weak notes, weak focusModel] in
+            notes?.cardHasKeys == true || focusModel?.snapshot.bundleIdentifier == Bundle.main.bundleIdentifier
+        }
         guard !AppDelegate.isRunningUnderXCTest else { return }
         notes.shortcut = GlobalHotKey(keyCode: kVK_ANSI_F, modifiers: controlKey | optionKey) { [weak notes, weak focusModel] in
             let caret = focusModel?.snapshot.context?.caretRect

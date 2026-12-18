@@ -147,6 +147,20 @@ extension SuggestionCoordinatorSpellingModelTests {
         writer.stop()
     }
 
+    func test_slipInAQuoteTheAppDrewFromTheTypedMark_isFixed() async throws {
+        // #given a chat box that draws `> ` as a quote and drops the `>`, so the keys hold a
+        // character the field never will
+        let writer = try makeWriter(session: .slowApp)
+        writer.field.habits = [.drawsQuotes, .trailingLineBreak]
+
+        // #when a quoted line with a slip in it is typed in one go
+        await writer.type("> the numbers look rihgt to me ")
+        await writer.settle()
+
+        // #then the slip is fixed like one in any other line
+        XCTAssertEqual(writer.field.text, " The numbers look right to me ", writer.field.trail.joined(separator: "\n"))
+    }
+
     func test_documentsTypedSteadily_endAsMeant() async throws { try await typeAllDocuments(.steady) }
     func test_documentsTypedFast_endAsMeant() async throws { try await typeAllDocuments(.fast) }
     func test_documentsTypedIntoAnUnevenApp_endAsMeant() async throws { try await typeAllDocuments(.unevenApp) }

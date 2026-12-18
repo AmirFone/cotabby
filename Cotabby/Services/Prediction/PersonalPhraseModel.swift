@@ -148,6 +148,11 @@ final class PersonalPhraseModel {
         return (total, found)
     }
 
+    /// Times the writer has typed `word` (lowercased) in everything learned so far.
+    func uses(of word: String) -> Int {
+        counts[""]?[word] ?? 0
+    }
+
     /// Times the writer wrote `second` directly after `first` (both lowercased).
     func pairCount(first: String, second: String) -> Int {
         counts[first]?[second] ?? 0

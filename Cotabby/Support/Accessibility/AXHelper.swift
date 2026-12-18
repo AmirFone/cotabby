@@ -373,6 +373,31 @@ enum AXHelper {
         return rect
     }
 
+    /// Whether the app draws the text at the caret as code. Chat apps such as Teams turn typed
+    /// backticks into a code block or an inline code span as they are typed, and the text read
+    /// then has no backticks to tell code by. Web engines mark such text `AXCodeStyleGroup`.
+    ///
+    /// The caret is not an element, so the point just before it is hit-tested: there sits the
+    /// last letter typed. From there the climb stops at the field itself, where code would have
+    /// been met already, and after a few steps, since a code mark is never far above a letter.
+    /// A hit in another application (a panel over the caret) says nothing about the field.
+    static func isDrawnAsCode(beforeCaret caretRect: CGRect, processIdentifier: pid_t) -> Bool {
+        let point = CGPoint(x: caretRect.minX - 2, y: caretRect.midY)
+        guard var current = element(atCocoaPoint: point) else { return false }
+        var hitProcess: pid_t = 0
+        guard AXUIElementGetPid(current, &hitProcess) == .success, hitProcess == processIdentifier else { return false }
+        for _ in 0..<6 {
+            if stringValue(for: kAXSubroleAttribute as CFString, on: current) == codeStyleSubrole { return true }
+            let role = stringValue(for: kAXRoleAttribute as CFString, on: current) ?? ""
+            if isKnownEditableRole(role) || role == kAXWindowRole as String { return false }
+            guard let parent = parentElement(of: current) else { return false }
+            current = parent
+        }
+        return false
+    }
+
+    private static let codeStyleSubrole = "AXCodeStyleGroup"
+
     // MARK: - Text Markers (Chromium / WebKit contenteditable selection)
 
     private static let selectedTextMarkerRangeAttribute = "AXSelectedTextMarkerRange" as CFString
@@ -641,15 +666,23 @@ enum AXHelper {
     /// path. Used for surface conditioning (the title carries the email subject, document name,
     /// channel, or page title) and cached per field session by the caller.
     static func windowTitle(near element: AXUIElement) -> String? {
-        guard let value = copyAttributeValue(kAXWindowAttribute as CFString, on: element) else {
-            return nil
-        }
-        guard CFGetTypeID(value) == AXUIElementGetTypeID() else {
+        window(of: element).flatMap { stringValue(for: kAXTitleAttribute as CFString, on: $0) }
+    }
+
+    /// The AX identifier of the window containing `element`, what `NSWindow.setAccessibilityIdentifier`
+    /// surfaces. Cotabby tags the windows it lets itself work in (the problem note's card) and reads
+    /// this only when one of its own windows has the focus. Same single bounded read as `windowTitle`.
+    static func windowIdentifier(near element: AXUIElement) -> String? {
+        window(of: element).flatMap(accessibilityIdentifier(of:))
+    }
+
+    private static func window(of element: AXUIElement) -> AXUIElement? {
+        guard let value = copyAttributeValue(kAXWindowAttribute as CFString, on: element),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else {
             return nil
         }
         // Same Core Foundation bridging rule as `parentElement(of:)`.
-        let window = unsafeBitCast(value, to: AXUIElement.self)
-        return stringValue(for: kAXTitleAttribute as CFString, on: window)
+        return unsafeBitCast(value, to: AXUIElement.self)
     }
 
     /// Best-effort, fail-safe read of the web page URL near `element`, used only for per-site rules.

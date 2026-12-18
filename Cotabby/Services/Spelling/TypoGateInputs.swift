@@ -19,9 +19,17 @@ struct SpellingEngineDependencies {
     let refiner: WordIntentRefiner?
     /// The text read is not the field's whole text (`FocusedInputSnapshot.textBeginsMidField`).
     var textBeginsMidField = false
+    /// Whether the app draws the text at the caret as code: a code block or an inline code span
+    /// that a chat app made from the backticks as they were typed, so the text read has none
+    /// (see `AXHelper.isDrawnAsCode`). Asked only when a word is about to be changed unasked, since
+    /// it is a round trip to the app. Nil, in the command-line replay, is never code.
+    var isCaretInDrawnCode: (() -> Bool)?
     /// How often the writer has written `second` right after `first` (their own sentences), so a fix
     /// that fits the writer's phrasing outranks one that only fits books.
     var personalPairCount: ((_ first: String, _ second: String) -> Int)?
+    /// How many times the writer has typed a word in their own finished sentences (see
+    /// `PersonalPhraseModel.uses(of:)`), so a word of theirs can lead the bar for their slip.
+    var personalWordUses: ((_ word: String) -> Int)?
     /// The n-gram table's likelihood of a word after the text before it (see
     /// `NextWordPredictor.contextScore`); up to three words of context against the bigrams' one.
     var sentenceContextScore: ((_ textBefore: String, _ word: String) -> Double)?
@@ -134,23 +142,40 @@ final class TypoGateInputs {
         // be meant as typed, so it is offered and never changed unasked. And for the first word of
         // a quotation, which may be quoted for how it is spelled (`it is called "adress `).
         if isJoined || isInsideMarkedCode || CurrentWordExtractor.opensAQuotation(precedingText) {
-            guard settings.offerTypoCorrections else { return .proceed }
-            var offersOnly = TypoGate.Settings(
-                suppressCompletionsOnTypo: settings.suppressCompletionsOnTypo, offerTypoCorrections: true, automaticallyFixTypos: false
-            )
-            offersOnly.choiceListMaximumMargin = settings.choiceListMaximumMargin
-            offersOnly.singleOfferMinimumScore = settings.singleOfferMinimumScore
-            offersOnly.midWordMinimumLength = settings.midWordMinimumLength
-            let decision = TypoGate.resolve(
-                precedingText: precedingText,
-                settings: offersOnly,
-                isTypo: isTypo,
-                isWordInProgress: isWordInProgress,
-                candidates: candidates(_:isMidWord:)
-            )
-            if case .suppress = decision { return .proceed }
-            return decision
+            return offeringOnly(settings: settings)
         }
+        let decision = deciding(settings: settings)
+        // Code a chat app drew from typed backticks has no backticks left in the text, so only
+        // the app can say the caret is in it. The question is a round trip to the app, so it is
+        // asked only of a word about to be changed: in a code block, `retrun` was fixed and the
+        // `if` starting a line got a capital.
+        if case .applyCorrection = decision, dependencies.isCaretInDrawnCode?() == true {
+            return offeringOnly(settings: settings)
+        }
+        return decision
+    }
+
+    /// The decision with nothing changed unasked: the fix is offered, never made.
+    private func offeringOnly(settings: TypoGate.Settings) -> TypoGateDecision {
+        guard settings.offerTypoCorrections else { return .proceed }
+        var offersOnly = TypoGate.Settings(
+            suppressCompletionsOnTypo: settings.suppressCompletionsOnTypo, offerTypoCorrections: true, automaticallyFixTypos: false
+        )
+        offersOnly.choiceListMaximumMargin = settings.choiceListMaximumMargin
+        offersOnly.singleOfferMinimumScore = settings.singleOfferMinimumScore
+        offersOnly.midWordMinimumLength = settings.midWordMinimumLength
+        let decision = TypoGate.resolve(
+            precedingText: precedingText,
+            settings: offersOnly,
+            isTypo: isTypo,
+            isWordInProgress: isWordInProgress,
+            candidates: candidates(_:isMidWord:)
+        )
+        if case .suppress = decision { return .proceed }
+        return decision
+    }
+
+    private func deciding(settings: TypoGate.Settings) -> TypoGateDecision {
         if let slip = caseSlipDecision(settings: settings) { return slip }
         let decision = TypoGate.resolve(
             precedingText: precedingText,
@@ -406,8 +431,11 @@ final class TypoGateInputs {
             guard !isMidWord else {
                 return self.inPreferredSpelling(ranked(personal).map(self.inPersonalCasing)).map(\.candidate)
             }
-            let judged = self.judgedWithoutLeadingHabit(word: word, personal: personal, ranked: ranked)
-                ?? self.orderedByModel(ranked(personal), word: word)
+            let judged = self.withTheWritersOwnWordFirst(
+                self.judgedWithoutLeadingHabit(word: word, personal: personal, ranked: ranked)
+                    ?? self.orderedByModel(ranked(personal), word: word),
+                word: word
+            )
             let ordered = self.inPreferredSpelling(judged.map(self.inPersonalCasing))
             self.rankedByFinishedWord[word] = ordered
             return ordered.prefix(SpellingCandidateRanker.maxCandidates).map(\.candidate)
@@ -482,6 +510,16 @@ final class TypoGateInputs {
               habit.count < SpellingCandidateRanker.habitAutoCount else { return nil }
         let unassisted = orderedByModel(ranked([:]), word: word)
         return unassisted.first?.candidate.term.lowercased() == habit.term ? unassisted : nil
+    }
+
+    /// The judged candidates with the writer's own word moved first, when there is one
+    /// (`SpellingCandidateRanker.writersOwnWordFirst`). The judge's confidence was for another
+    /// word, so none is left: the bar is shown and the writer picks.
+    private func withTheWritersOwnWordFirst(_ judged: [RankedSpellingCandidate], word: String) -> [RankedSpellingCandidate] {
+        guard let uses = dependencies.personalWordUses,
+              let reordered = SpellingCandidateRanker.writersOwnWordFirst(judged, typo: word, uses: uses) else { return judged }
+        confidenceByFinishedWord[word] = 0
+        return reordered
     }
 
     /// The model's probability that the best fix for a just-ranked finished word is the intended

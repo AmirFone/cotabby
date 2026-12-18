@@ -249,6 +249,22 @@ extension WordPredictionControllerTests {
         XCTAssertEqual(log.edits.map(\.how), ["unverified"])
     }
 
+    func test_fixFollowedByEverythingSelectedAndDeleted_endsItsCheckAtTheNextRead() {
+        // #given `teh` fixed to `the`, and the writer selecting everything and deleting it before
+        // the field was read with the fix
+        let log = EditNoteLog()
+        let harness = harnessAfterFix(log: log)
+        _ = harness.controller.observe(Self.key(0, flags: .maskCommand))
+        _ = harness.controller.observe(Self.typed("", keyCode: 51))
+
+        // #when the field is next read, with no spelling pass to ask about the check (it waits
+        // for the field to show the keys, which the open check kept from being told)
+        harness.focus.publish(precedingText: "", focusChangeSequence: 1)
+
+        // #then the check ends there, not when it runs out three seconds later
+        XCTAssertEqual(log.edits.map(\.how), ["unverified"])
+    }
+
     func test_movingToAnotherField_endsTheCheck_andLaterReadsAreNotRepaired() {
         // #given a pick
         let log = EditNoteLog()

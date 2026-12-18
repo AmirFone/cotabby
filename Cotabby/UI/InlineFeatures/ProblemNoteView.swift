@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import SwiftUI
 
@@ -14,6 +15,16 @@ final class ProblemNoteViewModel: ObservableObject {
     @Published var isSaved = false
     /// The last Save did not reach the disk; the text stays on the card for another try.
     @Published var saveFailed = false
+    /// A picture (PNG) of the window the writer was typing in, taken as the card opened. Nil
+    /// until it comes in, and when none could be taken.
+    @Published var picture: Data? {
+        didSet { thumbnail = picture.flatMap(NSImage.init(data:)) }
+    }
+    /// The picture decoded once for the card, not at every redraw of it.
+    private(set) var thumbnail: NSImage?
+    /// Whether the picture goes with the note. On: the writer asked to show the screen with a
+    /// note, and sees on the card exactly what would go.
+    @Published var addsPicture = true
     var moment = ProblemNote.Moment()
 
     func start(with moment: ProblemNote.Moment) {
@@ -24,6 +35,8 @@ final class ProblemNoteViewModel: ObservableObject {
         showsDetails = false
         isSaved = false
         saveFailed = false
+        picture = nil
+        addsPicture = true
     }
 }
 
@@ -90,6 +103,9 @@ struct ProblemNoteView: View {
                     .font(.system(size: 12, design: .rounded))
                     .foregroundStyle(PopupTheme.primaryText)
             }
+            if let thumbnail = model.thumbnail {
+                pictureRow(thumbnail)
+            }
             DisclosureGroup("See what gets saved with it", isExpanded: $model.showsDetails) {
                 ProblemMomentView(moment: model.moment)
                     .padding(.top, 6)
@@ -108,6 +124,25 @@ struct ProblemNoteView: View {
         .padding(14)
         .frame(width: 400)
         .onAppear { isWriting = true }
+    }
+
+    /// The picture of the screen, small, beside the box that says whether it goes with the note.
+    /// Shown at all only when one was taken, so a card without Screen Recording looks as before.
+    private func pictureRow(_ thumbnail: NSImage) -> some View {
+        HStack(spacing: 10) {
+            Toggle("Add this picture of the screen", isOn: $model.addsPicture)
+                .toggleStyle(.checkbox)
+                .font(.system(size: 12, design: .rounded))
+                .foregroundStyle(PopupTheme.primaryText)
+            Spacer(minLength: 0)
+            Image(nsImage: thumbnail)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: 120, maxHeight: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+                .opacity(model.addsPicture ? 1 : 0.35)
+                .accessibilityLabel("Picture of the screen")
+        }
     }
 
     /// Two rows by hand: five titles do not fit one row at this width, and a wrapping layout is

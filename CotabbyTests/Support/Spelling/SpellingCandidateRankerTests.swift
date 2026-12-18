@@ -428,3 +428,71 @@ final class SpellingCandidateRankerTests: XCTestCase {
         XCTAssertEqual(symSpell.count(of: "cannot"), 60_000_000)
     }
 }
+
+/// A word the writer types every day leads the bar for a slip of theirs, over a word the
+/// dictionary and the judge prefer (`SpellingCandidateRanker.writersOwnWordFirst`). Neutral
+/// words here; the shape is a slip that sounds like a common word and is spelled like theirs.
+final class WritersOwnWordFirstTests: XCTestCase {
+    private func ranked(_ terms: [String]) -> [RankedSpellingCandidate] {
+        terms.enumerated().map { place, term in
+            RankedSpellingCandidate(
+                candidate: SpellingCandidate(term: term, score: 1.2 - 0.1 * Double(place)), signals: SpellingCandidateSignals()
+            )
+        }
+    }
+
+    func test_wordTheWriterUsesFarMore_movesToTheFront() {
+        // #given a common word first, and the writer's own word second
+        let uses = ["harbor": 300, "harder": 4]
+
+        // #when the order is checked against what they type
+        let order = SpellingCandidateRanker.writersOwnWordFirst(ranked(["harder", "harbor", "garden"]), typo: "harbir") { uses[$0] ?? 0 }
+
+        // #then their word leads and the others keep their order behind it
+        XCTAssertEqual(order?.map(\.candidate.term), ["harbor", "harder", "garden"])
+    }
+
+    /// Measured on the writer's own week: their everyday words are near many slips, and moving
+    /// one up when it was no closer in spelling put the right word lower more often than not.
+    func test_wordTheWriterUsesFarMore_butSpelledNoCloser_doesNotMove() {
+        // #given a slip one letter from both words
+        let uses = ["harbor": 300, "harder": 4]
+
+        let order = SpellingCandidateRanker.writersOwnWordFirst(ranked(["harder", "harbor"]), typo: "hardor") { uses[$0] ?? 0 }
+
+        XCTAssertNil(order)
+    }
+
+    func test_wordTheWriterUsesOnlyALittleMore_doesNotMove() {
+        let uses = ["harbor": 30, "harder": 4]
+
+        let order = SpellingCandidateRanker.writersOwnWordFirst(ranked(["harder", "harbor"]), typo: "harbir") { uses[$0] ?? 0 }
+
+        XCTAssertNil(order)
+    }
+
+    func test_wordTypedOnlyAFewTimes_doesNotMove_whateverTheFirstIs() {
+        // #given a first word the writer never typed, and a second they typed a few times
+        let uses = ["harbor": 12]
+
+        let order = SpellingCandidateRanker.writersOwnWordFirst(ranked(["harder", "harbor"]), typo: "harbir") { uses[$0] ?? 0 }
+
+        XCTAssertNil(order)
+    }
+
+    func test_twoWordReading_neverMovesUp() {
+        let uses = ["in fact": 500]
+
+        let order = SpellingCandidateRanker.writersOwnWordFirst(ranked(["infant", "in fact"]), typo: "harbir") { uses[$0] ?? 0 }
+
+        XCTAssertNil(order)
+    }
+
+    func test_firstWordAlreadyTheirs_staysFirst() {
+        let uses = ["harbor": 300, "harder": 400]
+
+        let order = SpellingCandidateRanker.writersOwnWordFirst(ranked(["harder", "harbor"]), typo: "harbir") { uses[$0] ?? 0 }
+
+        XCTAssertNil(order)
+    }
+}

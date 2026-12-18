@@ -7,6 +7,8 @@ import XCTest
 final class ProblemNoteControllerTests: XCTestCase {
     private var panel: PanelSpy!
     private var saved: [ProblemNote] = []
+    private var savedPictures: [Data?] = []
+    private var picture: Data? = Data([0x89, 0x50])
     private var seconds = 100.0
     private var moment = ProblemNote.Moment(before: "I wrote tihs", app: "com.example.chat")
     private var notes: ProblemNoteController!
@@ -14,9 +16,14 @@ final class ProblemNoteControllerTests: XCTestCase {
     override func setUp() async throws {
         panel = PanelSpy()
         saved = []
+        savedPictures = []
         notes = ProblemNoteController(
             panel: panel, version: "1.0", moment: { [unowned self] in moment },
-            save: { [unowned self] in saved.append($0) }, secondsNow: { [unowned self] in seconds }
+            save: { [unowned self] note, picture in
+                saved.append(note)
+                savedPictures.append(picture)
+            },
+            takePicture: { [unowned self] in picture }, secondsNow: { [unowned self] in seconds }
         )
     }
 
@@ -41,6 +48,50 @@ final class ProblemNoteControllerTests: XCTestCase {
         XCTAssertEqual(saved.first?.kind, .noWords)
         XCTAssertEqual(saved.first?.text, "no help here")
         XCTAssertNil(panel.openHint)
+    }
+
+    /// The writer asked to add the screen to a note, so it says what the text around the caret
+    /// cannot (which window, what was on it).
+    func test_pictureTakenAsTheCardOpens_isSavedWithTheNote() async {
+        // #given a card opened from the shortcut, with a picture of the screen taken
+        notes.open(near: .zero)
+        await notes.pictureTask?.value
+        XCTAssertNotNil(panel.model?.picture)
+        XCTAssertEqual(panel.model?.addsPicture, true)
+
+        // #when it is saved
+        panel.model?.text = "no help here"
+        panel.save?()
+
+        // #then the picture goes with the note
+        XCTAssertEqual(savedPictures, [Data([0x89, 0x50])])
+    }
+
+    func test_pictureUnticked_isNotSaved() async {
+        // #given a card with a picture, which the writer unticks
+        notes.open(near: .zero)
+        await notes.pictureTask?.value
+        panel.model?.addsPicture = false
+
+        // #when it is saved
+        panel.save?()
+
+        // #then the note goes alone
+        XCTAssertEqual(savedPictures, [nil])
+    }
+
+    func test_noPicture_whenNoneCouldBeTaken() async {
+        // #given no picture to be had (no permission, no window)
+        picture = nil
+
+        // #when the card opens and is saved
+        notes.open(near: .zero)
+        await notes.pictureTask?.value
+        panel.save?()
+
+        // #then there is nothing to tick and nothing saved
+        XCTAssertNil(panel.model?.picture)
+        XCTAssertEqual(savedPictures, [nil])
     }
 
     func test_doubleClickInAnAppNotTypedIn_offersNothing() {

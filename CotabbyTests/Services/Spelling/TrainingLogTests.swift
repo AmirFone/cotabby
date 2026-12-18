@@ -93,6 +93,100 @@ final class TrainingLogTests: XCTestCase {
         XCTAssertEqual(permissions, 0o600)
     }
 
+    /// The writer asked to show the screen with a note, so the note says more than the text can.
+    func test_problemNote_withAPicture_keepsItBesideTheRecord_untilTheNoteIsDeleted() throws {
+        // #given a note saved with a picture
+        let log = makeLog()
+        let note = ProblemNote(kind: .noWords, text: "nothing came up", moment: .init())
+        let picture = Data([0x89, 0x50, 0x4E, 0x47])
+        XCTAssertTrue(log.noteProblem(note, picture: picture))
+
+        // #then the note names its picture, which is in the folder beside the record, the writer's own
+        let saved = try XCTUnwrap(log.problems().first)
+        let name = try XCTUnwrap(saved.picture)
+        let pictureURL = directory.appendingPathComponent(TrainingLog.pictureFolderName).appendingPathComponent(name)
+        XCTAssertEqual(try Data(contentsOf: pictureURL), picture)
+        let permissions = try FileManager.default.attributesOfItem(atPath: pictureURL.path)[.posixPermissions] as? Int
+        XCTAssertEqual(permissions, 0o600)
+
+        // #when the note is deleted
+        log.deleteProblem(id: note.id)
+
+        // #then its picture goes with it
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pictureURL.path))
+    }
+
+    func test_export_writesTheNotesPicture_intoTheNote_asBase64() throws {
+        // #given a note with a picture
+        let log = makeLog()
+        log.noteProblem(ProblemNote(kind: .slow, text: "slow", moment: .init()), picture: Data([1, 2, 3]))
+
+        // #when the record is exported
+        let destination = directory.appendingPathComponent("export.jsonl")
+        try log.export(to: destination)
+
+        // #then the one exported file carries the picture, as base64 in the note
+        let exported = try XCTUnwrap(String(bytes: Data(contentsOf: destination), encoding: .utf8))
+        let line = try XCTUnwrap(exported.split(separator: "\n").first)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        let problem = try XCTUnwrap(json["problem"] as? [String: Any])
+        XCTAssertEqual(problem["picturePNG"] as? String, Data([1, 2, 3]).base64EncodedString())
+    }
+
+    func test_export_ofANoteWhosePictureWasTakenAway_stillHasTheNote() throws {
+        // #given a note whose picture the writer deleted by hand
+        let log = makeLog()
+        log.noteProblem(ProblemNote(kind: .slow, text: "slow", moment: .init()), picture: Data([1]))
+        try FileManager.default.removeItem(at: directory.appendingPathComponent(TrainingLog.pictureFolderName))
+
+        // #when the record is exported
+        let destination = directory.appendingPathComponent("export.jsonl")
+        let count = try log.export(to: destination)
+
+        // #then the note is there, without a picture
+        XCTAssertEqual(count, 1)
+        XCTAssertFalse(try XCTUnwrap(String(bytes: Data(contentsOf: destination), encoding: .utf8)).contains("picturePNG"))
+    }
+
+    func test_liveRecord_keepsThePictureOutOfTheNote() throws {
+        // #given a note with a picture
+        let log = makeLog()
+        log.noteProblem(ProblemNote(kind: .slow, text: "slow", moment: .init()), picture: Data([1, 2, 3]))
+
+        // #then the record names the picture's file and does not carry the picture
+        XCTAssertNotNil(log.problems().first?.picture)
+        XCTAssertNil(log.problems().first?.picturePNG)
+    }
+
+    func test_clear_deletesThePicturesToo() throws {
+        // #given a note with a picture
+        let log = makeLog()
+        log.noteProblem(ProblemNote(kind: .slow, text: "slow", moment: .init()), picture: Data([1]))
+
+        // #when the record is deleted
+        log.clear()
+
+        // #then so is the folder of pictures
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent(TrainingLog.pictureFolderName).path))
+    }
+
+    /// What is typed into the note's own box is not the writer's text: Cotabby helps there, but
+    /// keeps none of it in the record. The note is saved whole all the same.
+    func test_standingDown_writesNoLines_butANoteIsStillSaved() {
+        // #given a record standing down
+        let log = makeLog()
+        log.standsDown = { true }
+
+        // #when a sentence finishes and a note is saved
+        log.noteSentence("I saw the cat today.")
+        let saved = log.noteProblem(ProblemNote(kind: .slow, text: "slow", moment: .init()))
+
+        // #then only the note is there
+        XCTAssertTrue(saved)
+        XCTAssertEqual(log.sentenceCount(), 0)
+        XCTAssertEqual(log.problems().count, 1)
+    }
+
     func test_switchedOff_nothingIsWritten() {
         // #given a log the writer has not switched on
         let log = makeLog(isEnabled: { false })

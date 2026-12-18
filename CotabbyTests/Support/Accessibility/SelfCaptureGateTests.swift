@@ -14,7 +14,7 @@ final class SelfCaptureGateTests: XCTestCase {
             focusedBundleIdentifier: "com.apple.TextEdit",
             ignoredBundleIdentifier: selfBundle,
             focusedElementIdentifier: nil,
-            sanctionedElementIdentifier: previewIdentifier
+            sanctionedElementIdentifiers: [previewIdentifier]
         ))
     }
 
@@ -26,7 +26,7 @@ final class SelfCaptureGateTests: XCTestCase {
             focusedBundleIdentifier: "com.apple.TextEdit",
             ignoredBundleIdentifier: selfBundle,
             focusedElementIdentifier: probe.read(),
-            sanctionedElementIdentifier: previewIdentifier
+            sanctionedElementIdentifiers: [previewIdentifier]
         )
         XCTAssertEqual(probe.count, 0)
     }
@@ -36,7 +36,7 @@ final class SelfCaptureGateTests: XCTestCase {
             focusedBundleIdentifier: selfBundle,
             ignoredBundleIdentifier: selfBundle,
             focusedElementIdentifier: previewIdentifier,
-            sanctionedElementIdentifier: previewIdentifier
+            sanctionedElementIdentifiers: [previewIdentifier]
         ))
     }
 
@@ -45,7 +45,7 @@ final class SelfCaptureGateTests: XCTestCase {
             focusedBundleIdentifier: selfBundle,
             ignoredBundleIdentifier: selfBundle,
             focusedElementIdentifier: "com.cotabby.settings.search",
-            sanctionedElementIdentifier: previewIdentifier
+            sanctionedElementIdentifiers: [previewIdentifier]
         ))
     }
 
@@ -54,8 +54,42 @@ final class SelfCaptureGateTests: XCTestCase {
             focusedBundleIdentifier: selfBundle,
             ignoredBundleIdentifier: selfBundle,
             focusedElementIdentifier: nil,
-            sanctionedElementIdentifier: previewIdentifier
+            sanctionedElementIdentifiers: [previewIdentifier]
         ))
+    }
+
+    /// The note card is named on its window: its SwiftUI text box reports no identifier of its own.
+    func test_self_boxInTheNoteCard_isAllowed_byItsWindow_andAnotherWindowIsNot() {
+        // #given both sanctioned names, and a focused box with no identifier of its own
+        let sanctioned: Set<String> = [previewIdentifier, ProblemNote.cardAccessibilityIdentifier]
+
+        // #then a box in the note card may be captured, and one in the settings window may not
+        XCTAssertTrue(SelfCaptureGate.allowsCapture(
+            focusedBundleIdentifier: selfBundle,
+            ignoredBundleIdentifier: selfBundle,
+            focusedElementIdentifier: "",
+            focusedWindowIdentifier: ProblemNote.cardAccessibilityIdentifier,
+            sanctionedElementIdentifiers: sanctioned
+        ))
+        XCTAssertFalse(SelfCaptureGate.allowsCapture(
+            focusedBundleIdentifier: selfBundle,
+            ignoredBundleIdentifier: selfBundle,
+            focusedElementIdentifier: "com.cotabby.settings.search",
+            focusedWindowIdentifier: "com.cotabby.settings",
+            sanctionedElementIdentifiers: sanctioned
+        ))
+    }
+
+    func test_otherApp_doesNotReadTheWindowIdentifier() {
+        let probe = EvaluationProbe()
+        _ = SelfCaptureGate.allowsCapture(
+            focusedBundleIdentifier: "com.apple.TextEdit",
+            ignoredBundleIdentifier: selfBundle,
+            focusedElementIdentifier: nil,
+            focusedWindowIdentifier: probe.read(),
+            sanctionedElementIdentifiers: [previewIdentifier]
+        )
+        XCTAssertEqual(probe.count, 0)
     }
 
     func test_noSanctionedIdentifier_blocksAllSelfCapture() {
@@ -63,7 +97,7 @@ final class SelfCaptureGateTests: XCTestCase {
             focusedBundleIdentifier: selfBundle,
             ignoredBundleIdentifier: selfBundle,
             focusedElementIdentifier: previewIdentifier,
-            sanctionedElementIdentifier: nil
+            sanctionedElementIdentifiers: []
         ))
     }
 

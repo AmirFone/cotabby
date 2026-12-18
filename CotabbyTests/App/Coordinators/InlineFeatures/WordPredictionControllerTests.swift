@@ -1151,6 +1151,27 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(notes.first?.before, "I want to")
     }
 
+    /// The writer's note: in the "what went wrong" box, no word came up, and on screen Tab then
+    /// typed nothing there. That box reports itself as one line, but in Cotabby's own card Tab
+    /// moves to nothing the writer wants while typing.
+    func test_tabInCotabbysOwnOneLineBox_typesTheRingedWord() throws {
+        // #given a strip in a one-line box of Cotabby's own
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.focus.role = "AXTextField"
+        harness.focus.bundleIdentifier = try XCTUnwrap(Bundle.main.bundleIdentifier)
+        harness.focus.setPrecedingText("I want to g")
+        harness.note("I want to g")
+        let ringed = try XCTUnwrap(harness.panel.selectedIndex.map { harness.panel.words[$0] })
+
+        // #when Tab is pressed
+        let taken = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then Tab is taken and types the ringed word
+        XCTAssertTrue(taken)
+        XCTAssertEqual(harness.inserter.insertedChunks, [String(ringed.dropFirst("g".count)) + " "])
+    }
+
     func test_tabWithAStripUpInAOneLineField_isRecordedAsNoRing() {
         // #given a strip drawn in a one-line field, where Tab is the field's own and no ring is drawn
         let harness = makeHarness(precedingText: "I want to g")

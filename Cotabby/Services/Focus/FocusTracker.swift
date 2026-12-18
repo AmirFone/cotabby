@@ -23,11 +23,11 @@ final class FocusTracker {
     private var pollInterval: TimeInterval
     private let permissionProvider: @MainActor () -> Bool
     private let ignoredBundleIdentifier: String?
-    /// AX identifier of the one element inside Cotabby's own UI that is allowed to be captured: the
-    /// Context pane's live-preview field. `nil` (the default) keeps the strict "never complete in our
-    /// own process" rule with no exception. Keyed on AX identity rather than bundle so every other
-    /// element in Cotabby's windows stays blocked.
-    private let selfCaptureAllowedElementIdentifier: String?
+    /// AX identifiers of the elements inside Cotabby's own UI that are allowed to be captured: the
+    /// Context pane's live-preview field and the problem note's text. Empty (the default) keeps the
+    /// strict "never complete in our own process" rule with no exception. Keyed on AX identity
+    /// rather than bundle so every other element in Cotabby's windows stays blocked.
+    private let selfCaptureAllowedElementIdentifiers: Set<String>
     /// Returns true when the focused app's bundle should NOT have its AX tree deep-walked. The
     /// gate runs after the cheap system-wide focused-element query but before the expensive
     /// candidate-elements walk in `FocusSnapshotResolver`. macOS popovers (Calendar's event-detail
@@ -109,14 +109,14 @@ final class FocusTracker {
         pollInterval: TimeInterval = 0.08,
         permissionProvider: @escaping @MainActor () -> Bool,
         ignoredBundleIdentifier: String?,
-        selfCaptureAllowedElementIdentifier: String? = nil,
+        selfCaptureAllowedElementIdentifiers: Set<String> = [],
         isCaptureSuppressedForBundle: @escaping @MainActor (String?) -> Bool = { _ in false },
         snapshotResolver: FocusSnapshotResolver? = nil
     ) {
         self.pollInterval = pollInterval
         self.permissionProvider = permissionProvider
         self.ignoredBundleIdentifier = ignoredBundleIdentifier
-        self.selfCaptureAllowedElementIdentifier = selfCaptureAllowedElementIdentifier
+        self.selfCaptureAllowedElementIdentifiers = selfCaptureAllowedElementIdentifiers
         self.isCaptureSuppressedForBundle = isCaptureSuppressedForBundle
         // Default resolver construction must happen inside the actor-isolated initializer body.
         // Swift evaluates default parameter expressions before entering the `@MainActor` context.
@@ -428,16 +428,18 @@ final class FocusTracker {
             )
         }
 
-        // Cotabby never completes inside its own UI, with one sanctioned exception: the Context pane's
-        // live-preview field, tagged with a known AX identifier so the user can exercise the real
-        // pipeline against their settings. Every other element in Cotabby's own windows (search field,
-        // Extended Context editor, menus) stays blocked, so this cannot leak completions into Settings.
+        // Cotabby never completes inside its own UI, with two sanctioned exceptions, each tagged with
+        // a known AX identifier: the Context pane's live-preview field, so the user can exercise the
+        // real pipeline against their settings, and the problem note's card (tagged on its window),
+        // where the writer types what went wrong. Every other element in Cotabby's own windows (search field, Extended
+        // Context editor, menus) stays blocked, so this cannot leak completions into Settings.
         // The identifier AX read is an autoclosure, so it runs only when Cotabby itself is focused.
         if !SelfCaptureGate.allowsCapture(
             focusedBundleIdentifier: application.bundleIdentifier,
             ignoredBundleIdentifier: ignoredBundleIdentifier,
             focusedElementIdentifier: AXHelper.accessibilityIdentifier(of: focusedElement),
-            sanctionedElementIdentifier: selfCaptureAllowedElementIdentifier
+            focusedWindowIdentifier: AXHelper.windowIdentifier(near: focusedElement),
+            sanctionedElementIdentifiers: selfCaptureAllowedElementIdentifiers
         ) {
             return inactiveCapture(
                 applicationName: application.localizedName ?? "Cotabby",

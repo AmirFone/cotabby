@@ -20,7 +20,7 @@ final class FocusTrackingModel: ObservableObject {
     init(
         permissionProvider: @escaping @MainActor () -> Bool,
         ignoredBundleIdentifier: String?,
-        selfCaptureAllowedElementIdentifier: String? = nil,
+        selfCaptureAllowedElementIdentifiers: Set<String> = [],
         isCaptureSuppressedForBundle: @escaping @MainActor (String?) -> Bool = { _ in false },
         publishesPollingEvents: Bool = false
     ) {
@@ -28,7 +28,7 @@ final class FocusTrackingModel: ObservableObject {
         tracker = FocusTracker(
             permissionProvider: permissionProvider,
             ignoredBundleIdentifier: ignoredBundleIdentifier,
-            selfCaptureAllowedElementIdentifier: selfCaptureAllowedElementIdentifier,
+            selfCaptureAllowedElementIdentifiers: selfCaptureAllowedElementIdentifiers,
             isCaptureSuppressedForBundle: isCaptureSuppressedForBundle
         )
         snapshot = tracker.snapshot

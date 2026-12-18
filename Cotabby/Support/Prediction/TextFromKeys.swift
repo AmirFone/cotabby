@@ -284,15 +284,39 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// remembered, so the reads that follow are a host that is behind, like in any burst. It
     /// costs one more read than a guess would, which in such an app is one more key.
     ///
-    /// Not when more than one point fits (`aa` added to a text that ends in `a`), and not
-    /// when the read already shows every key: that one is believed the ordinary way.
+    /// Not when more than one point fits (`aa` added to a text that ends in `a`).
+    ///
+    /// A read that shows every key counts too. It used to be left to the pass over the field
+    /// that believes such a read, but a writer who types faster than that pass can start never
+    /// leaves time for one: after a box was emptied, a whole first line went by with the text
+    /// unknown, and a slip in it was fixed by nothing.
+    ///
+    /// Unless no read ever will. A chat box that draws `> ` as a quote, or three backticks as
+    /// a code block, takes the mark out of the text, and no read ends with every key typed
+    /// since. Those reads were all taken for an app that is behind, so nothing was believed
+    /// until the writer paused: a quoted reply had no strip and its slips were not fixed. The
+    /// two reads still grew by the keys typed between them, and that is the app publishing.
     mutating func catchUp(with read: String) -> Bool {
         let before = unknown.lastRead, typed = Array(unknown.typed)
         unknown.lastRead = read
         guard let before else { return false }
         let shownCounts = Self.countsShown(of: typed, in: read, after: before)
-        guard shownCounts.count == 1, let shown = shownCounts.first, shown < typed.count else { return false }
+        if shownCounts.isEmpty, !Self.ends(read, with: unknown.typed) {
+            return catchUp(withTheStartRewritten: typed, read: read, before: before)
+        }
+        guard shownCounts.count == 1, let shown = shownCounts.first else { return false }
         statesPassed(from: String(typed[..<shown]), shownBy: read).forEach { remember($0) }
+        text = read + String(typed[shown...])
+        unknown = Unknown()
+        return true
+    }
+
+    /// `catchUp` for an app that changed what was typed first: the read before need not end
+    /// with the keys it showed, only this one has to be it with the next keys added. The states
+    /// on the way are not known, since the app's own text is not the keys'.
+    private mutating func catchUp(withTheStartRewritten typed: [Character], read: String, before: String) -> Bool {
+        let shownCounts = Self.countsShown(of: typed, in: read, after: before, whateverTheStart: true)
+        guard shownCounts.count == 1, let shown = shownCounts.first else { return false }
         text = read + String(typed[shown...])
         unknown = Unknown()
         return true
@@ -353,14 +377,18 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// Every count of `typed` that `read` can be showing, when `before` was read earlier in
     /// the same burst: `before` showed the first few of them (or none), and `read` is
     /// `before` with the next ones added.
-    private static func countsShown(of typed: [Character], in read: String, after before: String) -> Set<Int> {
+    ///
+    /// `whateverTheStart`: `before` may show the keys before the new ones in any form, or not at all.
+    private static func countsShown(
+        of typed: [Character], in read: String, after before: String, whateverTheStart: Bool = false
+    ) -> Set<Int> {
         let readEnd = plain(read.suffix(comparedTailLength))
         let beforeEnd = plain(before.suffix(comparedTailLength))
         guard readEnd != beforeEnd else { return [] }
         // Letter by letter, since one can become two as it is lowercased.
         let typedPlain = typed.map { plain(Substring(String($0))) }
         var counts: Set<Int> = []
-        for shownBefore in 0..<typed.count where beforeEnd.hasSuffix(typedPlain[..<shownBefore].joined()) {
+        for shownBefore in 0..<typed.count where whateverTheStart || beforeEnd.hasSuffix(typedPlain[..<shownBefore].joined()) {
             var grown = beforeEnd
             for shown in (shownBefore + 1)...typed.count {
                 grown.append(typedPlain[shown - 1])
@@ -479,6 +507,34 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         if earlier.contains(end) { return true }
         // The text now with a capital of the app's own is news. Any state before it is not.
         return !Self.isSpelledAlike(Self.end(of: text), end) && Self.holds(end, among: earlier)
+    }
+
+    /// True when `read` is the text the keys left without the spaces at its end, and nothing
+    /// else is different.
+    ///
+    /// The chat apps the writer works in at times leave the space after a word out of the
+    /// field for seconds, while every letter before it is there: the field had `scoped to an`
+    /// long after `scoped to an ` was typed, and the space came in later. A letter that is
+    /// missing that long went somewhere else (the app took the key for a command), but a space
+    /// at the end of a line is what these editors are slow to publish, and the writer's record
+    /// shows them publishing it in the end. So this one difference is never taken as the app
+    /// having done something else with the key. A line break is not a space here: Return is
+    /// followed apart (`noteReturnIntoTheUnknown`).
+    ///
+    /// Only while the field has not shown the space yet, that is while the read is still one of the
+    /// states the keys passed through since the last read believed. Once a read has shown the
+    /// space the app has caught up, and a read without it after that is the field changed by
+    /// something else (`SlowHostScenarioTests`).
+    func isMissingOnlyTheSpaceAtTheEnd(_ read: String) -> Bool {
+        guard let text, let last = text.last, Self.isSpaceAtTheEnd(last) else { return false }
+        // Asked at every read: only the end of the text is walked, never the whole of it.
+        let spaces = text.reversed().prefix(while: Self.isSpaceAtTheEnd).count
+        let end = Self.end(of: read)
+        return String(text.dropLast(spaces).suffix(Self.comparedTailLength)) == end && earlier.contains(end)
+    }
+
+    private static func isSpaceAtTheEnd(_ character: Character) -> Bool {
+        character == " " || character == "\u{00A0}"
     }
 
     /// Whether one of `states` is `end` as an app may show it. An app that gives a sentence its capital

@@ -138,6 +138,7 @@ struct Harness {
                 bigrams: bigrams,
                 refiner: refiner,
                 personalPairCount: { phrases.pairCount(first: $0, second: $1) },
+                personalWordUses: arguments.ignoresOwnWords ? nil : { phrases.uses(of: $0) },
                 sentenceContextScore: nextWordModel.map { model in
                     { NextWordPredictor.contextScore(of: $1, after: $0, model: model) }
                 },
@@ -293,6 +294,9 @@ struct Arguments {
     var adaptive = false
     /// `--american`: fixes and suggestions in American spelling, as the app does on a US Mac.
     var american = false
+    /// `--no-own-words`: the bar ignores how often the writer typed each word, as before 0.4.35,
+    /// to measure what that evidence is worth.
+    var ignoresOwnWords = false
     var americanSpellings: AmericanSpellings? {
         guard american, let contents = try? String(
             contentsOf: resourceRoot.appendingPathComponent("american_spellings_en.txt"), encoding: .utf8
@@ -375,6 +379,7 @@ struct Arguments {
             case "--jev-mock": mockJev = true
             case "--no-context": useContext = false
             case "--american": american = true
+            case "--no-own-words": ignoresOwnWords = true
             case "--no-auto": autoFix = false
             case "--verbose": break
             case "--resources": if let path = iterator.next() { resourceRoot = URL(fileURLWithPath: path) }

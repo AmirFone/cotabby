@@ -661,7 +661,10 @@ extension SuggestionCoordinator {
               wordPredictionPresenter?.textAfterKeys(typing: "") == text,
               dismissedTypo == nil, pendingCacheReset == nil, SyntheticEventPoster.secondsUntilSettled <= 0,
               interactionState.activeSession == nil,
-              currentDisabledReason(focusSnapshot: focusModel.snapshot) == nil else { return false }
+              currentDisabledReason(focusSnapshot: focusModel.snapshot) == nil else {
+            CotabbyLogger.suggestion.debug("Fix from the keys not typed: \(whyFixFromKeysWaits(fix))")
+            return false
+        }
         // Same order as the other routes: a fix the writer just undid counts as kept before the
         // gate decides about the word again.
         settleAutoFixOutcomes(precedingText: text)
@@ -691,6 +694,21 @@ extension SuggestionCoordinator {
         )
         reportDecision(decision, inputs: prepared.inputs, precedingText: text)
         return wasTyped
+    }
+
+    /// Which of `typeFixFromKeys`'s conditions stopped a fix, for the debug log: names only,
+    /// never the text. The fix then waits for the read of the field.
+    private func whyFixFromKeysWaits(_ fix: FixFromKeys) -> String {
+        guard let prepared = preparedTypoGate else { return "nothing prepared" }
+        guard prepared.precedingText == fix.text else { return "prepared for other text" }
+        guard let context = focusModel.snapshot.context, context.focusChangeSequence == fix.field else { return "another field" }
+        guard prepared.textAfter == context.trailingText else { return "the text after the caret changed" }
+        guard wordPredictionPresenter?.textAfterKeys(typing: "") == fix.text else { return "the keys since tell another text" }
+        guard SyntheticEventPoster.secondsUntilSettled <= 0 else { return "Cotabby's own keys are still going out" }
+        guard dismissedTypo == nil else { return "a word was waved away" }
+        guard pendingCacheReset == nil else { return "a reset is due" }
+        guard interactionState.activeSession == nil else { return "ghost text is up" }
+        return "Cotabby is off here"
     }
 
     /// Types the fix for the word the last key finished and reports whether that key, a Space,
@@ -1043,14 +1061,28 @@ extension SuggestionCoordinator {
     ///
     /// A yes for a first look records the text, so the question can be asked again for it.
     private func claimTypedText(in context: FocusedInputSnapshot) -> Bool {
-        guard var check = typedTextCheck, check.field == context.focusChangeSequence else { return false }
+        guard var check = typedTextCheck else {
+            CotabbyLogger.suggestion.debug("Spelling skipped: no key was published into a known field")
+            return false
+        }
+        guard check.field == context.focusChangeSequence else {
+            CotabbyLogger.suggestion.debug(
+                "Spelling skipped: the key went to field \(check.field), the read is of field \(context.focusChangeSequence)"
+            )
+            return false
+        }
         if let checkedPrecedingText = check.checkedPrecedingText {
-            return checkedPrecedingText == context.precedingText
+            let isTheSameText = checkedPrecedingText == context.precedingText
+            if !isTheSameText { CotabbyLogger.suggestion.debug("Spelling skipped: the text changed since its look") }
+            return isTheSameText
         }
         // A first look belongs to the wait that published the key. If that wait's work was
         // cancelled since (the field got disabled, a panel took over, focus left the app), the
         // caret may be anywhere by now.
-        guard check.pollGeneration == hostPublishPollGeneration else { return false }
+        guard check.pollGeneration == hostPublishPollGeneration else {
+            CotabbyLogger.suggestion.debug("Spelling skipped: the wait that published the key was cancelled")
+            return false
+        }
         check.checkedPrecedingText = context.precedingText
         typedTextCheck = check
         return true
@@ -1203,9 +1235,15 @@ extension SuggestionCoordinator {
             bigrams: bigramContextModel,
             refiner: wordIntentRefiner,
             textBeginsMidField: focusModel.snapshot.context?.textBeginsMidField ?? false,
+            isCaretInDrawnCode: { [focusModel] in
+                // A native text view draws no code blocks, and asking one is a wasted round trip.
+                guard let context = focusModel.snapshot.context, context.isWebContentField else { return false }
+                return AXHelper.isDrawnAsCode(beforeCaret: context.caretRect, processIdentifier: context.processIdentifier)
+            },
             personalPairCount: personalPhraseModel.map { phrases in
                 { phrases.pairCount(first: $0, second: $1) }
             },
+            personalWordUses: personalPhraseModel.map { phrases in { phrases.uses(of: $0) } },
             sentenceContextScore: nextWordModel.map { model in
                 { NextWordPredictor.contextScore(of: $1, after: $0, model: model) }
             },
@@ -2082,12 +2120,17 @@ extension SuggestionCoordinator {
         cacheResetSequence &+= 1
         let sequence = cacheResetSequence
         let suggestionEngine = suggestionEngine
-        let resetTask = Task { @MainActor in
+        let resetTask = Task { @MainActor [weak self] in
             guard !Task.isCancelled else {
                 return
             }
 
             await suggestionEngine.resetCachedGenerationContext()
+            // Done is no longer due. Left to the generation that waits on it, the mark outlived the
+            // reset whenever the writer typed faster than a generation could start, and the fixes
+            // typed from the keys, which stand down while a reset is due, stood down for the whole
+            // burst: a chat box cleared, the next message typed quickly, and none of its slips fixed.
+            if self?.pendingCacheReset?.sequence == sequence { self?.pendingCacheReset = nil }
         }
         pendingCacheReset = (sequence, resetTask)
     }

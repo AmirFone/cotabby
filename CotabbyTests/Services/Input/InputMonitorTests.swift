@@ -218,6 +218,29 @@ final class InputMonitorTests: XCTestCase {
         }
     }
 
+    /// Seen on screen with keys another program typed: replayed as copies, they lost the replay
+    /// marker, were taken for new keys and held again, round and round. A replay is a new event
+    /// made by Cotabby, which keeps its marker, and types what the held key typed.
+    func test_replayOfAHeldKey_isANewMarkedEvent_typingTheSameCharacter() throws {
+        // #given a key another program posted: Shift+a, typing `A`, marked as that program's own
+        let held = try Self.keyDown(0, timestamp: 9_001)
+        held.flags = .maskShift
+        held.keyboardSetUnicodeString(stringLength: 1, unicodeString: [UniChar(65)])
+        held.setIntegerValueField(.eventSourceUserData, value: 42)
+
+        // #when it is made ready for replay
+        let replay = try XCTUnwrap(HeldKeyReplayer.replay(of: held))
+
+        // #then it carries Cotabby's replay marker, and the same key, modifiers and text
+        XCTAssertEqual(replay.getIntegerValueField(.eventSourceUserData), InputMonitor.replayedEventUserData)
+        XCTAssertEqual(replay.getIntegerValueField(.keyboardEventKeycode), 0)
+        XCTAssertTrue(replay.flags.contains(.maskShift))
+        var length = 0
+        var characters = [UniChar](repeating: 0, count: 4)
+        replay.keyboardGetUnicodeString(maxStringLength: 4, actualStringLength: &length, unicodeString: &characters)
+        XCTAssertEqual(String(utf16CodeUnits: characters, count: length), "A")
+    }
+
     func test_holdWithTheConsumingTapOff_doesNotWaitForKeysItWouldNeverSee() throws {
         try runOnMainActor {
             // #given no tap that could see Cotabby's keys go past
@@ -398,6 +421,73 @@ final class InputMonitorTests: XCTestCase {
             XCTAssertNil(letterDelivered)
             XCTAssertEqual(heard, [49])
             XCTAssertTrue(monitor.isHoldingTyping)
+        }
+    }
+
+    /// Seen on screen in a slow app: the fix could not be typed in place of the Space, the Space
+    /// went to the app, and the letter held behind the fix was let go at once. The read then
+    /// typed the fix by the usual route in the same instant, the letter landed before its
+    /// Backspaces, and `configuraton f` became `cconfiguration ` with the `f` gone.
+    func test_letterHeldBehindAFix_thatTheReadWillStillType_waitsForThatFix() throws {
+        try runOnMainActor {
+            // #given a fix ready in place of the Space that cannot be typed there, but that the
+            // read of the field will still type
+            let monitor = makeMonitor()
+            monitor.isConsumingTapOffOverride = { false }
+            monitor.onEvent = { _ in true }
+            var fixAwaitsTheRead = true
+            monitor.fixInPlaceOfKey = FixInPlaceOfKey(
+                mayComeAtNextKey: { false }, isReady: { true }, type: { false }, mayStillComeByTheRead: { fixAwaitsTheRead }
+            )
+            var replayed: [CGEvent] = []
+            monitor.replayHeldKeys = { keys, done in replayed += keys; done() }
+            let space = try Self.keyDown(49, timestamp: 9_101)
+            let letter = try Self.keyDown(3, timestamp: 9_102)
+            _ = monitor.handleObserverTap(type: .keyDown, event: space)
+            _ = monitor.handleObserverTap(type: .keyDown, event: letter)
+
+            // #when the Space goes to the app, and the letter reaches the consuming tap
+            XCTAssertNotNil(monitor.handleAcceptTap(type: .keyDown, event: space))
+            XCTAssertNil(monitor.handleAcceptTap(type: .keyDown, event: letter))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+
+            // #then the letter is still held
+            XCTAssertTrue(replayed.isEmpty)
+
+            // #when the read types the fix, and its keys come through
+            fixAwaitsTheRead = false
+            monitor.holdTypingWhileEditsDrain(ownKeyDowns: 2)
+            for stamp in [UInt64(9_110), 9_111] {
+                _ = monitor.handleAcceptTap(type: .keyDown, event: try Self.ownKeyDown(timestamp: stamp))
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+
+            // #then the letter follows the fix
+            XCTAssertEqual(replayed.map(\.timestamp), [9_102])
+        }
+    }
+
+    func test_letterHeldBehindAFix_thatWillNotComeAtAll_isLetGo() throws {
+        try runOnMainActor {
+            // #given a fix that is neither typed in place of the Space nor waiting for the read
+            let monitor = makeMonitor()
+            monitor.isConsumingTapOffOverride = { false }
+            monitor.onEvent = { _ in true }
+            monitor.fixInPlaceOfKey = FixInPlaceOfKey(mayComeAtNextKey: { false }, isReady: { true }, type: { false })
+            var replayed: [CGEvent] = []
+            monitor.replayHeldKeys = { keys, done in replayed += keys; done() }
+            let space = try Self.keyDown(49, timestamp: 9_201)
+            let letter = try Self.keyDown(3, timestamp: 9_202)
+            _ = monitor.handleObserverTap(type: .keyDown, event: space)
+            _ = monitor.handleObserverTap(type: .keyDown, event: letter)
+
+            // #when the Space goes to the app and the letter is held
+            _ = monitor.handleAcceptTap(type: .keyDown, event: space)
+            _ = monitor.handleAcceptTap(type: .keyDown, event: letter)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+
+            // #then the letter goes out straight away
+            XCTAssertEqual(replayed.map(\.timestamp), [9_202])
         }
     }
 

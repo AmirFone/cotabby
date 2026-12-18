@@ -66,6 +66,8 @@ final class ProblemNotePanelController: ProblemNotePresenting {
     ) {
         hideCard()
         let panel = NotePanel(takesKeys: true)
+        // How the focus tracker knows the card's box from Cotabby's other windows, where it never helps.
+        panel.setAccessibilityIdentifier(ProblemNote.cardAccessibilityIdentifier)
         panel.contentView = FirstClickHostingView(
             rootView: AnyView(ProblemNoteView(model: model, onSave: onSave, onCancel: onCancel))
         )

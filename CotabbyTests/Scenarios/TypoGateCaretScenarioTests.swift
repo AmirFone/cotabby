@@ -67,9 +67,13 @@ final class TypoGateCaretScenarioTests: XCTestCase {
     }
 
     /// The gate's decision for the caret between `before` and `after`, as the coordinator asks it.
-    private func decision(before: String, after: String = "", newWordInFrontOfText: Bool = false) throws -> TypoGateDecision {
+    private func decision(
+        before: String, after: String = "", newWordInFrontOfText: Bool = false, isCaretInDrawnCode: (() -> Bool)? = nil
+    ) throws -> TypoGateDecision {
         let rig = try makeRig(text: before)
-        let inputs = TypoGateInputs(dependencies: rig.coordinator.spellingEngineDependencies, precedingText: before, textAfter: after)
+        var dependencies = rig.coordinator.spellingEngineDependencies
+        dependencies.isCaretInDrawnCode = isCaretInDrawnCode
+        let inputs = TypoGateInputs(dependencies: dependencies, precedingText: before, textAfter: after)
         var settings = TypoGate.Settings(suppressCompletionsOnTypo: true, offerTypoCorrections: true, automaticallyFixTypos: true)
         settings.autoApplyMinimumConfidence = rig.coordinator.autoFixModel?.threshold
         settings.newWordInFrontOfText = newWordInFrontOfText
@@ -226,6 +230,51 @@ final class TypoGateCaretScenarioTests: XCTestCase {
 
         // #then code is not changed unasked
         XCTAssertFalse(isApplied(result), "code in backticks was changed unasked: \(result)")
+    }
+
+    func test_misspelledWordInACodeBlockTheAppDrew_isOfferedNotChanged() throws {
+        // #given a code block a chat app made from typed backticks, so the text read has none,
+        // and a slip-shaped keyword finished with Space on its second line
+        let before = "const userConfg = loadConfg(pth)\nif (!userConfg.retrys) retrun "
+
+        // #when the gate judges it with the caret inside the drawn code
+        let result = try decision(before: before, isCaretInDrawnCode: { true })
+
+        // #then code is not changed unasked
+        XCTAssertFalse(isApplied(result), "code the app drew was changed unasked: \(result)")
+    }
+
+    func test_firstWordOfALineInACodeBlockTheAppDrew_keepsItsLowercase() throws {
+        // #given a keyword typed at the start of a line of a drawn code block
+        let before = "const userConfg = loadConfg(pth)\nif "
+
+        // #when the gate judges it
+        let result = try decision(before: before, isCaretInDrawnCode: { true })
+
+        // #then it is not given a sentence capital
+        XCTAssertFalse(isApplied(result), "a keyword in drawn code was capitalized: \(result)")
+    }
+
+    func test_sameSlipOutsideDrawnCode_isStillFixed() throws {
+        // #given the same slip in a sentence, with the caret outside any code
+        let before = "I will retrun "
+
+        // #when the gate judges it
+        let result = try decision(before: before, isCaretInDrawnCode: { false })
+
+        // #then the fix is made as before
+        XCTAssertEqual(result, .applyCorrection(word: "retrun", correctedWord: "return"))
+    }
+
+    func test_rightlySpelledWord_doesNotAskTheAppAboutCode() throws {
+        // #given a word with nothing to change, and a count of the questions to the app
+        var asked = 0
+
+        // #when the gate judges it
+        _ = try decision(before: "We shipped the build ", isCaretInDrawnCode: { asked += 1; return true })
+
+        // #then the app is not asked, since that is a round trip on every word
+        XCTAssertEqual(asked, 0)
     }
 
     func test_misspelledWordInsideAnOpenFencedCodeBlock_isNotAutoFixed() throws {

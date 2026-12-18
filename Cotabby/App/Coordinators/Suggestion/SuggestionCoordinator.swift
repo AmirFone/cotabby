@@ -121,6 +121,16 @@ final class SuggestionCoordinator: ObservableObject {
     /// The fix that can be typed in place of the last key, when that key was a Space ending a
     /// word the gate fixes on its own. For that one key only: cleared by the next key heard.
     var fixInPlaceOfLastKey: FixFromKeys?
+    /// The text a fix was decided for at the last key, kept after that fix was given up in
+    /// place of the Space, so the input monitor can tell the read will still type it
+    /// (`isFixForLastKeyAwaitingTheRead`). Cleared by the next key heard.
+    var fixDecidedAtLastKey: String?
+    /// The fix decided at the last key has not been typed or given up yet: the work prepared
+    /// for its text is still waiting for the field to show that text. Every route that decides
+    /// about the word (in place, from the keys, the fast lane, the read) takes that work.
+    var isFixForLastKeyAwaitingTheRead: Bool {
+        fixDecidedAtLastKey != nil && preparedTypoGate?.precedingText == fixDecidedAtLastKey
+    }
     /// The last key heard was a letter of a word that may be fixed at the Space after it.
     /// While true the consuming tap is kept installed (`FixInPlaceOfKey.mayComeAtNextKey`).
     var isWordInProgressForFix = false

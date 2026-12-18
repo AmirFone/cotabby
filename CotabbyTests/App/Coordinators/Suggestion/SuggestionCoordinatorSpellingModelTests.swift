@@ -1336,6 +1336,35 @@ final class SuggestionCoordinatorSpellingModelTests: XCTestCase {
         XCTAssertEqual(strip.fixesNoted, ["I saw the "])
     }
 
+    func test_fixGivenUpInPlaceOfTheSpace_isStillAwaitedFromTheRead_untilItIsTyped() throws {
+        // #given a fix armed for the space, which cannot go in its place: the keys since tell
+        // another text than the fix was prepared for
+        let (rig, strip) = try makeTakingRig()
+        pressSpace(in: rig, strip: strip)
+        strip.textTheKeysLeft = "I saw teh x"
+        XCTAssertFalse(rig.coordinator.typeFixInPlaceOfKey())
+
+        // #then the read will still type it, and the input monitor is told so
+        XCTAssertTrue(rig.coordinator.isFixForLastKeyAwaitingTheRead)
+
+        // #when the read decides about the word
+        strip.textTheKeysLeft = "I saw teh "
+        let field = try XCTUnwrap(rig.focusProvider.snapshot.context?.focusChangeSequence)
+        XCTAssertTrue(rig.coordinator.typeFixFromKeys(SuggestionCoordinator.FixFromKeys(text: "I saw teh ", field: field)))
+
+        // #then nothing is awaited any longer
+        XCTAssertFalse(rig.coordinator.isFixForLastKeyAwaitingTheRead)
+    }
+
+    func test_fixTypedInPlaceOfTheSpace_isNotAwaitedFromTheRead() throws {
+        let (rig, strip) = try makeTakingRig()
+        pressSpace(in: rig, strip: strip)
+
+        XCTAssertTrue(rig.coordinator.typeFixInPlaceOfKey())
+
+        XCTAssertFalse(rig.coordinator.isFixForLastKeyAwaitingTheRead)
+    }
+
     func test_fixInPlaceOfTheSpace_isAskedForOnce() throws {
         // #given a fix typed in place of the space
         let (rig, strip) = try makeTakingRig()

@@ -415,13 +415,18 @@ problem_note_cases() {
   clear_doc; type_text "I was writing here"; sleep 0.8
   before=$(grep -c '"event":"problem"' "$TRAINING" 2>/dev/null); before=${before:-0}
   send "$(printf 'key\t3\tctrl,option')"; sleep 1.0
-  send "$(printf 'type\t%s' "nothing came up")"; sleep 0.6
+  # The writer's note: no word came up in the note's own box. Cotabby helps there now, like
+  # anywhere else, and Tab takes the word.
+  mark
+  send "$(printf 'type\t%s' "nothing came up for vocabul")"; sleep 1.0
+  check "note: the strip offers words in the note's own box" "vocabulary" "$(strip_shown 1)"
+  press 48; sleep 0.8
   if [ -n "${E2E_SHOT:-}" ]; then screencapture -x "$E2E_SHOT"; fi
   check "note: typing in the note leaves the app's text alone" "I was writing here" "$(doc)"
   send "$(printf 'key\t36\tcmd')"; sleep 2.5
   after=$(grep -c '"event":"problem"' "$TRAINING" 2>/dev/null); after=${after:-0}
   check "note: Command+Return saves one note" "$((before + 1))" "$after"
-  check "note: with the words and the text before the caret" "nothing came up|I was writing here" \
+  check "note: with the words, the word Tab took, and the text before the caret" "Nothing came up for vocabulary|I was writing here" \
     "$(grep '"event":"problem"' "$TRAINING" 2>/dev/null | tail -n 1 | python3 -I -c 'import json,sys
 line = sys.stdin.read().strip()
 note = json.loads(line)["problem"] if line else {"text": "", "moment": {}}

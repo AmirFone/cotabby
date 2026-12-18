@@ -26,6 +26,9 @@ final class PersonalCorrectionMemory {
     /// A flagged word left standing in this many finished lines is the writer's own word (see
     /// `recordLeftStanding`).
     static let linesBeforeAWordIsKept = 3
+    /// The lines a word left standing needs on top of that for each fix the writer accepted for
+    /// it (see `recordLeftStanding`).
+    static let linesForEachFixOnRecord = 3
     /// Oldest-inserted typos are evicted past this size, bounding the plist.
     static let maximumTypos = 2_000
 
@@ -229,16 +232,23 @@ final class PersonalCorrectionMemory {
     ///
     /// Why three lines and not one: a slip the writer did not notice is also left standing. On
     /// that same day every such slip (53 forms) stood in exactly one line; the words that came
-    /// back were real ones. A word with a fix on record is never counted (the writer has said
-    /// what it should have been), and accepting a fix later takes a kept word back out
-    /// (`recordAccepted`), so a wrong lesson can be unlearned by correcting the word once.
+    /// back were real ones. Accepting a fix later takes a kept word back out (`recordAccepted`),
+    /// so a wrong lesson can be unlearned by correcting the word once.
+    ///
+    /// A word with a fix on record needs three more lines for each time it was corrected, counted
+    /// since the last correction (`recordAccepted` starts the tally over). It used to be never
+    /// counted at all: the writer once took `enter` from the bar for the name of a product they
+    /// then wrote all day, and every line after that was offered the same wrong fixes, with the
+    /// word kept off the recent list as a slip. One fix is not outweighed by a few lines (a real
+    /// slip is also missed now and then), but it is by twice as many as an ordinary word needs.
     @discardableResult
     func recordLeftStanding(_ word: String) -> Bool {
         let key = word.lowercased()
-        guard key.count >= 3, !kept.contains(key), entries[key] == nil else { return false }
+        guard key.count >= 3, !kept.contains(key) else { return false }
+        let fixesOnRecord = entries[key]?.values.reduce(0, +) ?? 0
         let lines = (leftStanding[key] ?? 0) + 1
         defer { userDefaults.set(leftStanding, forKey: Self.standingDefaultsKey) }
-        guard lines >= Self.linesBeforeAWordIsKept else {
+        guard lines >= Self.linesBeforeAWordIsKept + Self.linesForEachFixOnRecord * fixesOnRecord else {
             // Mostly one-off slips, which never come back: when the tally is full, the singles go.
             if leftStanding.count >= Self.maximumTypos { leftStanding = leftStanding.filter { $0.value > 1 } }
             leftStanding[key] = lines

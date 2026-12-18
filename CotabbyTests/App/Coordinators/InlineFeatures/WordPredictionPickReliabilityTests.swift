@@ -214,6 +214,50 @@ extension WordPredictionControllerTests {
         XCTAssertTrue(harness.inserter.replacements.isEmpty)
     }
 
+    // MARK: - An app that shows a space late
+
+    /// Runs the main run loop for `seconds` of real time, longer than the slowest an app is
+    /// believed to be about a letter.
+    private func waitOut(_ seconds: TimeInterval) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    /// The writer's record: in the chat apps, the space after a word was at times not in the
+    /// field for seconds, while everything before it was. A Tab on `organization` after
+    /// `scoped to an ` typed nothing (`hostNeverCaughtUp`), and so did one on `vocabulary`.
+    func test_tab_typesTheNextWord_whenTheFieldStillLacksTheSpaceLongAfterIt() {
+        // #given `I want` read, a space typed, and the field still without it well after
+        let harness = makeHarness(precedingText: "I want")
+        harness.note("I want")
+        _ = harness.controller.observe(Self.typed(" ", keyCode: 49))
+        waitOut(1.4)
+        harness.note("I want")
+
+        // #when Tab is pressed
+        let taken = pressTab(harness)
+        letPicksSettle()
+
+        // #then the next word is typed after the space, and nothing is deleted
+        XCTAssertTrue(taken)
+        XCTAssertEqual(harness.inserter.insertedChunks, ["to "])
+        XCTAssertTrue(harness.inserter.replacements.isEmpty)
+    }
+
+    /// Believed, that read put the strip back on the word before the space: `provisions`,
+    /// fixed and finished, was offered `provisioned`, and the strip went as soon as the app
+    /// showed the space, a moment before the writer's Tab.
+    func test_aReadWithoutTheLastSpace_longAfterIt_isStillTheFieldBeingBehind() {
+        // #given `want ` typed after `I `, and well over a second gone
+        let harness = makeHarness(precedingText: "I ")
+        harness.note("I ")
+        for character in "want " { _ = harness.controller.observe(Self.typed(String(character), keyCode: character == " " ? 49 : 0)) }
+        waitOut(1.4)
+
+        // #then the text without the space is behind, and text without a letter is the field
+        XCTAssertTrue(harness.controller.isBehindTheKeys("I want"))
+        XCTAssertFalse(harness.controller.isBehindTheKeys("I wan"), "a letter missing this long is one the app did something else with")
+    }
+
     // MARK: - A pick that types nothing
 
     func test_tab_typesNothingAndHidesTheStrip_whenTheFieldHoldsUnrelatedText() {

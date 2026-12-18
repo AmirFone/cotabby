@@ -36,7 +36,7 @@ final class CotabbyAppEnvironment {
         // Before the vocabulary learns: a word that becomes the writer's own with this line is
         // then learned from this line already.
         for word in coordinator.wordsLeftStanding(in: sentence) where memory.recordLeftStanding(word) {
-            CotabbyLogger.app.info("A word left standing in \(PersonalCorrectionMemory.linesBeforeAWordIsKept) lines is now kept as typed")
+            CotabbyLogger.app.info("A word left standing in enough lines is now kept as typed")
         }
         vocabulary.learn(
             sentence: sentence,
@@ -222,9 +222,10 @@ final class CotabbyAppEnvironment {
         let focusModel = FocusTrackingModel(
             permissionProvider: { permissionManager.accessibilityGranted },
             ignoredBundleIdentifier: Bundle.main.bundleIdentifier,
-            // The Context pane's live-preview field is the single sanctioned spot where Cotabby may
-            // complete inside its own UI; the focus tracker recognises it by this AX identifier.
-            selfCaptureAllowedElementIdentifier: ContextLivePreview.accessibilityIdentifier,
+            // The two sanctioned spots where Cotabby may complete inside its own UI, which the focus
+            // tracker recognises by their AX identifiers: the Context pane's live-preview field, and
+            // the problem note's text (the writer asked for help there like anywhere else).
+            selfCaptureAllowedElementIdentifiers: [ContextLivePreview.accessibilityIdentifier, ProblemNote.cardAccessibilityIdentifier],
             isCaptureSuppressedForBundle: { bundleIdentifier in
                 guard suggestionSettings.isGloballyEnabled,
                       !suggestionSettings.isTemporarilyPaused
@@ -743,7 +744,8 @@ final class CotabbyAppEnvironment {
         inputMonitor.fixInPlaceOfKey = FixInPlaceOfKey(
             mayComeAtNextKey: { [weak suggestionCoordinator] in suggestionCoordinator?.isWordInProgressForFix ?? false },
             isReady: { [weak suggestionCoordinator] in suggestionCoordinator?.fixInPlaceOfLastKey != nil },
-            type: { [weak suggestionCoordinator] in suggestionCoordinator?.typeFixInPlaceOfKey() ?? false }
+            type: { [weak suggestionCoordinator] in suggestionCoordinator?.typeFixInPlaceOfKey() ?? false },
+            mayStillComeByTheRead: { [weak suggestionCoordinator] in suggestionCoordinator?.isFixForLastKeyAwaitingTheRead ?? false }
         )
         suggestionCoordinator.onSentencePass = { trainingLog.noteSentencePass($0, words: $1) }
         trainingLog.session = {
@@ -839,7 +841,10 @@ final class CotabbyAppEnvironment {
             candidateListController?.dismissChoices()
             wordPredictionController?.hidePredictions(because: "the feedback card was opened")
         }
-        Self.listen(for: problemNotes, inputMonitor: inputMonitor, focusModel: focusModel, panels: [wordStripPanel, spellingBarPanel])
+        Self.listen(
+            for: problemNotes, inputMonitor: inputMonitor, focusModel: focusModel, panels: [wordStripPanel, spellingBarPanel],
+            trainingLog: trainingLog
+        )
         self.problemNotes = problemNotes
         suggestionCoordinator.emojiInputObserver = { [weak inlineCommandCoordinator, weak problemNotes] event in
             problemNotes?.noteKey(event, app: Self.appInFront())

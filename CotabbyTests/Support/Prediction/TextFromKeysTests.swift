@@ -165,6 +165,82 @@ final class TextFromKeysTests: XCTestCase {
         XCTAssertTrue(keys.isEarlierState("I dons"))
     }
 
+    func test_twoReadsGrownByTheKeys_theNewestShowingEveryKey_tellTheText() {
+        // #given everything deleted, and the first letter of a new message typed
+        var keys = TextFromKeys()
+        keys.settle(on: nil)
+        keys.deleteIntoTheUnknown()
+        keys.apply { $0 + "C" }
+
+        // #when a read from before the letter, then one that grew by it
+        XCTAssertFalse(keys.catchUp(with: ""))
+        let caughtUp = keys.catchUp(with: "C")
+
+        // #then the text is known, without waiting for a pass over the field that a writer this
+        // fast never leaves time for
+        XCTAssertTrue(caughtUp)
+        XCTAssertEqual(keys.text, "C")
+    }
+
+    func test_twoReadsGrownByTheKeys_newestShowingEveryKey_moreThanOnePointFitting_tellNothing() {
+        // #given a text that ends in `a`, made unknown, and `aa` typed
+        var keys = TextFromKeys()
+        keys.settle(on: nil)
+        keys.apply { $0 + "a" }
+        keys.apply { $0 + "a" }
+
+        // #when the reads grow by one `a`, which can be either key
+        XCTAssertFalse(keys.catchUp(with: "ha"))
+        let caughtUp = keys.catchUp(with: "haa")
+
+        // #then
+        XCTAssertFalse(caughtUp)
+    }
+
+    func test_lineMarkTheAppTookAway_twoReadsGrownByTheKeysStillTellTheText() {
+        // #given everything deleted, and `> the` typed into a chat box that draws `> ` as a
+        // quote and takes the `>` out, so no read will ever end with every key typed
+        var keys = TextFromKeys()
+        keys.settle(on: nil)
+        for character in "> th" { keys.apply { $0 + String(character) } }
+
+        // #when two reads grow by the keys typed between them
+        XCTAssertFalse(keys.catchUp(with: " t"))
+        let caughtUp = keys.catchUp(with: " th")
+
+        // #then the text is known from them, with the `>` gone
+        XCTAssertTrue(caughtUp)
+        XCTAssertEqual(keys.text, " th")
+    }
+
+    func test_lineMarkTheAppTookAway_readStillBehind_keepsTheKeysStillToShow() {
+        // #given the same quote, with one more key typed than the second read shows
+        var keys = TextFromKeys()
+        keys.settle(on: nil)
+        for character in "> the" { keys.apply { $0 + String(character) } }
+
+        // #when the reads grow by the keys typed between them, one key behind
+        XCTAssertFalse(keys.catchUp(with: " t"))
+        _ = keys.catchUp(with: " th")
+
+        // #then the key still to come is kept
+        XCTAssertEqual(keys.text, " the")
+    }
+
+    func test_twoReadsThatDoNotGrowByTheKeys_tellNothing() {
+        // #given `> th` typed with the text unknown
+        var keys = TextFromKeys()
+        keys.settle(on: nil)
+        for character in "> th" { keys.apply { $0 + String(character) } }
+
+        // #when the second read grew by something nobody typed
+        XCTAssertFalse(keys.catchUp(with: " t"))
+        let caughtUp = keys.catchUp(with: " tx")
+
+        // #then the text stays unknown
+        XCTAssertFalse(caughtUp)
+    }
+
     func test_slipPutRightBeforeTheFieldWentAway_isStillToBeShown() {
         // #given the same slip put right, and the field gone for a moment right after
         var keys = TextFromKeys()
@@ -322,15 +398,16 @@ final class TextFromKeysTests: XCTestCase {
         XCTAssertEqual(keys.text, "I want totomorrow")
     }
 
-    func test_textUnknown_aReadThatShowsEveryKey_isLeftToTheOrdinaryRule() {
+    func test_textUnknown_aReadThatShowsEveryKey_isTakenForAllOfThem() {
         // #given `haha` typed after a click, whose start is also its end
         var keys = typedWithTheTextUnknown("haha")
         XCTAssertFalse(keys.catchUp(with: "x "))
 
-        // #then the read with all four keys is not taken for one that shows two
-        XCTAssertFalse(keys.catchUp(with: "x haha"))
-        XCTAssertNil(keys.text)
-        XCTAssertFalse(keys.isShortOfTheKeys("x haha"))
+        // #when a read shows all four keys
+        _ = keys.catchUp(with: "x haha")
+
+        // #then it is not taken for one that shows two, with two still to come
+        XCTAssertEqual(keys.text, "x haha")
     }
 
     func test_textUnknown_aSecondReadThatFitsTwoPlaces_tellsNothing() {

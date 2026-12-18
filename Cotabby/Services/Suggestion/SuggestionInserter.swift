@@ -430,6 +430,12 @@ extension SuggestionInserter: EmojiTextInserting {}
 /// keys are the writer's. They carry `InputMonitor.replayedEventUserData` (set when they were
 /// held), are paced the same way, and each gets a matching key-up, because the taps only ever see
 /// key-downs and the original key-up went to the host long ago.
+///
+/// Each key goes out as a new event made here, not as the held event itself. A held event that
+/// another program had posted (typing driven by a tool, a remote keyboard) lost the replay marker
+/// when it was posted again: the taps took every replayed key for a new one and held it once
+/// more, and on screen the same twelve keys went round for twenty seconds without landing. An
+/// event made in this process keeps its marker, as every edit Cotabby types does.
 nonisolated enum HeldKeyReplayer {
     private static let queue = DispatchQueue(label: "com.cotabby.held-keys", qos: .userInteractive)
 
@@ -441,7 +447,8 @@ nonisolated enum HeldKeyReplayer {
     static func post(_ keyDowns: [CGEvent], completion: @escaping @MainActor () -> Void) {
         let batch = Batch(keyDowns: keyDowns)
         queue.async {
-            for keyDown in batch.keyDowns {
+            for held in batch.keyDowns {
+                guard let keyDown = replay(of: held) else { continue }
                 keyDown.post(tap: .cghidEventTap)
                 let keyCode = CGKeyCode(keyDown.getIntegerValueField(.keyboardEventKeycode))
                 if let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: false) {
@@ -453,6 +460,22 @@ nonisolated enum HeldKeyReplayer {
             }
             DispatchQueue.main.async { completion() }
         }
+    }
+
+    /// A new key-down that types what `held` typed: its key, its modifiers, its text, and the
+    /// replay marker. The text is set as well as the key, so a key typed under another keyboard
+    /// layout than the one in use now still types the same character.
+    static func replay(of held: CGEvent) -> CGEvent? {
+        let keyCode = CGKeyCode(held.getIntegerValueField(.keyboardEventKeycode))
+        guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true) else { return nil }
+        keyDown.flags = held.flags
+        keyDown.setIntegerValueField(.keyboardEventAutorepeat, value: held.getIntegerValueField(.keyboardEventAutorepeat))
+        var length = 0
+        var characters = [UniChar](repeating: 0, count: 16)
+        held.keyboardGetUnicodeString(maxStringLength: characters.count, actualStringLength: &length, unicodeString: &characters)
+        if length > 0 { keyDown.keyboardSetUnicodeString(stringLength: length, unicodeString: characters) }
+        keyDown.setIntegerValueField(.eventSourceUserData, value: InputMonitor.replayedEventUserData)
+        return keyDown
     }
 }
 

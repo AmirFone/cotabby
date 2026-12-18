@@ -62,6 +62,10 @@ final class TrainingLog {
     /// be saved. A sentence line used to be the only one that said where it was typed, so a word
     /// fixed in a line that was never saved (cut off, sent with a click) belonged nowhere.
     var currentApp: (() -> String?)?
+    /// True while what is typed is not the writer's text: the problem note's own box, where
+    /// Cotabby helps (`ProblemNote.cardAccessibilityIdentifier`) but nothing goes into the
+    /// record. The note itself is saved whole when the writer saves it (`noteProblem`).
+    var standsDown: () -> Bool = { false }
 
     /// This launch's name in the file: random, so two launches' sequences cannot be confused, and
     /// saying nothing about when it was.
@@ -227,7 +231,7 @@ final class TrainingLog {
     /// Asked first by everything above. The record is off unless the writer switched it on,
     /// and each of those calls used to scan up to a sentence of text (is this prose or an
     /// address?) for every word typed before finding that out.
-    private var isRecording: Bool { isEnabled() && fileURL != nil }
+    private var isRecording: Bool { isEnabled() && fileURL != nil && !standsDown() }
 
     /// False for a word in the middle of a web address, an email address or code: the sentence it
     /// belongs to would not be saved, so neither is the word.
@@ -270,10 +274,15 @@ final class TrainingLog {
     /// writer the note is saved, and a full disk or a folder that cannot be written is told now,
     /// while what they typed is still on the card.
     /// - Returns: Whether the note is in the file.
+    /// - Parameter picture: a picture of the screen (PNG) the writer kept on the card. It goes in a
+    ///   file of its own beside the record, named in the note; a note whose picture cannot be
+    ///   written is saved without it rather than not at all.
     @discardableResult
-    func noteProblem(_ note: ProblemNote) -> Bool {
+    func noteProblem(_ note: ProblemNote, picture: Data? = nil) -> Bool {
         guard fileURL != nil else { return false }
         waitForDisk()
+        var note = note
+        if let picture { note.picture = savePicture(picture, for: note.id) }
         var lines = [TrainingLogLine]()
         if order == 0, let session = session?() { lines.append(TrainingLogLine(session, stamp: nextStamp())) }
         lines.append(TrainingLogLine(.problem(note), stamp: nextStamp()))
@@ -287,11 +296,40 @@ final class TrainingLog {
         return Self.problemLines(in: data).compactMap { Self.problem(in: data[$0]) }.reversed()
     }
 
-    /// Takes one note out of the file and leaves every other line as it is.
+    /// The folder beside the record that holds the notes' pictures. A folder of its own, not lines
+    /// of the record: a picture is a hundred times the size of a day's lines, and the record is read
+    /// whole for every count and every export.
+    static let pictureFolderName = "note-pictures"
+
+    private var pictureFolder: URL? {
+        fileURL?.deletingLastPathComponent().appendingPathComponent(Self.pictureFolderName, isDirectory: true)
+    }
+
+    /// Writes `picture` for the note `id`, readable by the writer alone like the record, and
+    /// returns its file name; nil when it could not be written.
+    private func savePicture(_ picture: Data, for id: String) -> String? {
+        guard let folder = pictureFolder else { return nil }
+        let name = id + ".png"
+        let url = folder.appendingPathComponent(name)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try picture.write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            return name
+        } catch {
+            CotabbyLogger.app.error("Could not save a note's picture: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// Takes one note out of the file, with its picture, and leaves every other line as it is.
     func deleteProblem(id: String) {
         waitForDisk()
         guard let fileURL, let data = try? Data(contentsOf: fileURL) else { return }
         guard let line = Self.problemLines(in: data).first(where: { Self.problem(in: data[$0])?.id == id }) else { return }
+        if let name = Self.problem(in: data[line])?.picture, let folder = pictureFolder {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
         var kept = data
         kept.removeSubrange(line.lowerBound..<min(line.upperBound + 1, data.endIndex))
         do {
@@ -362,11 +400,25 @@ final class TrainingLog {
 
     /// Writes the training examples to `destination`, one JSON object per line, and returns how
     /// many there are.
+    ///
+    /// A note's picture is written into the note itself, as base64 (`ProblemNote.picturePNG`),
+    /// so the export is one file to hand over: a folder of pictures beside it was easy to leave
+    /// behind, and then the notes named pictures nobody had.
     @discardableResult
     func export(to destination: URL) throws -> Int {
-        let examples = TrainingExampleBuilder.examples(fromLines: lines())
+        let examples = TrainingExampleBuilder.examples(fromLines: lines()).map(withItsPicture)
         try TrainingExampleBuilder.jsonLines(examples).write(to: destination, options: .atomic)
         return examples.count
+    }
+
+    /// A note's example with its picture written into it (`ProblemNote.picturePNG`). A picture
+    /// the writer took out of the folder by hand is left out, not the note.
+    private func withItsPicture(_ example: TrainingExample) -> TrainingExample {
+        guard let name = example.problem?.picture, let folder = pictureFolder,
+              let data = try? Data(contentsOf: folder.appendingPathComponent(name)) else { return example }
+        var example = example
+        example.problem?.picturePNG = data
+        return example
     }
 
     /// Deletes the record, and with it what this launch remembers about the file it was writing.
@@ -379,6 +431,7 @@ final class TrainingLog {
         guard let fileURL else { return }
         waitForDisk()
         try? FileManager.default.removeItem(at: fileURL)
+        if let pictureFolder { try? FileManager.default.removeItem(at: pictureFolder) }
         order = 0
         firstUptime = nil
         recentDecisions = []

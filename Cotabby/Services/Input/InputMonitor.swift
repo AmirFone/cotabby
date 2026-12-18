@@ -57,6 +57,10 @@ struct FixInPlaceOfKey {
     /// Called by the consuming tap for that same key, when no panel wanted it. Types the fix,
     /// space included, and returns true; the key is then kept from the app.
     var type: @MainActor () -> Bool
+    /// Asked while a key is held behind that fix after the Space went to the app after all:
+    /// will the read of the field still type the fix? While it will, the held key waits, or it
+    /// lands in front of the fix's Backspaces. Defaults to no, for a fix that only goes in place.
+    var mayStillComeByTheRead: @MainActor () -> Bool = { false }
 }
 
 /// Installs two taps:
@@ -218,6 +222,9 @@ final class InputMonitor {
     /// True while one of Cotabby's deleting edits is still going out and the writer's own key-downs
     /// are being collected instead of delivered. Internal so tests can stage it without real taps.
     var isHoldingTyping = false
+    /// True when the hold began for a key heard before the fix for the Space ahead of it was
+    /// typed (`holdBehindAFixStillToBeTyped`), until the hold ends.
+    private var isHoldingBehindAFix = false
     private var heldKeyDowns: [CGEvent] = []
     private var isReplayingHeldKeys = false
     private var holdStartedUptime: TimeInterval = 0
@@ -514,7 +521,10 @@ final class InputMonitor {
         // a key of the writer's that is let go can still land in the middle of the edit.
         let ownKeysAreOut = SyntheticEventPoster.secondsUntilDrained == 0 && ownKeyDownsStillToPass == 0
             && replayedKeyDownsStillToPass == 0
-        guard isOverdue || (ownKeysAreOut && keyDownsLeftForHolding.isEmpty) else {
+        // Behind a fix that could not go in place of the Space, a key also waits for the read to
+        // type that fix: let go first, it reaches the app before the fix's Backspaces.
+        let fixIsStillToCome = isHoldingBehindAFix && fixInPlaceOfKey?.mayStillComeByTheRead() == true
+        guard isOverdue || (ownKeysAreOut && keyDownsLeftForHolding.isEmpty && !fixIsStillToCome) else {
             scheduleHoldRelease()
             return
         }
@@ -532,6 +542,7 @@ final class InputMonitor {
         }
         guard !heldKeyDowns.isEmpty else {
             isHoldingTyping = false
+            isHoldingBehindAFix = false
             keyDownsLeftForHolding.removeAll()
             // `keyDownsAlreadyHeld` is not emptied here: the observer's turn for a key that was
             // held can come after the release, and with its entry gone the key was acted on a
@@ -973,6 +984,7 @@ final class InputMonitor {
               Self.typesOn(event), !isConsumingTapOff(forKeyAt: fixKey) else { return }
         CotabbyLogger.app.debug("A key was heard before the fix for the key before it was typed; held behind the fix")
         holdTypingWhileEditsDrain()
+        isHoldingBehindAFix = true
     }
 
     /// True for a key that adds to the text: a letter, a digit, a mark, a Space, Return. False

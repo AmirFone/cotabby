@@ -198,6 +198,7 @@ extension SuggestionCoordinator {
         fieldAlreadyShowsLastKey = false
         textFromKeysAtLastKey = nil
         fixInPlaceOfLastKey = nil
+        fixDecidedAtLastKey = nil
         isWordInProgressForFix = false
         // A key held down sends thirty of these a second. None of them finishes a word the
         // writer is thinking about, and the spelling work for each one was main-thread time
@@ -234,6 +235,7 @@ extension SuggestionCoordinator {
             textAfter: baseline.trailingText
         )
         guard let fromKeys, case .applyCorrection? = decision else { return }
+        fixDecidedAtLastKey = fromKeys
         routeFixFromKeys(FixFromKeys(text: fromKeys, field: baseline.focusChangeSequence), after: event, in: baseline)
     }
 

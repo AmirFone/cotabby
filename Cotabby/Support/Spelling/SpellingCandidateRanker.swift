@@ -203,6 +203,49 @@ nonisolated enum SpellingCandidateRanker {
         return Array(((known.map { [$0] } ?? []) + others).prefix(limit))
     }
 
+    /// A word must be this much of the writer's own before it can lead over the judge's pick:
+    /// typed at least `writersWordMinimumUses` times, and `writersWordDominance` times as often
+    /// as that pick.
+    static let writersWordMinimumUses = 20
+    static let writersWordDominance = 10
+
+    /// The candidates with the word this writer uses far more than the first one moved to the
+    /// front; nil when there is no such word.
+    ///
+    /// The dictionary and the judge know English, not the writer. A slip that swaps two letters
+    /// can change how a word sounds (`cononcial`: the `ic` of canonical typed `ci` reads as a soft
+    /// c), and then a common word that sounds like the slip (`council`) led a writer who had typed
+    /// `canonical` hundreds of times and `council` a handful. What the writer types every day is
+    /// the best evidence about which word a slip of theirs is.
+    ///
+    /// Only a word spelled closer to the slip than the first one moves up. Measured on a week of
+    /// the writer's typing, moving up any word they use far more put the right word lower three
+    /// times as often as it helped: their everyday words are near many slips. Spelled closer
+    /// than a leader the sound or the system chose, their word is what they meant.
+    ///
+    /// Only the order changes: the caller shows the bar rather than make the fix, because the
+    /// judge still preferred another word. A two-word reading never moves up this way.
+    static func writersOwnWordFirst(
+        _ ranked: [RankedSpellingCandidate], typo: String, uses: (String) -> Int
+    ) -> [RankedSpellingCandidate]? {
+        guard let first = ranked.first else { return nil }
+        let typed = Array(typo.lowercased())
+        func edits(_ term: String) -> Int {
+            let distance = SymSpell.damerauOSA(typed, Array(term), maxDistance: typed.count)
+            return distance < 0 ? .max : distance
+        }
+        let leader = first.candidate.term.lowercased()
+        let bar = max(writersWordMinimumUses, writersWordDominance * uses(leader))
+        let leaderEdits = edits(leader)
+        guard let index = ranked.indices.dropFirst().first(where: { index in
+            let term = ranked[index].candidate.term.lowercased()
+            return !term.contains(" ") && uses(term) >= bar && edits(term) < leaderEdits
+        }) else { return nil }
+        var reordered = ranked
+        let own = reordered.remove(at: index)
+        return [own] + reordered
+    }
+
     /// How many times the writer must have made the same fix for this exact slip before it leads
     /// the list, and before it is made for them.
     static let habitLeadCount = 2

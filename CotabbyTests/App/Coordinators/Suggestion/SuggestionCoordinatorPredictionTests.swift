@@ -465,6 +465,20 @@ final class SuggestionCoordinatorPredictionTests: XCTestCase {
         XCTAssertEqual(rig.engine.resetCount, 1)
     }
 
+    func test_resetThatFinishedWithNoGenerationWaitingOnIt_isNoLongerDue() async {
+        // #given a reset started while the writer types faster than a generation can begin, so
+        // none waits on it
+        let rig = retained(makeCoordinatorRig())
+        rig.coordinator.resetCachedGenerationContext()
+        let reset = rig.coordinator.pendingCacheReset?.task
+
+        // #when the reset itself has run
+        await reset?.value
+
+        // #then nothing is still due: the fixes typed from the keys stand down while one is
+        XCTAssertNil(rig.coordinator.pendingCacheReset)
+    }
+
     // MARK: - Visual-context-triggered rescheduling
 
     func test_visualContextReady_reschedulesOnlyForTheSameField() {

@@ -537,6 +537,11 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // An arrow or a click: the read that comes first is often from before it. Believed, the
         // keys went on from the old place.
         if keys.isFromBeforeTheUnknown(precedingText), isWithinTheQuiet { return true }
+        // The space after a word is the exception to the rule below: the chat apps leave it out
+        // of the field for seconds (`TextFromKeys.isMissingOnlyTheSpaceAtTheEnd`). Believed, that
+        // read put the strip back on the finished word, offering its endings, until the space
+        // came in and took the strip away under the writer's Tab.
+        if keys.isMissingOnlyTheSpaceAtTheEnd(precedingText) { return true }
         // Only for a moment after the key. A host that still has not shown a key after this long
         // is not going to (the app took the key for something else), and the field is then right
         // and the keys are wrong.
@@ -1028,6 +1033,17 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             finishCheck(of: unsettled, as: "unverified")
         }
         editToCheck = EditToCheck(pick: pick, what: what, typedAt: DispatchTime.now().uptimeNanoseconds)
+    }
+
+    /// A check tells the edit's own result from what the writer typed since by the keys' text.
+    /// After a key whose effect the keys do not know (Command+A, an arrow) there is none, and the
+    /// check can only end unverified (`checksLastEdit`). It used to wait for the spelling pass to
+    /// ask, and that pass waits for the field to show the keys, which could not be told while the
+    /// check kept the keys from catching up: after a fix, Command+A and Delete, the next message
+    /// had no strip and its slips were fixed late or not at all, until the check ran out.
+    private func finishEditCheckTheKeysCannotTell() {
+        guard let edit = editToCheck, keys.text == nil else { return }
+        finishCheck(of: edit, as: "unverified")
     }
 
     /// The check of `edit` is over; the training record hears how it ended.
@@ -2290,7 +2306,12 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// True while a field that lacks the writer's last letters is only late with them: they were
     /// typed within the longest time an app has been seen to take (`longestHostLagNanoseconds`).
     /// After that the app did something else with those keys, and the field is right.
+    ///
+    /// A field that lacks only the space after the last word is late with it however long ago
+    /// it was typed (`TextFromKeys.isMissingOnlyTheSpaceAtTheEnd`). The word a pick types there
+    /// goes in after that space, which the app has, and deletes nothing.
     private var appMayStillPublishTheLastKeys: Bool {
+        if let read = focusModel.snapshot.context?.precedingText, keys.isMissingOnlyTheSpaceAtTheEnd(read) { return true }
         guard let typed = lastTypingKeyUptime else { return false }
         return DispatchTime.now().uptimeNanoseconds &- typed < Self.longestHostLagNanoseconds
     }
@@ -3071,8 +3092,14 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// Where Tab already means something the writer relies on, the strip leaves it alone and every
     /// word takes Option+number: single-line fields (Tab moves to the next field) and code editors
     /// (Tab indents).
+    ///
+    /// Cotabby's own boxes (the feedback note's text, the settings preview) are the exception: the
+    /// focus tracker lets the strip into them only, and Tab there would move to a button the writer
+    /// does not want while typing. The note's box is a SwiftUI `TextField`, which reports itself as
+    /// one line however many it shows, so without this its strip had no Tab.
     private var tabTakesWord: Bool {
         guard let context = focusModel.snapshot.context else { return true }
+        if context.bundleIdentifier == Bundle.main.bundleIdentifier { return true }
         return !Self.isSingleLine(role: context.role, subrole: context.subrole)
             && AppSurfaceClassifier.classify(bundleIdentifier: context.bundleIdentifier) != .codeEditor
     }
@@ -3134,6 +3161,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// somewhere else.
     private func catchUpWithTheKeys(on context: FocusedInputSnapshot?) {
         finishEditCheckIfTooOld()
+        finishEditCheckTheKeysCannotTell()
         guard let context, context.focusChangeSequence == field?.sequence, context.selection.length == 0,
               editToCheck == nil else { return }
         if keys.catchUp(with: context.precedingText) {

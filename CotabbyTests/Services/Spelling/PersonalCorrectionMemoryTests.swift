@@ -2,7 +2,7 @@ import XCTest
 @preconcurrency @testable import Cotabby
 
 /// Locks down how a word the writer keeps writing becomes theirs without the quoted slot on the
-/// bar: left standing in three finished lines, unless they have ever corrected it.
+/// bar: left standing in three finished lines, and three more for each time they corrected it.
 @MainActor
 final class PersonalCorrectionMemoryTests: XCTestCase {
     private var suite = ""
@@ -49,7 +49,7 @@ final class PersonalCorrectionMemoryTests: XCTestCase {
         XCTAssertTrue(second.recordLeftStanding("zorvex"))
     }
 
-    func test_wordTheWriterHasCorrected_isNeverCounted() {
+    func test_wordTheWriterHasCorrected_isNotKeptByAFewMoreLines() {
         // #given a slip the writer once accepted a fix for
         let memory = makeMemory()
         memory.recordAccepted(typo: "becuase", replacement: "because")
@@ -60,6 +60,38 @@ final class PersonalCorrectionMemoryTests: XCTestCase {
         // #then it stays a slip
         XCTAssertEqual(promotions, [false, false, false, false, false])
         XCTAssertFalse(memory.isKept("becuase"))
+    }
+
+    /// The writer's record: a product name, once fixed to `enter` from the bar, was then written
+    /// and left standing line after line, with the same wrong fixes offered every time.
+    func test_wordCorrectedOnce_isKeptOnceTheWriterLeavesItStandingInSixLines() {
+        // #given one accepted fix, then five lines that leave the word as typed
+        let memory = makeMemory()
+        memory.recordAccepted(typo: "entra", replacement: "enter")
+        let promotions = (0..<5).map { _ in memory.recordLeftStanding("Entra") }
+        XCTAssertEqual(promotions, [false, false, false, false, false])
+
+        // #when it stands in a sixth
+        let promoted = memory.recordLeftStanding("entra")
+
+        // #then it is the writer's own word, and no longer flagged
+        XCTAssertTrue(promoted)
+        XCTAssertTrue(memory.isKept("Entra"))
+    }
+
+    func test_eachFixOnRecord_asksForThreeMoreLines() {
+        // #given a word corrected twice
+        let memory = makeMemory()
+        memory.recordAccepted(typo: "zorvex", replacement: "vortex")
+        memory.recordAccepted(typo: "zorvex", replacement: "vortex")
+
+        // #when it is left standing in eight lines, then a ninth
+        let early = (0..<8).map { _ in memory.recordLeftStanding("zorvex") }
+        let ninth = memory.recordLeftStanding("zorvex")
+
+        // #then only the ninth makes it kept
+        XCTAssertFalse(early.contains(true))
+        XCTAssertTrue(ninth)
     }
 
     func test_correctingAWordAfterTwoLines_startsItsTallyOver() {
@@ -153,7 +185,6 @@ final class PersonalCorrectionMemoryTests: XCTestCase {
 
         XCTAssertEqual(memory.acceptedReplacements(for: "wich")["which"], SpellingCandidateRanker.habitLeadCount)
     }
-
 
     func test_threeUndosInARow_takeDownAHabitOfAnyAge() {
         // #given a fix made a hundred times: halved three times it would still be automatic

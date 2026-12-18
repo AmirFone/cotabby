@@ -24,7 +24,13 @@ final class ProblemNoteController {
 
     private let panel: any ProblemNotePresenting
     private let moment: () -> ProblemNote.Moment
-    private let save: (ProblemNote) throws -> Void
+    /// Saves the note, with the picture of the screen when the writer kept it on the card.
+    private let save: (ProblemNote, Data?) throws -> Void
+    /// A picture (PNG) of the window the writer was typing in, or nil when none can be taken (no
+    /// Screen Recording permission, no window). Asked as the card opens, for the screen as it was.
+    private let takePicture: () async -> Data?
+    /// The picture being taken for the card that is up. Held so a test can wait for it.
+    private(set) var pictureTask: Task<Void, Never>?
     private let version: String?
     private let secondsNow: () -> Double
     private var lastLetter: (seconds: Double, app: String?)?
@@ -37,13 +43,15 @@ final class ProblemNoteController {
 
     init(
         panel: any ProblemNotePresenting, version: String?,
-        moment: @escaping () -> ProblemNote.Moment, save: @escaping (ProblemNote) throws -> Void,
+        moment: @escaping () -> ProblemNote.Moment, save: @escaping (ProblemNote, Data?) throws -> Void,
+        takePicture: @escaping () async -> Data? = { nil },
         secondsNow: @escaping () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000 }
     ) {
         self.panel = panel
         self.version = version
         self.moment = moment
         self.save = save
+        self.takePicture = takePicture
         self.secondsNow = secondsNow
     }
 
@@ -119,6 +127,15 @@ final class ProblemNoteController {
         var about = earlier ?? moment()
         if !shown.isEmpty { about.shown = shown }
         model.start(with: about)
+        // Asked before the card is drawn: the picture is of the window the writer was typing in,
+        // which the card would otherwise sit on. It comes in a moment later and the card shows it.
+        pictureTask?.cancel()
+        let take = takePicture
+        pictureTask = Task { [weak self] in
+            let picture = await take()
+            guard !Task.isCancelled, let self, !self.model.isSaved else { return }
+            self.model.picture = picture
+        }
         onOpen?()
         panel.showCard(model, near: point, onSave: { [weak self] in self?.saveNote() }, onCancel: { [weak self] in self?.close() })
     }
@@ -126,7 +143,8 @@ final class ProblemNoteController {
     private func saveNote() {
         guard !model.isSaved else { return }
         do {
-            try save(ProblemNote(kind: model.kind, text: model.text, moment: model.moment, version: version))
+            let picture = model.addsPicture ? model.picture : nil
+            try save(ProblemNote(kind: model.kind, text: model.text, moment: model.moment, version: version), picture)
         } catch {
             model.saveFailed = true
             return
@@ -142,6 +160,7 @@ final class ProblemNoteController {
 
     private func close() {
         savedTimer?.cancel()
+        pictureTask?.cancel()
         panel.hideCard()
     }
 

@@ -79,6 +79,8 @@ final class SimulatedField: SuggestionFocusProviding, SuggestionInserting {
         case capitalizes
         /// Is a document others write in: now and then a line appears above the writer's own.
         case isShared
+        /// Draws a line begun with `> ` as a quote and takes the `>` out of the text, as Teams does.
+        case drawsQuotes
     }
     /// The last edit by Cotabby arrived without one of its Backspaces.
     private(set) var hasLostABackspace = false
@@ -174,6 +176,10 @@ final class SimulatedField: SuggestionFocusProviding, SuggestionInserting {
         if habits.contains(.capitalizes), character.isLowercase, selected.isEmpty,
            before.allSatisfy(\.isWhitespace) || before.hasSuffix(". ") || before.hasSuffix("? ") || before.hasSuffix("\n") {
             return insert(String(character).uppercased())
+        }
+        if habits.contains(.drawsQuotes), character == " ", before.split(separator: "\n", omittingEmptySubsequences: false).last == ">" {
+            set(before: String(before.dropLast()) + " ", after: after)
+            return true
         }
         if habits.contains(.isShared), changes % 37 == 0 { set(before: "Someone wrote this line.\n" + before, after: after, selected: selected) }
         return insert(String(character))
