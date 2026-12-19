@@ -4,6 +4,25 @@ import Foundation
 /// The record could not take the note.
 struct ProblemNoteNotSaved: Error {}
 
+/// Where the screenshot on a note comes from. Closures, so the card is tested without a screen.
+struct ProblemNotePictures {
+    /// What came of trying to take a picture of the window the writer was typing in.
+    enum Taken: Equatable, Sendable {
+        case picture(Data)
+        /// Cotabby has no Screen Recording permission. Said on the card, with a button to ask:
+        /// a card that showed nothing at all left the writer not knowing a picture could go.
+        case notAllowed
+        /// Allowed, but there was no window to take (or the app was Cotabby itself).
+        case failed
+    }
+
+    var take: () async -> Taken = { .failed }
+    /// Asks macOS for Screen Recording, or opens its pane in System Settings once asked before.
+    var askForPermission: () -> Void = {}
+    /// The picture on the clipboard as PNG, when there is one: a screenshot the writer took.
+    var fromClipboard: () -> Data? = { nil }
+}
+
 /// File overview:
 /// Lets the writer say what went wrong, at the moment it goes wrong: opens the note card, keeps what
 /// was true when it was opened, and hands the finished note to the training record.
@@ -26,9 +45,9 @@ final class ProblemNoteController {
     private let moment: () -> ProblemNote.Moment
     /// Saves the note, with the picture of the screen when the writer kept it on the card.
     private let save: (ProblemNote, Data?) throws -> Void
-    /// A picture (PNG) of the window the writer was typing in, or nil when none can be taken (no
-    /// Screen Recording permission, no window). Asked as the card opens, for the screen as it was.
-    private let takePicture: () async -> Data?
+    /// The picture of the window the writer was typing in, asked for as the card opens (for the
+    /// screen as it was), and the other ways to put one on the note.
+    private let pictures: ProblemNotePictures
     /// The picture being taken for the card that is up. Held so a test can wait for it.
     private(set) var pictureTask: Task<Void, Never>?
     private let version: String?
@@ -44,14 +63,14 @@ final class ProblemNoteController {
     init(
         panel: any ProblemNotePresenting, version: String?,
         moment: @escaping () -> ProblemNote.Moment, save: @escaping (ProblemNote, Data?) throws -> Void,
-        takePicture: @escaping () async -> Data? = { nil },
+        pictures: ProblemNotePictures = .init(),
         secondsNow: @escaping () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000 }
     ) {
         self.panel = panel
         self.version = version
         self.moment = moment
         self.save = save
-        self.takePicture = takePicture
+        self.pictures = pictures
         self.secondsNow = secondsNow
     }
 
@@ -127,14 +146,16 @@ final class ProblemNoteController {
         var about = earlier ?? moment()
         if !shown.isEmpty { about.shown = shown }
         model.start(with: about)
+        let pictures = pictures
+        model.allowScreenRecording = pictures.askForPermission
+        model.pastePicture = { [weak model] in model?.usePicture(fromClipboard: pictures.fromClipboard()) }
         // Asked before the card is drawn: the picture is of the window the writer was typing in,
         // which the card would otherwise sit on. It comes in a moment later and the card shows it.
         pictureTask?.cancel()
-        let take = takePicture
         pictureTask = Task { [weak self] in
-            let picture = await take()
+            let taken = await pictures.take()
             guard !Task.isCancelled, let self, !self.model.isSaved else { return }
-            self.model.picture = picture
+            self.model.show(taken)
         }
         onOpen?()
         panel.showCard(model, near: point, onSave: { [weak self] in self?.saveNote() }, onCancel: { [weak self] in self?.close() })
@@ -144,7 +165,8 @@ final class ProblemNoteController {
         guard !model.isSaved else { return }
         do {
             let picture = model.addsPicture ? model.picture : nil
-            try save(ProblemNote(kind: model.kind, text: model.text, moment: model.moment, version: version), picture)
+            let kinds = ProblemNote.Kind.allCases.filter(model.kinds.contains)
+            try save(ProblemNote(kinds: kinds, text: model.text, moment: model.moment, version: version), picture)
         } catch {
             model.saveFailed = true
             return

@@ -13,10 +13,12 @@ import Logging
 /// The arrow keys move the highlight, as they do on the spelling bar and the sentence card: Right
 /// steps to the next word, Left steps back, and Tab or Return then types the highlighted word. The
 /// strip is on screen most of the time, so the first arrow is only taken when the app has little
-/// use for it: Right, with the caret at the end of its line (`caretEndsItsLine`). That press moves
+/// use for it: Right, with the caret at the end of its line (`caretEndsItsLine`) or at the end of a
+/// word being typed inside one (`isFinishingAWordInsideTheLine`). That press moves
 /// the highlight off the first word, and from then on the writer is choosing: Right and Down step
 /// forward, Left and Up step back. Everywhere else the arrows stay caret movement and hide the
-/// strip: any arrow with text after the caret on its line, and Left, Up or Down before a Right.
+/// strip: any arrow with text after the caret on its line and no word being typed before it, and
+/// Left, Up or Down before a Right.
 ///
 /// The end of a line used to count only at the end of the whole field, because with a line below
 /// Right steps onto that line and a strip that kept taking it left the caret stuck. In a note
@@ -1925,9 +1927,24 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// and on that line the arrows did nothing.
     private var forwardArrowStepsAlongTheStrip: Bool {
         if nothingFollowsTheCaret { return true }
-        guard CaretLinePosition.isAtEndOfLine(trailingText: trailingTextBeyondTheKeys) || arrowedSlot != nil else { return false }
+        let isFreeToStep = CaretLinePosition.isAtEndOfLine(trailingText: trailingTextBeyondTheKeys)
+            || isFinishingAWordInsideTheLine || arrowedSlot != nil
+        guard isFreeToStep else { return false }
         guard let words = showing?.prediction.words else { return false }
         return (arrowedSlot ?? (tabTakesWord ? 0 : -1)) < words.count - 1
+    }
+
+    /// The strip completes letters the writer is typing in the middle of a line, as when a slip
+    /// is cut and the word begun again (`can be simpli| here`). Right then steps along the
+    /// strip as it does at the end of a line, and gives the caret back at the last word.
+    ///
+    /// The first Right used to be the caret's whenever text followed on the line. In two notes
+    /// the writer, fixing a word mid-sentence, pressed Right to reach the word they wanted: the
+    /// caret jumped into the next word, the strip went, and the Tab after it typed a tab into
+    /// the sentence. Halfway through a word nobody moves the caret one character to the right;
+    /// a writer who did is held for as many presses as the strip has words, and no more.
+    private var isFinishingAWordInsideTheLine: Bool {
+        (keys.text ?? shownText)?.last?.isLetter == true
     }
 
     /// Whether Left and Up step back a word: once the writer is choosing, and not from the first

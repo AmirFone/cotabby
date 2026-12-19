@@ -20,7 +20,7 @@ struct ProblemNotesSection: View {
             ForEach(problems) { note in
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(note.text.isEmpty ? note.kind.title : note.text)
+                        Text(note.text.isEmpty ? note.allKinds.map(\.title).joined(separator: ", ") : note.text)
                             .lineLimit(2)
                         Text(Self.detail(of: note))
                             .font(.caption)
@@ -35,6 +35,7 @@ struct ProblemNotesSection: View {
 
     nonisolated static func detail(of note: ProblemNote) -> String {
         let length = note.moment.textLength.map { "\($0.formatted()) characters above" } ?? "text could not be read"
-        return [note.kind.title, note.moment.app, length].compactMap(\.self).joined(separator: " \u{00B7} ")
+        let kinds = note.allKinds.map(\.title).joined(separator: ", ")
+        return [kinds, note.moment.app, length].compactMap(\.self).joined(separator: " \u{00B7} ")
     }
 }

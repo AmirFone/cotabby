@@ -8,7 +8,9 @@ final class ProblemNoteControllerTests: XCTestCase {
     private var panel: PanelSpy!
     private var saved: [ProblemNote] = []
     private var savedPictures: [Data?] = []
-    private var picture: Data? = Data([0x89, 0x50])
+    private var picture = ProblemNotePictures.Taken.picture(Data([0x89, 0x50]))
+    private var clipboard: Data?
+    private var permissionAsks = 0
     private var seconds = 100.0
     private var moment = ProblemNote.Moment(before: "I wrote tihs", app: "com.example.chat")
     private var notes: ProblemNoteController!
@@ -23,7 +25,12 @@ final class ProblemNoteControllerTests: XCTestCase {
                 saved.append(note)
                 savedPictures.append(picture)
             },
-            takePicture: { [unowned self] in picture }, secondsNow: { [unowned self] in seconds }
+            pictures: .init(
+                take: { [unowned self] in picture },
+                askForPermission: { [unowned self] in permissionAsks += 1 },
+                fromClipboard: { [unowned self] in clipboard }
+            ),
+            secondsNow: { [unowned self] in seconds }
         )
     }
 
@@ -81,8 +88,8 @@ final class ProblemNoteControllerTests: XCTestCase {
     }
 
     func test_noPicture_whenNoneCouldBeTaken() async {
-        // #given no picture to be had (no permission, no window)
-        picture = nil
+        // #given no picture to be had (no window to take)
+        picture = .failed
 
         // #when the card opens and is saved
         notes.open(near: .zero)
@@ -92,6 +99,74 @@ final class ProblemNoteControllerTests: XCTestCase {
         // #then there is nothing to tick and nothing saved
         XCTAssertNil(panel.model?.picture)
         XCTAssertEqual(savedPictures, [nil])
+    }
+
+    func test_severalKindsPicked_areAllSavedWithTheNote() {
+        // #given a card where the writer picks two things that went wrong
+        notes.open(near: .zero)
+        panel.model?.toggle(.keys)
+        panel.model?.toggle(.wrongWords)
+
+        // #when it is saved
+        panel.save?()
+
+        // #then the note is about both, and about the one picked for them before as well
+        XCTAssertEqual(saved.first?.allKinds, [.noWords, .wrongWords, .keys])
+    }
+
+    func test_everyKindUnpicked_savesTheNoteAsSomethingElse() {
+        // #given a card whose picked kind the writer takes off again
+        notes.open(near: .zero)
+        panel.model?.toggle(.noWords)
+
+        // #when it is saved
+        panel.save?()
+
+        // #then the note still has a kind, and the writer's words say what it is
+        XCTAssertEqual(saved.first?.allKinds, [.other])
+    }
+
+    func test_noScreenRecording_theCardSaysSo_andItsButtonAsksForIt() async {
+        // #given a Mac where Cotabby may not record the screen
+        picture = .notAllowed
+
+        // #when the card opens and the writer presses its button
+        notes.open(near: .zero)
+        await notes.pictureTask?.value
+        XCTAssertEqual(panel.model?.pictureState, .notAllowed)
+        panel.model?.allowScreenRecording()
+
+        // #then macOS is asked, once
+        XCTAssertEqual(permissionAsks, 1)
+    }
+
+    func test_screenshotPastedFromTheClipboard_isSavedWithTheNote() async {
+        // #given a card with no picture of its own, and a screenshot the writer took on the clipboard
+        picture = .notAllowed
+        clipboard = Data([1, 2, 3])
+        notes.open(near: .zero)
+        await notes.pictureTask?.value
+
+        // #when the writer pastes it and saves
+        panel.model?.pastePicture()
+        panel.save?()
+
+        // #then that screenshot goes with the note
+        XCTAssertEqual(panel.model?.pictureState, .taken)
+        XCTAssertEqual(savedPictures, [Data([1, 2, 3])])
+    }
+
+    func test_pasteWithNoPictureOnTheClipboard_saysSo_andKeepsThePictureTaken() async {
+        // #given a card with a picture taken, and only text on the clipboard
+        notes.open(near: .zero)
+        await notes.pictureTask?.value
+
+        // #when the writer presses Paste
+        panel.model?.pastePicture()
+
+        // #then the card says there was nothing to paste, and the picture taken stays
+        XCTAssertEqual(panel.model?.clipboardHadNoPicture, true)
+        XCTAssertEqual(panel.model?.picture, Data([0x89, 0x50]))
     }
 
     func test_doubleClickInAnAppNotTypedIn_offersNothing() {
@@ -201,6 +276,24 @@ final class ProblemNoteControllerTests: XCTestCase {
         ))
         try draw(FeedbackHintView(onOpen: {}), to: "\(folder)/button.png")
         try draw(ProblemNoteView(model: model, onSave: {}, onCancel: {}), to: "\(folder)/card.png")
+        model.toggle(.keys)
+        model.show(.notAllowed)
+        try draw(ProblemNoteView(model: model, onSave: {}, onCancel: {}), to: "\(folder)/not-allowed.png")
+        model.usePicture(fromClipboard: nil)
+        try draw(ProblemNoteView(model: model, onSave: {}, onCancel: {}), to: "\(folder)/nothing-to-paste.png")
+        let sample = NSImage(size: CGSize(width: 700, height: 420), flipped: false) { rect in
+            NSColor.systemTeal.setFill()
+            rect.fill()
+            return true
+        }
+        let bitmap = try XCTUnwrap(sample.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        model.show(.picture(png))
+        model.clipboardHadNoPicture = false
+        try draw(ProblemNoteView(model: model, onSave: {}, onCancel: {}), to: "\(folder)/taken.png")
+        model.picture = nil
+        model.show(.failed)
+        try draw(ProblemNoteView(model: model, onSave: {}, onCancel: {}), to: "\(folder)/failed.png")
         model.showsDetails = true
         model.text = "Nothing came up after I pasted the JSON, and I had typed two full sentences under it by then"
         try draw(ProblemNoteView(model: model, onSave: {}, onCancel: {}), to: "\(folder)/details.png")

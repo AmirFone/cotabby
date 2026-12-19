@@ -11,9 +11,10 @@ import Foundation
 /// A note is written because the writer asked for it, so it may hold what the record must not: the
 /// text around the caret as it was, code included.
 nonisolated struct ProblemNote: Codable, Equatable, Sendable, Identifiable {
-    /// What went wrong, in the words on the card.
+    /// What went wrong, in the words on the card. A note can be about several at once (no words
+    /// came, and the Tab that should have typed one went into the text).
     enum Kind: String, Codable, CaseIterable, Sendable {
-        case noWords, wrongWords, badFix, missedSlip, slow
+        case noWords, wrongWords, badFix, missedSlip, keys, notLearned, inTheWay, wrongPlace, slow, other
 
         var title: String {
             switch self {
@@ -21,7 +22,12 @@ nonisolated struct ProblemNote: Codable, Equatable, Sendable, Identifiable {
             case .wrongWords: return "Wrong words"
             case .badFix: return "Bad fix"
             case .missedSlip: return "Missed a slip"
+            case .keys: return "Tab or arrows didn't work"
+            case .notLearned: return "Didn't learn my word"
+            case .inTheWay: return "Got in the way"
+            case .wrongPlace: return "Showed in the wrong place"
             case .slow: return "Slow"
+            case .other: return "Something else"
             }
         }
     }
@@ -46,7 +52,10 @@ nonisolated struct ProblemNote: Codable, Equatable, Sendable, Identifiable {
     }
 
     let id: String
+    /// The first kind picked, for readers of the record from before a note could have several.
     let kind: Kind
+    /// Every kind picked. Nil in notes written before there could be more than one.
+    let kinds: [Kind]?
     let text: String
     let moment: Moment
     var version: String?
@@ -61,12 +70,22 @@ nonisolated struct ProblemNote: Codable, Equatable, Sendable, Identifiable {
     var picturePNG: Data?
 
     init(id: String = UUID().uuidString, kind: Kind, text: String, moment: Moment, version: String? = nil) {
+        self.init(id: id, kinds: [kind], text: text, moment: moment, version: version)
+    }
+
+    /// With no kind picked the note is "something else": the writer's words say what it is.
+    init(id: String = UUID().uuidString, kinds: [Kind], text: String, moment: Moment, version: String? = nil) {
         self.id = id
-        self.kind = kind
+        let picked = kinds.isEmpty ? [.other] : kinds
+        self.kind = picked[0]
+        self.kinds = picked
         self.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         self.moment = moment
         self.version = version
     }
+
+    /// Every kind the note is about, also for a note written with one.
+    var allKinds: [Kind] { kinds ?? [kind] }
 
     /// Enough to type the moment again in a test: the fault often depends on what stood well above
     /// the caret (an open code block, a long paste).

@@ -95,4 +95,16 @@ final class ProblemNoteTests: XCTestCase {
         use.timing = .init(read: read)
         return use
     }
+
+    func test_noteWrittenBeforeANoteCouldHaveSeveralKinds_readsBackWithItsOne() throws {
+        // #given a note as the record kept it before there was a list of kinds
+        let recent = #""recent":{"strips":0,"fixes":0,"offers":0,"slowestRead":0,"slowestStrip":0,"slowestModel":0,"troubles":[]}"#
+        let line = #"{"id":"a","kind":"slow","text":"slow","moment":{"status":"","shown":[],"# + recent + "}}"
+
+        // #when it is read
+        let note = try JSONDecoder().decode(ProblemNote.self, from: Data(line.utf8))
+
+        // #then its one kind is all it is about
+        XCTAssertEqual(note.allKinds, [.slow])
+    }
 }
