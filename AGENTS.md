@@ -304,6 +304,14 @@ Run targeted tests for changed pure logic when available. If `xcodebuild test` f
 of app-hosted test bundle signing or Team ID mismatch, report the exact failure and still provide the
 successful build/build-for-testing result.
 
+Every problem the user reports (a feedback note, a chat message, a trouble in the training record)
+gets its own regression test before the fix ships. Write the test first, watch it fail without the
+fix, then make it pass, and keep it in the suite for good. New features keep breaking old fixes
+otherwise, and only a test that would have caught the original report stops that. When reporting a
+fix, name the test that guards it. If a point can only be seen on screen, say so and cover it with
+the closest scenario-harness test or rendered picture. Tests use neutral example text, never the
+user's own words from a note or record.
+
 ## Git And Worktree Safety
 
 - The worktree may already contain user edits. Never revert unrelated changes.
