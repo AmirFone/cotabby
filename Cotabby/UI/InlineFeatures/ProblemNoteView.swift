@@ -17,7 +17,7 @@ final class ProblemNoteViewModel: ObservableObject {
     /// The last Save did not reach the disk; the text stays on the card for another try.
     @Published var saveFailed = false
     /// A picture (PNG) of the screen: the window the writer was typing in, taken as the card
-    /// opened, or a screenshot of their own pasted from the clipboard. Nil until there is one.
+    /// opened, or a screenshot of their own pasted or dropped on the card. Nil until there is one.
     @Published var picture: Data? {
         didSet { thumbnail = picture.flatMap(NSImage.init(data:)) }
     }
@@ -29,8 +29,12 @@ final class ProblemNoteViewModel: ObservableObject {
     /// Where the picture stands, said on the card in every case: with nothing said when none
     /// could be taken, a writer never learned a picture could go with a note at all.
     @Published var pictureState = PictureState.taking
-    /// Paste found no picture on the clipboard.
-    @Published var clipboardHadNoPicture = false
+    /// Where the writer last tried to give a picture of their own and none came: the clipboard
+    /// held only text, or what was dropped was not a picture. Said on the card, so a try that
+    /// did nothing is never silent.
+    @Published var noPictureFrom: PictureSource?
+    /// A screenshot is being dragged over the card: the drop box lights up to say it will take it.
+    @Published var isDropTargeted = false
     var moment = ProblemNote.Moment()
     /// Set by `ProblemNoteController` as the card opens.
     var allowScreenRecording: () -> Void = {}
@@ -38,6 +42,10 @@ final class ProblemNoteViewModel: ObservableObject {
 
     enum PictureState: Equatable {
         case taking, taken, notAllowed, failed
+    }
+
+    enum PictureSource: Equatable {
+        case clipboard, drop
     }
 
     func start(with moment: ProblemNote.Moment) {
@@ -51,7 +59,8 @@ final class ProblemNoteViewModel: ObservableObject {
         picture = nil
         addsPicture = true
         pictureState = .taking
-        clipboardHadNoPicture = false
+        noPictureFrom = nil
+        isDropTargeted = false
     }
 
     func toggle(_ kind: ProblemNote.Kind) {
@@ -68,14 +77,14 @@ final class ProblemNoteViewModel: ObservableObject {
         }
     }
 
-    /// A screenshot the writer took themselves replaces the one taken as the card opened: they
-    /// took it because that one did not show what went wrong.
-    func usePicture(fromClipboard data: Data?) {
+    /// A screenshot the writer gave themselves, pasted or dropped, replaces the one taken as the
+    /// card opened: they gave it because that one did not show what went wrong.
+    func usePicture(_ data: Data?, from source: PictureSource) {
         guard let data else {
-            clipboardHadNoPicture = true
+            noPictureFrom = source
             return
         }
-        clipboardHadNoPicture = false
+        noPictureFrom = nil
         picture = data
         addsPicture = true
         pictureState = .taken
@@ -195,16 +204,47 @@ struct ProblemNoteView: View {
             case .failed:
                 caption("Cotabby could not take a picture of that window.")
             }
-            HStack(spacing: 6) {
-                caption(model.pictureState == .taken
-                    ? "Or use your own instead:" : "Or take your own with \u{2303}\u{21E7}\u{2318}4, then")
-                Button("Paste Screenshot") { model.pastePicture() }
-                    .controlSize(.small)
-            }
-            if model.clipboardHadNoPicture {
+            dropBox
+            switch model.noPictureFrom {
+            case .clipboard:
                 caption("No picture on the clipboard. Press \u{2303}\u{21E7}\u{2318}4, drag over the screen, then Paste.")
+            case .drop:
+                caption("That was not a picture. Drop a screenshot file (PNG or JPEG) or a picture from an app.")
+            case nil:
+                EmptyView()
             }
         }
+    }
+
+    /// Where a screenshot of the writer's own goes: dropped anywhere on the card (the whole card
+    /// takes it, `NoteCardDropView`), or pasted. Drawn as a box so it is plain that something can
+    /// be dropped here; it lights up while a picture is over the card.
+    private var dropBox: some View {
+        let isLit = model.isDropTargeted
+        return HStack(spacing: 10) {
+            Image(systemName: isLit ? "arrow.down.circle.fill" : "photo.badge.plus")
+                .font(.system(size: 20))
+                .foregroundStyle(isLit ? Color.accentColor : PopupTheme.secondaryText)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(isLit ? "Let go to add it" : (model.pictureState == .taken
+                    ? "Or drop your own screenshot here" : "Drop a screenshot here"))
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(PopupTheme.primaryText)
+                caption("\u{21E7}\u{2318}4, then drag the picture in. Or \u{2303}\u{21E7}\u{2318}4, then Paste.")
+            }
+            Spacer(minLength: 0)
+            Button("Paste Screenshot") { model.pastePicture() }
+                .controlSize(.small)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8).fill(isLit ? Color.accentColor.opacity(0.22) : Color.black.opacity(0.18)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(isLit ? Color.accentColor : PopupTheme.secondaryText.opacity(0.6),
+                              style: StrokeStyle(lineWidth: isLit ? 2 : 1, dash: isLit ? [] : [5, 4]))
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Drop a screenshot here")
     }
 
     private func caption(_ text: String) -> some View {

@@ -41,7 +41,7 @@ extension CotabbyAppEnvironment {
                     return await pictureOfTheScreen(around: context).map { .picture($0) } ?? .failed
                 },
                 askForPermission: askForScreenRecording,
-                fromClipboard: pictureOnTheClipboard
+                fromClipboard: { NotePictureReader.png(from: .general) }
             )
         )
     }
@@ -68,14 +68,6 @@ extension CotabbyAppEnvironment {
               let pane = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
         else { return }
         NSWorkspace.shared.open(pane)
-    }
-
-    /// The first picture on the clipboard, as PNG: a screenshot taken with Control+Shift+Command+4
-    /// goes there, and so does an image copied from Preview or a browser.
-    private static func pictureOnTheClipboard() -> Data? {
-        guard let image = NSImage(pasteboard: .general), let tiff = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
-        return bitmap.representation(using: .png, properties: [:])
     }
 
     static func listen(

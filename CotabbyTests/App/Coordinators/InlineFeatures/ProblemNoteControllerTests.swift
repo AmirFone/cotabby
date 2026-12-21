@@ -165,7 +165,7 @@ final class ProblemNoteControllerTests: XCTestCase {
         panel.model?.pastePicture()
 
         // #then the card says there was nothing to paste, and the picture taken stays
-        XCTAssertEqual(panel.model?.clipboardHadNoPicture, true)
+        XCTAssertEqual(panel.model?.noPictureFrom, .clipboard)
         XCTAssertEqual(panel.model?.picture, Data([0x89, 0x50]))
     }
 
@@ -279,7 +279,7 @@ final class ProblemNoteControllerTests: XCTestCase {
         model.toggle(.keys)
         model.show(.notAllowed)
         try draw(ProblemNoteView(model: model, onSave: {}, onCancel: {}), to: "\(folder)/not-allowed.png")
-        model.usePicture(fromClipboard: nil)
+        model.usePicture(nil, from: .clipboard)
         try draw(ProblemNoteView(model: model, onSave: {}, onCancel: {}), to: "\(folder)/nothing-to-paste.png")
         let sample = NSImage(size: CGSize(width: 700, height: 420), flipped: false) { rect in
             NSColor.systemTeal.setFill()
@@ -289,7 +289,7 @@ final class ProblemNoteControllerTests: XCTestCase {
         let bitmap = try XCTUnwrap(sample.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
         let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
         model.show(.picture(png))
-        model.clipboardHadNoPicture = false
+        model.noPictureFrom = nil
         try draw(ProblemNoteView(model: model, onSave: {}, onCancel: {}), to: "\(folder)/taken.png")
         model.picture = nil
         model.show(.failed)
@@ -297,6 +297,12 @@ final class ProblemNoteControllerTests: XCTestCase {
         model.showsDetails = true
         model.text = "Nothing came up after I pasted the JSON, and I had typed two full sentences under it by then"
         try draw(ProblemNoteView(model: model, onSave: {}, onCancel: {}), to: "\(folder)/details.png")
+        model.showsDetails = false
+        model.isDropTargeted = true
+        try draw(ProblemNoteView(model: model, onSave: {}, onCancel: {}), to: "\(folder)/dragging-over.png")
+        model.isDropTargeted = false
+        model.usePicture(nil, from: .drop)
+        try draw(ProblemNoteView(model: model, onSave: {}, onCancel: {}), to: "\(folder)/not-a-picture.png")
         model.isSaved = true
         try draw(ProblemNoteView(model: model, onSave: {}, onCancel: {}), to: "\(folder)/saved.png")
     }
@@ -338,4 +344,171 @@ private final class PanelSpy: ProblemNotePresenting {
         cardsShown += 1
     }
     func hideCard() { isCardUp = false }
+}
+
+// MARK: - Dropping a screenshot on the card
+
+/// The writer reported that a screenshot dragged onto the card did nothing: the card had no place
+/// that took a drop. These go through the drop the way AppKit delivers one, with a real pasteboard.
+extension ProblemNoteControllerTests {
+    func test_screenshotFileDroppedOnTheCard_isSavedWithTheNote() async throws {
+        // #given a card with no picture of its own, and a screenshot file dragged over it
+        picture = .notAllowed
+        notes.open(near: .zero)
+        await notes.pictureTask?.value
+        let model = try XCTUnwrap(panel.model)
+        let drop = NoteCardDropView(model: model, content: NSView())
+        let drag = try FakeDrag(pasteboard: pasteboard(with: [screenshotFile(width: 300, height: 200) as NSURL]))
+
+        // #when it is dropped and the note saved
+        XCTAssertEqual(drop.draggingEntered(drag), .copy)
+        XCTAssertTrue(drop.performDragOperation(drag))
+        panel.save?()
+
+        // #then the screenshot goes with the note
+        XCTAssertEqual(model.pictureState, .taken)
+        let saved = try XCTUnwrap(savedPictures.first.flatMap { $0 })
+        XCTAssertEqual(NSBitmapImageRep(data: saved)?.pixelsWide, 300)
+    }
+
+    func test_pictureDraggedOutOfAnApp_asImageData_isSavedWithTheNote() async throws {
+        // #given a card up, and a picture dragged out of an app as image data, with no file
+        notes.open(near: .zero)
+        await notes.pictureTask?.value
+        let model = try XCTUnwrap(panel.model)
+        let drop = NoteCardDropView(model: model, content: NSView())
+        let board = pasteboard(with: [])
+        board.setData(try XCTUnwrap(bitmap(width: 120, height: 80).tiffRepresentation), forType: .tiff)
+
+        // #when it is dropped and the note saved
+        XCTAssertTrue(drop.performDragOperation(FakeDrag(pasteboard: board)))
+        panel.save?()
+
+        // #then that picture replaces the one taken as the card opened
+        let saved = try XCTUnwrap(savedPictures.first.flatMap { $0 })
+        XCTAssertEqual(NSBitmapImageRep(data: saved)?.pixelsWide, 120)
+    }
+
+    func test_fileThatIsNotAPicture_isRefused_andThePictureTakenStays() async throws {
+        // #given a card with a picture taken, and a text file dragged over it
+        notes.open(near: .zero)
+        await notes.pictureTask?.value
+        let model = try XCTUnwrap(panel.model)
+        let drop = NoteCardDropView(model: model, content: NSView())
+        let text = FileManager.default.temporaryDirectory.appendingPathComponent("note-\(UUID().uuidString).txt")
+        try Data("not a picture".utf8).write(to: text)
+        let drag = FakeDrag(pasteboard: pasteboard(with: [text as NSURL]))
+
+        // #when it comes over the card and is let go
+        let offered = drop.draggingEntered(drag)
+        let taken = drop.performDragOperation(drag)
+
+        // #then the card does not light up for it, says so, and keeps its picture
+        XCTAssertEqual(offered, [])
+        XCTAssertFalse(model.isDropTargeted)
+        XCTAssertFalse(taken)
+        XCTAssertEqual(model.noPictureFrom, .drop)
+        XCTAssertEqual(model.picture, Data([0x89, 0x50]))
+    }
+
+    func test_screenshotDraggedOverTheCard_lightsTheDropBox_untilItLeaves() throws {
+        // #given a card and a screenshot being dragged
+        let model = ProblemNoteViewModel()
+        let drop = NoteCardDropView(model: model, content: NSView())
+        let drag = try FakeDrag(pasteboard: pasteboard(with: [screenshotFile(width: 40, height: 40) as NSURL]))
+
+        // #when it comes over the card, then leaves
+        _ = drop.draggingEntered(drag)
+        let litWhileOver = model.isDropTargeted
+        drop.draggingExited(drag)
+
+        // #then the box was lit only while it was over the card
+        XCTAssertTrue(litWhileOver)
+        XCTAssertFalse(model.isDropTargeted)
+    }
+
+    func test_bigScreenshot_isMadeSmallerBeforeItGoesWithTheNote() throws {
+        // #given a screenshot of a large screen at full resolution
+        let board = try pasteboard(with: [screenshotFile(width: 5_000, height: 2_500) as NSURL])
+
+        // #when it is read for a note
+        let png = try XCTUnwrap(NotePictureReader.png(from: board))
+
+        // #then its longest side is cut down to what a note needs, in proportion
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: png))
+        XCTAssertEqual(bitmap.pixelsWide, Int(NotePictureReader.longestSide))
+        XCTAssertEqual(bitmap.pixelsHigh, Int(NotePictureReader.longestSide) / 2)
+    }
+
+    func test_noteCard_takesADropAnywhereOnIt() throws {
+        // #given the card's content as the panel builds it
+        let content = ProblemNotePanelController.cardContent(for: ProblemNoteViewModel(), onSave: {}, onCancel: {})
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 500, height: 600), styleMask: .borderless, backing: .buffered, defer: false
+        )
+        window.contentView = content
+        content.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+
+        // #then the whole card takes dragged screenshots, and nothing drawn inside it takes them
+        // first: AppKit gives a drag to the innermost view under the pointer that registered for it
+        let drop = try XCTUnwrap(content as? NoteCardDropView)
+        XCTAssertTrue(drop.registeredDraggedTypes.contains(.fileURL))
+        XCTAssertTrue(drop.registeredDraggedTypes.contains(.tiff))
+        XCTAssertEqual(descendants(of: drop).filter { !$0.registeredDraggedTypes.isEmpty }.map { "\(Swift.type(of: $0))" }, [])
+        XCTAssertGreaterThan(content.fittingSize.height, 100)
+    }
+
+    private func descendants(of view: NSView) -> [NSView] {
+        view.subviews.flatMap { [$0] + descendants(of: $0) }
+    }
+
+    private func pasteboard(with objects: [NSPasteboardWriting]) -> NSPasteboard {
+        let board = NSPasteboard(name: NSPasteboard.Name("cotabby-tests-\(UUID().uuidString)"))
+        board.clearContents()
+        if !objects.isEmpty { board.writeObjects(objects) }
+        addTeardownBlock { board.releaseGlobally() }
+        return board
+    }
+
+    private func bitmap(width: Int, height: Int) throws -> NSBitmapImageRep {
+        try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+    }
+
+    /// A PNG file of exactly this many pixels, like the one a screenshot leaves on the desktop.
+    private func screenshotFile(width: Int, height: Int) throws -> URL {
+        let bitmap = try bitmap(width: width, height: height)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Screenshot-\(UUID().uuidString).png")
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: url)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
+    }
+}
+
+/// A drag as AppKit hands it to a view, holding a real pasteboard.
+private final class FakeDrag: NSObject, NSDraggingInfo {
+    let draggingPasteboard: NSPasteboard
+    init(pasteboard: NSPasteboard) { draggingPasteboard = pasteboard }
+
+    var draggingDestinationWindow: NSWindow? { nil }
+    var draggingSourceOperationMask: NSDragOperation { .copy }
+    var draggingLocation: NSPoint { .zero }
+    var draggedImageLocation: NSPoint { .zero }
+    var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(
+        options enumOpts: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes classArray: [AnyClass],
+        searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+        using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+    ) {}
 }

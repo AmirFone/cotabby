@@ -148,7 +148,7 @@ final class ProblemNoteController {
         model.start(with: about)
         let pictures = pictures
         model.allowScreenRecording = pictures.askForPermission
-        model.pastePicture = { [weak model] in model?.usePicture(fromClipboard: pictures.fromClipboard()) }
+        model.pastePicture = { [weak model] in model?.usePicture(pictures.fromClipboard(), from: .clipboard) }
         // Asked before the card is drawn: the picture is of the window the writer was typing in,
         // which the card would otherwise sit on. It comes in a moment later and the card shows it.
         pictureTask?.cancel()
