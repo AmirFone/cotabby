@@ -194,6 +194,72 @@ final class NextWordPredictorTests: XCTestCase {
         XCTAssertEqual(prediction?.words.first, "greenhouse")
     }
 
+    // MARK: - The word this writer meant by a slipped start
+
+    private func meaning(_ meant: String, byStart start: String) -> NextWordPredictor.Sources {
+        var sources = sources()
+        sources.wordMeantByStart = { $0.hasPrefix(start) ? meant : nil }
+        return sources
+    }
+
+    func test_wordMeantBySlippedStart_leads_whenNothingShownBeginsWithTheLetters() {
+        // #given letters no shown word begins with, which the writer's past slips of a word began with
+        let sources = meaning("physical", byStart: "fis")
+
+        // #when the strip is ordered
+        let words = NextWordPredictor.withWordMeantByTheseLetters(["visible", "visit"], prefix: "fisi", written: nil, sources: sources)
+
+        // #then the word they meant by them before is the Tab word
+        XCTAssertEqual(words, ["physical", "visible", "visit"])
+    }
+
+    func test_wordMeantBySlippedStart_goesSecond_whenAShownWordBeginsWithTheLetters() {
+        // #given letters that also begin a word the strip shows
+        let sources = meaning("physical", byStart: "fis")
+
+        // #when the strip is ordered
+        let words = NextWordPredictor.withWordMeantByTheseLetters(
+            ["fish", "fiscal", "fist", "fishing", "fisher"], prefix: "fis", written: nil, sources: sources
+        )
+
+        // #then the Tab word stays, the word meant is one key away, and the strip keeps five
+        XCTAssertEqual(words, ["fish", "physical", "fiscal", "fist", "fishing"])
+    }
+
+    func test_wordMeantBySlippedStart_alreadyShown_staysWhereItIs() {
+        // #given a strip that already holds the word meant
+        let sources = meaning("physical", byStart: "fis")
+
+        // #when the strip is ordered
+        let words = NextWordPredictor.withWordMeantByTheseLetters(["fish", "physical"], prefix: "fis", written: nil, sources: sources)
+
+        // #then nothing moves
+        XCTAssertEqual(words, ["fish", "physical"])
+    }
+
+    func test_wordMeantBySlippedStart_isNeverAWordTheWriterSaidNeverToSuggest_orTheWordJustWritten() {
+        // #given a word meant that the writer told the strip never to offer
+        var sources = meaning("physical", byStart: "fis")
+        sources.isNeverSuggested = { $0 == "physical" }
+
+        // #then the strip is left as it was, and so it is for the word just written
+        XCTAssertEqual(NextWordPredictor.withWordMeantByTheseLetters(["fish"], prefix: "fis", written: nil, sources: sources), ["fish"])
+        let unchanged = meaning("physical", byStart: "fis")
+        let afterIt = NextWordPredictor.withWordMeantByTheseLetters(["fish"], prefix: "fis", written: "physical", sources: unchanged)
+        XCTAssertEqual(afterIt, ["fish"])
+    }
+
+    func test_predict_withAWordMeantBySlippedStart_offersIt() {
+        // #given a table with nothing for these letters, and the writer's past slips beginning with them
+        let sources = meaning("physical", byStart: "fis")
+
+        // #when the letters are typed
+        let prediction = NextWordPredictor.predict(textBefore: "I want to fisi", sources: sources)
+
+        // #then the strip leads with the word they meant
+        XCTAssertEqual(prediction?.words.first, "physical")
+    }
+
     private func withRecentDictionaryWord(_ recent: String) -> NextWordPredictor.Sources {
         var sources = withRecent(recent)
         sources.isDictionaryWord = { ["financial", "fine", "final", "finished"].contains($0) }

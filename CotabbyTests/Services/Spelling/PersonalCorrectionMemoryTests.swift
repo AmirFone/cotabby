@@ -208,4 +208,77 @@ final class PersonalCorrectionMemoryTests: XCTestCase {
         XCTAssertFalse(memory.demoteHabit(typo: "wich", fix: "with"))
         XCTAssertEqual(memory.acceptedReplacements(for: "wich"), ["which": 1])
     }
+
+    // MARK: - Words meant by a slipped start
+
+    func test_twoSlipsThatBeganWithTheseLetters_nameTheWordMeant() {
+        // #given two fixes of slips that both began `fis`, both into the same word
+        let memory = makeMemory()
+        memory.recordAccepted(typo: "fisical", replacement: "physical")
+        memory.recordAccepted(typo: "fisicle", replacement: "physical")
+
+        // #when the writer types those letters, or more of one of the slips
+        // #then the word they meant then is named
+        XCTAssertEqual(memory.wordMeant(byStart: "fis"), "physical")
+        XCTAssertEqual(memory.wordMeant(byStart: "Fisic"), "physical")
+    }
+
+    func test_oneSlipOnly_namesNothingYet() {
+        // #given one fix of a slip that began `fis`
+        let memory = makeMemory()
+        memory.recordAccepted(typo: "fisical", replacement: "physical")
+
+        // #then once is not yet a habit
+        XCTAssertNil(memory.wordMeant(byStart: "fis"))
+    }
+
+    func test_lettersThatBeginTheWordMeant_nameNothing() {
+        // #given two fixes whose slip and fix begin with the same letters
+        let memory = makeMemory()
+        memory.recordAccepted(typo: "physcal", replacement: "physical")
+        memory.recordAccepted(typo: "physicl", replacement: "physical")
+
+        // #then letters the word begins with are the strip's own business, not a slipped start
+        XCTAssertNil(memory.wordMeant(byStart: "phys"))
+    }
+
+    func test_twoWordsMeantByTheSameLetters_theOneFixedMoreOftenIsNamed() {
+        // #given slips beginning `fis` fixed into two words, one of them more often
+        let memory = makeMemory()
+        memory.recordAccepted(typo: "fisics", replacement: "physics")
+        memory.recordAccepted(typo: "fisiks", replacement: "physics")
+        memory.recordAccepted(typo: "fisical", replacement: "physical")
+        memory.recordAccepted(typo: "fisicle", replacement: "physical")
+        memory.recordAccepted(typo: "fisicaly", replacement: "physical")
+
+        // #then the word meant most often by these letters is named
+        XCTAssertEqual(memory.wordMeant(byStart: "fisi"), "physical")
+    }
+
+    func test_fewerThanThreeLetters_orAFixOfTwoWords_nameNothing() {
+        // #given slips fixed into a word, and slips fixed into two words with a space
+        let memory = makeMemory()
+        memory.recordAccepted(typo: "fisical", replacement: "physical")
+        memory.recordAccepted(typo: "fisicle", replacement: "physical")
+        memory.recordAccepted(typo: "alott", replacement: "a lot")
+        memory.recordAccepted(typo: "alotte", replacement: "a lot")
+
+        // #then two letters say too little, and the strip offers single words only
+        XCTAssertNil(memory.wordMeant(byStart: "fi"))
+        XCTAssertNil(memory.wordMeant(byStart: "alot"))
+    }
+
+    func test_wordsMeant_areForgottenWithEverythingLearned() {
+        // #given a slipped start the writer has a habit for
+        let memory = makeMemory()
+        memory.recordAccepted(typo: "fisical", replacement: "physical")
+        memory.recordAccepted(typo: "fisicle", replacement: "physical")
+        XCTAssertEqual(memory.wordMeant(byStart: "fis"), "physical")
+
+        // #when they clear what Cotabby learned
+        memory.reset()
+
+        // #then the habit is gone too
+        XCTAssertNil(memory.wordMeant(byStart: "fis"))
+    }
 }

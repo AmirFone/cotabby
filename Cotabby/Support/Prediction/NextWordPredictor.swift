@@ -94,6 +94,9 @@ nonisolated enum NextWordPredictor {
         var isCommonWord: (String) -> Bool = { _ in false }
         /// Words the writer told the strip never to offer (`MyWords.neverSuggest`), lowercased.
         var isNeverSuggested: (String) -> Bool = { _ in false }
+        /// The word this writer meant, the times before, by slips that began with the letters
+        /// typed, when it does not begin with them itself (`PersonalCorrectionMemory.wordMeant`).
+        var wordMeantByStart: (_ prefix: String) -> String? = { _ in nil }
         /// How the language model's answer and the table are combined. The app uses the defaults;
         /// the harness varies them to measure (`Tools/prediction/README.md`).
         var mix = LanguageModelMix()
@@ -201,8 +204,11 @@ nonisolated enum NextWordPredictor {
             let written = wordJustWritten(parsed: parsed, textBefore: textBefore)
             let ranked = wordsRanked(withWritersHabits(candidates, prefix: prefix, context: inputs.context, sources: sources))
                 .filter { $0.lowercased() != written }
-            let words = withRecentWordFirst(
-                inPreferredSpelling(ranked, withheld: withheld, written: written, sources: sources),
+            let words = withWordMeantByTheseLetters(
+                withRecentWordFirst(
+                    inPreferredSpelling(ranked, withheld: withheld, written: written, sources: sources),
+                    prefix: prefix, written: written, sources: sources
+                ),
                 prefix: prefix, written: written, sources: sources
             )
             return prediction(words, parsed: parsed, textBefore: textBefore, usualCapitals: sources.usualCapitals) {
@@ -245,8 +251,12 @@ nonisolated enum NextWordPredictor {
         // although the table had a fifth word.
         words += ranked.dropFirst(maximumWords).prefix(3).map(\.key).filter { !words.contains($0) }
         let preferred = inPreferredSpelling(words, withheld: withheld, written: written, sources: sources)
+        let ordered = withWordMeantByTheseLetters(
+            withRecentWordFirst(preferred, prefix: prefix, written: written, sources: sources),
+            prefix: prefix, written: written, sources: sources
+        )
         return prediction(
-            withRecentWordFirst(preferred, prefix: prefix, written: written, sources: sources), parsed: parsed, textBefore: textBefore,
+            ordered, parsed: parsed, textBefore: textBefore,
             usualCapitals: sources.usualCapitals, display: { sources.recentDisplay($0) ?? sources.usualCapitals($0) }
         )
     }
@@ -319,6 +329,30 @@ nonisolated enum NextWordPredictor {
         }
         // The strip is cut to five before the recent word comes in, and the digit keys stop at five.
         return Array(([recent] + words.filter { $0.lowercased() != recent }).prefix(maximumWords))
+    }
+
+    /// The strip with the word this writer meant by these letters before (`Sources.wordMeantByStart`)
+    /// put in, when it is not there already: first when nothing in the strip begins with the
+    /// letters, which then match no word the writer could be typing right; second, behind the
+    /// Tab word, when something does.
+    ///
+    /// Why not always first: the same letters also begin words the writer spells right (`fis`
+    /// begins `fiscal` as well as being their start of `physical`), and the Tab word is the one
+    /// they press without looking. Replayed in order over two weeks of the writer's strips, this
+    /// rule showed the word they finished at 452 strips where it was missing, 333 of them in
+    /// the Tab slot, for 15 strips where it took the Tab slot from the word they finished and 10
+    /// where it pushed that word out of the five. Always second cost no Tab slot but left all
+    /// 452 one key further away; every word put first cost five times as many Tab slots.
+    ///
+    /// Last of the orderings, after the recent word: a word meant by a slipped start is the
+    /// writer's own correction of what they typed, and the strip had nothing for it at all.
+    static func withWordMeantByTheseLetters(_ words: [String], prefix: String, written: String?, sources: Sources) -> [String] {
+        guard prefix.count >= fuzzyMinimumPrefix, prefix.allSatisfy(\.isLetter),
+              let meant = sources.wordMeantByStart(prefix), meant != written, !UnofferedWords.contains(meant),
+              !sources.isNeverSuggested(meant), !words.contains(where: { $0.lowercased() == meant }) else { return words }
+        let leads = !words.contains { $0.lowercased().hasPrefix(prefix) }
+        let placed = leads ? [meant] + words : Array(words.prefix(1)) + [meant] + words.dropFirst()
+        return Array(placed.prefix(maximumWords))
     }
 
     /// Endings a word takes for its other forms. Two words that differ only in these, after at

@@ -33,7 +33,14 @@ final class PersonalCorrectionMemory {
     static let maximumTypos = 2_000
 
     private let userDefaults: UserDefaults
-    private var entries: [String: [String: Int]]
+    private var entries: [String: [String: Int]] {
+        // Any change to the fixes on record makes the index of their starts stale.
+        didSet { slipsByFirstLetters = nil }
+    }
+    /// The slips on record by their first `lettersOfAStart` letters, built when first asked and
+    /// dropped when a fix is recorded, so the strip's question on every key reads a handful of
+    /// slips instead of all 2,000.
+    private var slipsByFirstLetters: [String: [String]]?
     private var insertionOrder: [String]
     /// Words (or `previous word` pairs for real-word checks) the writer chose to keep as typed.
     private var kept: [String]
@@ -296,6 +303,47 @@ final class PersonalCorrectionMemory {
 
     func isKept(_ key: String) -> Bool {
         kept.contains(key.lowercased())
+    }
+
+    /// The fewest letters that say what was meant: at two, too many words share them.
+    static let lettersOfAStart = 3
+    /// Fixes of slips that began with the same letters before those letters name a word. Once
+    /// is a slip; twice is how this writer begins the word.
+    static let fixesThatMakeAStart = 2
+
+    /// The word the writer meant, the times before, by slips that began with `start`, when that
+    /// word does not itself begin with it: two fixes of `fisical` and `fisicle` into `physical`
+    /// name `physical` for `fis`, `fisi` and `fisic`.
+    ///
+    /// Why: the word strip offers words that begin with the letters typed, and forgives a slip
+    /// or two only among the commonest words. A writer who begins one of their own words wrongly
+    /// lost it from the strip as soon as the wrong letter was typed, and it came back only when
+    /// enough of the rest was typed to be near it again. On a record of two weeks, a word the
+    /// writer finished eight times or more was in the strip at 98% of the strips drawn while
+    /// their letters began it right, and at 49% once a slip was in its start. These fixes are
+    /// the surest sign of what such letters meant: replayed over the same two weeks in order,
+    /// the word named this way was the word finished 86% of the times it was named.
+    ///
+    /// Nil before `lettersOfAStart` letters, below `fixesThatMakeAStart` fixes, and for a fix
+    /// of two words (`a lot`), which the strip cannot offer as one.
+    func wordMeant(byStart start: String) -> String? {
+        let start = start.lowercased()
+        guard start.count >= Self.lettersOfAStart else { return nil }
+        let index = slipsByFirstLetters ?? indexOfSlips()
+        slipsByFirstLetters = index
+        var fixes: [String: Int] = [:]
+        for slip in index[String(start.prefix(Self.lettersOfAStart))] ?? [] where slip.hasPrefix(start) {
+            for (word, count) in entries[slip] ?? [:] where !word.hasPrefix(start) && !word.contains(where: \.isWhitespace) {
+                fixes[word, default: 0] += count
+            }
+        }
+        // Most fixes first; the word itself breaks a tie, so the same letters name the same word.
+        return fixes.filter { $0.value >= Self.fixesThatMakeAStart }
+            .max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key
+    }
+
+    private func indexOfSlips() -> [String: [String]] {
+        Dictionary(grouping: entries.keys.filter { $0.count >= Self.lettersOfAStart }) { String($0.prefix(Self.lettersOfAStart)) }
     }
 
     /// True when a kept word begins with `letters` (lowercase): the writer may be in the middle

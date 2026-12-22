@@ -661,6 +661,8 @@ final class CotabbyAppEnvironment {
         // They belong beside `recentWords` in `makeSources`, and can move there with its next change.
         sources?.recentDisplay = { recentWords.display(of: $0) }
         sources?.isDictionaryWord = { symSpellCorrector.isDictionaryWord($0) }
+        // What this writer meant by letters they have begun a word wrongly with before.
+        sources?.wordMeantByStart = { personalCorrectionMemory.wordMeant(byStart: $0) }
         let stripSources = sources
         let wordPredictionController = WordPredictionController(
             panel: wordStripPanel,
