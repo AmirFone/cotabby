@@ -748,7 +748,7 @@ nonisolated enum NextWordPredictor {
         }
         if inAnotherScript.count >= 2 { return true }
         func isForeign(_ raw: Substring) -> Bool {
-            let word = raw.trimmingCharacters(in: .punctuationCharacters.union(.symbols))
+            let word = raw.trimmingCharacters(in: wordEdgeMarks)
             guard let first = word.first, word.contains(where: \.isLetter) else { return false }
             if word.unicodeScalars.contains(where: { $0.properties.isAlphabetic && $0.value > 0x24F }) { return true }
             // Latin letters with accents are often names in English text, so only lowercase ones count.
@@ -779,6 +779,9 @@ nonisolated enum NextWordPredictor {
         let earlier = lastWords(of: finished, count: 5 + wordsThatShowTheLanguage).dropLast(5)
         return earlier.count < wordsThatShowTheLanguage || earlier.filter(isForeign).count * 4 > earlier.count
     }
+
+    /// Kept, because building the union anew for every word cost more than trimming the word.
+    private static let wordEdgeMarks = CharacterSet.punctuationCharacters.union(.symbols)
 
     /// How many words before the last five `isOtherLanguage` looks at when those are not clear.
     private static let wordsThatShowTheLanguage = 8

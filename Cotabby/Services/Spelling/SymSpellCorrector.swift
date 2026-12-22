@@ -17,6 +17,13 @@ nonisolated final class SymSpellCorrector: @unchecked Sendable {
         var lastAccessSequence: UInt64
     }
 
+    private struct PrefixScan {
+        /// Weak, so a language dropped from the cache is not kept in memory by its last scan.
+        weak var index: SymSpell?
+        let prefix: String
+        let matches: [SymSpellPrefixMatch]
+    }
+
     typealias ResourceLoader = @Sendable (SpellingDictionaryLanguage) -> String?
 
     private let lock = NSLock()
@@ -28,6 +35,7 @@ nonisolated final class SymSpellCorrector: @unchecked Sendable {
     private var cache: [SpellingDictionaryLanguage: CacheEntry] = [:]
     private var loadingLanguages = Set<SpellingDictionaryLanguage>()
     private var accessSequence: UInt64 = 0
+    private var lastPrefixScan: PrefixScan?
 
     /// `preloadLanguage` preserves the existing fast English startup by default. Production may
     /// pass another sole-enabled language, or nil when the user disabled every bundled dictionary.
@@ -101,10 +109,9 @@ nonisolated final class SymSpellCorrector: @unchecked Sendable {
                 splits: symSpell.splits(of: lowered)
             )
         }
-        let prefixDistance = lowered.count >= 5 ? 2 : 1
         return SpellingCandidateSources(
             fullWord: fullWord,
-            prefix: symSpell.prefixMatches(for: lowered, maxEditDistance: prefixDistance, limit: 24),
+            prefix: Array(prefixMatches(for: lowered, in: symSpell).prefix(24)),
             isCommonWordPrefix: symSpell.isCommonWordPrefix(lowered),
             phonetic: phonetic
         )
@@ -122,7 +129,7 @@ nonisolated final class SymSpellCorrector: @unchecked Sendable {
     func fuzzyCompletions(of prefix: String, language: SpellingDictionaryLanguage = .english, limit: Int) -> [String] {
         let lowered = prefix.lowercased()
         guard let symSpell = cachedIndexOrRequestLoad(for: language) else { return [] }
-        return symSpell.prefixMatches(for: lowered, maxEditDistance: lowered.count >= 5 ? 2 : 1, limit: limit).map(\.term)
+        return prefixMatches(for: lowered, in: symSpell).prefix(limit).map(\.term)
     }
 
     /// Words whose beginning is a slip away from `prefix` and that do not start with it, most
@@ -139,9 +146,9 @@ nonisolated final class SymSpellCorrector: @unchecked Sendable {
     func nearMissCompletions(of prefix: String, language: SpellingDictionaryLanguage = .english, limit: Int) -> [String] {
         let lowered = prefix.lowercased()
         guard let symSpell = cachedIndexOrRequestLoad(for: language) else { return [] }
-        // The scan finds every match either way; the limit only cuts the sorted list. Enough are
-        // asked for that the exact ones cannot push the near ones out.
-        return symSpell.prefixMatches(for: lowered, maxEditDistance: lowered.count >= 5 ? 2 : 1, limit: Self.nearMissScanLimit)
+        // Enough are looked at that the exact ones cannot push the near ones out.
+        return prefixMatches(for: lowered, in: symSpell)
+            .prefix(Self.nearMissScanLimit)
             .filter { $0.halfEditDistance > 0 }
             .sorted { $0.count > $1.count }
             .prefix(limit)
@@ -150,6 +157,25 @@ nonisolated final class SymSpellCorrector: @unchecked Sendable {
 
     /// More than any start has exact completions.
     private static let nearMissScanLimit = 4_000
+
+    /// Every word starting within one slip of `lowered` (two from five letters), best first.
+    ///
+    /// The last answer is kept because one key asks for it more than once (the forgiving
+    /// completions, the near misses, the typo gate), and each scan reads and sorts thousands of
+    /// words. An index never changes once published, so the same index and letters give the same list.
+    private func prefixMatches(for lowered: String, in symSpell: SymSpell) -> [SymSpellPrefixMatch] {
+        lock.lock()
+        let last = lastPrefixScan
+        lock.unlock()
+        if let last, last.index === symSpell, last.prefix == lowered {
+            return last.matches
+        }
+        let matches = symSpell.prefixMatches(for: lowered, maxEditDistance: lowered.count >= 5 ? 2 : 1, limit: .max)
+        lock.lock()
+        lastPrefixScan = PrefixScan(index: symSpell, prefix: lowered, matches: matches)
+        lock.unlock()
+        return matches
+    }
 
     /// The dictionary lookups the wrong-word check needs, or nil while the index is still loading.
     func wrongWordSources(language: SpellingDictionaryLanguage = .english) -> WrongWordDetector.Sources? {

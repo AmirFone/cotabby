@@ -69,7 +69,7 @@ struct FocusSnapshotResolver {
     /// switches even when `CFHash`-based `elementIdentifier` collides across recycled AX nodes.
     func resolveSnapshot(
         focusedElement: AXUIElement,
-        application: NSRunningApplication,
+        application: ApplicationIdentity,
         focusChangeSequence: UInt64 = 0
     ) -> FocusSnapshot {
         let snapshot = readSnapshot(
@@ -93,13 +93,23 @@ struct FocusSnapshotResolver {
         )
     }
 
+    func resolveSnapshot(
+        focusedElement: AXUIElement,
+        application: NSRunningApplication,
+        focusChangeSequence: UInt64 = 0
+    ) -> FocusSnapshot {
+        resolveSnapshot(
+            focusedElement: focusedElement, application: ApplicationIdentity(application), focusChangeSequence: focusChangeSequence
+        )
+    }
+
     /// What `readSnapshot` answers when the selection it read lies past the end of the text it read.
     static let tornReadReason = "Selection range exceeds the current field value."
 
     /// One read of the focused field: the work behind `resolveSnapshot`.
     private func readSnapshot(
         focusedElement: AXUIElement,
-        application: NSRunningApplication,
+        application: ApplicationIdentity,
         focusChangeSequence: UInt64
     ) -> FocusSnapshot {
         let applicationName = application.localizedName ?? "Unknown"
@@ -381,6 +391,10 @@ struct FocusSnapshotResolver {
     /// hosts that focus the editable directly — so the BFS runs only when no shallow candidate
     /// resolves with full capabilities. Evaluation order is unchanged: shallow candidates always
     /// preceded BFS appends, so any shallow winner made the BFS results unreachable anyway.
+    ///
+    /// The focused node is tried before its neighbours are even asked for. It was always first in
+    /// line and usually wins, and each parent or child list is another round trip to the app, the
+    /// child lists of a web page being long ones.
     private func resolveCandidate(
         around focusedReading: FocusedElementReading,
         bundleIdentifier: String,
@@ -416,8 +430,12 @@ struct FocusSnapshotResolver {
             return nil
         }
 
-        var seen = Set<AXHelper.ElementKey>()
-        let shallow = shallowCandidateElements(around: focusedReading.element, seen: &seen)
+        if let resolved = winner(in: [focusedReading.element]) {
+            return resolved
+        }
+
+        var seen: Set<AXHelper.ElementKey> = [AXHelper.ElementKey(element: focusedReading.element)]
+        let shallow = neighbouringCandidateElements(around: focusedReading.element, seen: &seen)
         if let resolved = winner(in: shallow.ordered) {
             return resolved
         }
@@ -537,12 +555,13 @@ struct FocusSnapshotResolver {
         }
     }
 
-    /// Enumerates the cheap nearby candidates: the focused node, up to two ancestors, and their
-    /// children. The Chromium descendant BFS is intentionally not part of this list — see
-    /// `resolveCandidate` for the staging rationale (Chromium reports focus on a wrapper above the
-    /// editable, AXWebArea → AXGroup → … → AXTextField, so the BFS exists as the fallback for the
-    /// cases where this shallow neighborhood misses the real target).
-    private func shallowCandidateElements(
+    /// Enumerates the cheap candidates near the focused node, which the caller has already tried:
+    /// up to two ancestors, then the children of all three. The Chromium descendant BFS is
+    /// intentionally not part of this list — see `resolveCandidate` for the staging rationale
+    /// (Chromium reports focus on a wrapper above the editable, AXWebArea → AXGroup → … →
+    /// AXTextField, so the BFS exists as the fallback for the cases where this shallow
+    /// neighborhood misses the real target).
+    private func neighbouringCandidateElements(
         around focusedElement: AXUIElement, seen: inout Set<AXHelper.ElementKey>
     ) -> (ordered: [AXUIElement], ancestors: [AXUIElement]) {
         var ordered: [AXUIElement] = []
@@ -560,8 +579,6 @@ struct FocusSnapshotResolver {
             ordered.append(element)
         }
 
-        append(focusedElement)
-
         var ancestors: [AXUIElement] = []
         var currentElement = focusedElement
         for _ in 0..<2 {
@@ -575,7 +592,7 @@ struct FocusSnapshotResolver {
         }
 
         // The heuristic search order is:
-        // 1. focused node
+        // 1. focused node (tried by the caller)
         // 2. a couple of ancestors
         // 3. children of those nodes
         //

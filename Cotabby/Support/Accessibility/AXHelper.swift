@@ -541,11 +541,15 @@ enum AXHelper {
     /// actually owning the focused text element. Resolving identity from the element's pid is the
     /// only way to attribute the focused field to the real owner.
     static func owningApplication(of element: AXUIElement) -> NSRunningApplication? {
+        processIdentifier(of: element).flatMap { NSRunningApplication(processIdentifier: $0) }
+    }
+
+    static func processIdentifier(of element: AXUIElement) -> pid_t? {
         var pid: pid_t = 0
         guard AXUIElementGetPid(element, &pid) == .success, pid > 0 else {
             return nil
         }
-        return NSRunningApplication(processIdentifier: pid)
+        return pid
     }
 
     /// Returns the focused element scoped to a specific application process. Some web inputs that

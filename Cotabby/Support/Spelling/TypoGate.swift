@@ -50,6 +50,10 @@ enum TypoGate {
         /// (`my wrdo|name`), not the front half of a word being edited (`brox|wn`). The word
         /// strip knows which, from the keys (`WordPredictionPresenting.isNewWordTyped`).
         var newWordInFrontOfText = false
+        /// The bar for an unfinished word waits for a pause (the word strip is on), so its fixes
+        /// are not ranked at the key: `TypoGateInputs.decide` answers `.suppress` for it, and
+        /// `decideHeldWord` ranks them if the writer does stop.
+        var holdsUnfinishedWords = false
 
         static let baseAutoApplyMinimumScore = 1.12
         /// Also read by `TypoGateInputs.secondOpinion`: where the gate would show a list, the

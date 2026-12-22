@@ -42,11 +42,17 @@ final class ScreenSharePrivacy {
         hidesPanels = Self.isOn(defaults: defaults)
         // The switch in Settings writes the key (`@AppStorage`); this hears every write to the
         // defaults and applies the key when it has changed. Posted on the thread that wrote, and
-        // the queue here brings it to the main one, where windows live.
+        // brought to the main one, where windows live, without holding the writing thread: an
+        // observer registered on the main queue makes it wait, and learned words are stored off
+        // the main thread, which waits for them when the app quits (`PersonalDataDisk`).
         observer = notifications.addObserver(
-            forName: UserDefaults.didChangeNotification, object: defaults, queue: .main
+            forName: UserDefaults.didChangeNotification, object: defaults, queue: nil
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.readSetting() }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.readSetting() }
+            } else {
+                DispatchQueue.main.async { self?.readSetting() }
+            }
         }
     }
 

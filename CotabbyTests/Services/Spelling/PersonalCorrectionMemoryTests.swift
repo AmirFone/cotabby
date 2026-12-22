@@ -21,6 +21,36 @@ final class PersonalCorrectionMemoryTests: XCTestCase {
         PersonalCorrectionMemory(userDefaults: UserDefaults(suiteName: suite) ?? .standard)
     }
 
+    func test_storedOffTheMainThread_endsUpAsStoredAtOnce_andSoDoesAReset() throws {
+        // #given two memories told the same things, one storing as the app does
+        func stored(inBackground: Bool) throws -> (before: NSDictionary, after: NSDictionary) {
+            let suiteName = "cotabby.test.memory.background.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+            addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+            let memory = PersonalCorrectionMemory(userDefaults: defaults, writesInBackground: inBackground)
+            for _ in 0..<3 { memory.recordAccepted(typo: "becuase", replacement: "because") }
+            memory.recordKept("wierd")
+            memory.recordLeftStanding("zorbl")
+            memory.demoteHabit(typo: "becuase", fix: "because")
+            func contents() -> NSDictionary {
+                PersonalDataDisk.waitUntilWritten()
+                return (defaults.persistentDomain(forName: suiteName) ?? [:]) as NSDictionary
+            }
+
+            // #when everything handed over is stored, before and after forgetting it
+            let before = contents()
+            memory.reset()
+            return (before, contents())
+        }
+
+        // #then both leave the same values behind
+        let now = try stored(inBackground: false), app = try stored(inBackground: true)
+        XCTAssertEqual(app.before.count, 4)
+        XCTAssertEqual(app.before, now.before)
+        XCTAssertEqual(app.after, now.after)
+        XCTAssertEqual(app.after.count, 0)
+    }
+
     func test_wordLeftStandingInThreeLines_isKept() {
         // #given a flagged word left standing in two finished lines
         let memory = makeMemory()

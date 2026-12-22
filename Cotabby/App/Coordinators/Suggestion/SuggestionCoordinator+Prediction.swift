@@ -544,6 +544,7 @@ extension SuggestionCoordinator {
                 reverted: qualityMetricsStore.counters.correctionsAutoReverted
             )
         }
+        gateSettings.holdsUnfinishedWords = wordPredictionPresenter?.replacesGhostText == true
         if let precedingText {
             gateSettings.newWordInFrontOfText = wordPredictionPresenter?.isNewWordTyped(before: precedingText) ?? false
         }
@@ -844,7 +845,7 @@ extension SuggestionCoordinator {
             // keeps the word, and the bar comes only if they stop (`holdSpellingBar`).
             candidateOfferPresenter?.dismissChoices()
             noteTextForWordStrip(rawContext)
-            holdSpellingBar(decision, inputs: inputs, rawContext: rawContext)
+            holdSpellingBar(inputs: inputs, rawContext: rawContext)
             return false
         }
         if decision == .proceed {
@@ -884,10 +885,10 @@ extension SuggestionCoordinator {
 
     /// Shows the bar for an unfinished word once the writer has stopped for `midWordBarHoldSeconds`
     /// with the field still as it was judged. The next key cancels it (`handleInputEvent`), and
-    /// so does any newer decision (`carryOut`). A word flagged with nothing to offer shows nothing
-    /// later either; it only no longer costs the strip.
-    private func holdSpellingBar(_ decision: TypoGateDecision, inputs: TypoGateInputs, rawContext: FocusedInputSnapshot) {
-        guard decision != .suppress else { return }
+    /// so does any newer decision (`carryOut`). The fixes are ranked only now: nearly every one of
+    /// these waits is cancelled by the next key. A word with nothing to offer shows nothing later
+    /// either; it only no longer costs the strip.
+    private func holdSpellingBar(inputs: TypoGateInputs, rawContext: FocusedInputSnapshot) {
         let held = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.heldSpellingBar = nil
@@ -895,6 +896,8 @@ extension SuggestionCoordinator {
                   context.precedingText == rawContext.precedingText, context.trailingText == rawContext.trailingText,
                   self.dismissedTypo == nil, SyntheticEventPoster.secondsUntilSettled <= 0,
                   self.currentDisabledReason(focusSnapshot: self.focusModel.snapshot) == nil else { return }
+            let decision = inputs.decideHeldWord()
+            guard decision != .proceed, decision != .suppress else { return }
             // The strip already lists this fix, one Tab or Option+digit away. Swapping it for a
             // bar that says the same, and back again at the next letter, is the flicker a
             // writer who pauses inside a word used to get on every pause.

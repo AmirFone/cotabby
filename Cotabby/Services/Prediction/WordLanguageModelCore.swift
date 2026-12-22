@@ -28,6 +28,10 @@ nonisolated final class WordLanguageModelCore {
     /// two throwaway pieces, so the answer does not cost a real text its place in the memory; set
     /// false later too if the model ever refuses.
     private(set) var canRollBack: Bool
+    /// The last few answers built, newest last. A text looked ahead to (or left by Backspace) is
+    /// read again to move the memory on to it, and its answer need not be built again.
+    private var recentAnswers: [LanguageModelScores] = []
+    private static let answersRemembered = 3
     /// Whether the model reads several next pieces in one pass, each on a branch of the text
     /// (`LlamaTokenModel.scoresAfterEach`). Asked once at load, like `canRollBack`.
     let canBranch: Bool
@@ -114,16 +118,21 @@ nonisolated final class WordLanguageModelCore {
     }
 
     /// One pass's scores turned into an answer: every dictionary word, and the writer's own words
-    /// found in the text.
+    /// found in the text. An answer depends on the key alone, so one already built for it is
+    /// given again.
     private func answer(
         for key: LanguageModelContext.Key, scores: UnsafeBufferPointer<Float>, normalizer: Float
     ) -> LanguageModelScores {
-        LanguageModelScores(
+        if let built = recentAnswers.first(where: { $0.key == key }) { return built }
+        let built = LanguageModelScores(
             key: key,
             lexicon: lexicon,
             probabilities: lexicon.probabilities(scores: scores, normalizer: normalizer, isSpaced: key.isSpaced),
             textWords: textWords(for: key, scores: scores, normalizer: normalizer)
         )
+        recentAnswers.append(built)
+        if recentAnswers.count > Self.answersRemembered { recentAnswers.removeFirst() }
+        return built
     }
 
     /// The writer's own words in the text (`TextVocabulary`) with the model's estimate for each.
@@ -220,8 +229,8 @@ nonisolated final class WordLanguageModelCore {
                         + (word.pieces.count > 2 ? Self.unreadPiecesLogProbability : 0)
                 }
             }
-            probabilities = lexicon.refined(
-                probabilities, piece: piece, isSpaced: scores.key.isSpaced,
+            lexicon.refine(
+                &probabilities, piece: piece, isSpaced: scores.key.isSpaced,
                 after: .init(scores: continuation, normalizer: normalizer, logEnd: logEnd)
             )
             refined.insert(piece)

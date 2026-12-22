@@ -15,8 +15,12 @@ final class ActivationIndicatorController {
     private let fieldEdgeGap: CGFloat = 0
     private let screenInset: CGFloat = 2
 
-    private lazy var contentView: NSHostingView<AnyView> = {
-        NSHostingView(rootView: AnyView(EmptyView()))
+    private lazy var contentView = NSHostingView(rootView: FieldEdgeIconIndicatorView())
+
+    /// Measured once: the icon takes no input, and `show` runs on every read of the field.
+    private lazy var contentSize: CGSize = {
+        contentView.layoutSubtreeIfNeeded()
+        return contentView.fittingSize
     }()
 
     private lazy var panel: ActivationIndicatorPanel = {
@@ -57,9 +61,6 @@ final class ActivationIndicatorController {
             return
         }
 
-        contentView.rootView = AnyView(FieldEdgeIconIndicatorView())
-        contentView.layoutSubtreeIfNeeded()
-        let contentSize = contentView.fittingSize
         let origin = fieldEdgeIconOrigin(
             caretRect: caretRect,
             inputFrameRect: inputFrameRect,

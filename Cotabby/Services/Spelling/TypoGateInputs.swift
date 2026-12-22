@@ -106,6 +106,8 @@ final class TypoGateInputs {
     private var personalCasing: [String: String] = [:]
     private static let personalWordBaseLogCount = 8.0
     private static let personalWordLogCountPerUse = 0.25
+    /// The settings of the last decision that left an unfinished word unranked.
+    private var heldSettings: TypoGate.Settings?
     /// True once any answer in this cycle came from a Jev verdict rather than local evidence.
     private(set) var usedJevVerdict = false
 
@@ -169,10 +171,29 @@ final class TypoGateInputs {
             settings: offersOnly,
             isTypo: isTypo,
             isWordInProgress: isWordInProgress,
-            candidates: candidates(_:isMidWord:)
+            candidates: { self.candidates($0, isMidWord: $1, settings: settings) }
         )
-        if case .suppress = decision { return .proceed }
+        // A held word's `.suppress` only says that it is not ranked yet.
+        if case .suppress = decision, !(settings.holdsUnfinishedWords && TypoGate.isMidWord(precedingText)) { return .proceed }
         return decision
+    }
+
+    /// The decision `decide` put off for an unfinished word, with its fixes ranked.
+    func decideHeldWord() -> TypoGateDecision {
+        guard var settings = heldSettings else { return .proceed }
+        settings.holdsUnfinishedWords = false
+        return decide(settings: settings)
+    }
+
+    private func candidates(_ word: String, isMidWord: Bool, settings: TypoGate.Settings) -> [SpellingCandidate] {
+        guard isMidWord, settings.holdsUnfinishedWords else { return candidates(word, isMidWord: isMidWord) }
+        heldSettings = settings
+        // The one lookup still made at the key. Its answer is memoized, and the space that
+        // finishes these same letters must not be the first to wait for it.
+        if word.count >= Self.nativeGuessMinimumMidWordLength {
+            _ = dependencies.spellChecker.nativeCorrections(for: word, language: language(for: word)?.rawValue)
+        }
+        return []
     }
 
     private func deciding(settings: TypoGate.Settings) -> TypoGateDecision {
@@ -182,7 +203,7 @@ final class TypoGateInputs {
             settings: leavingNamesToTheWriter(settings),
             isTypo: isTypo,
             isWordInProgress: isWordInProgress,
-            candidates: candidates(_:isMidWord:),
+            candidates: { self.candidates($0, isMidWord: $1, settings: settings) },
             realWordCandidates: realWordCandidates,
             autoFixConfidence: autoFixConfidence
         )

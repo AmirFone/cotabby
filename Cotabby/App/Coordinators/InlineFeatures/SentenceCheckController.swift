@@ -326,17 +326,9 @@ final class SentenceCheckController: SentenceFixPresenting, InlineCapturePartici
             modelCheckedSentences = []
             rejectedSentences = []
         }
-        // Kept across a field that only got a new number (a message box that grew a line), and
-        // dropped with the words themselves.
-        let lowered = precedingText.lowercased()
-        rejectedWordFixes = rejectedWordFixes.filter { lowered.contains($0.prefix { $0 != "→" }) }
-        passedOverFlags = passedOverFlags.filter { lowered.contains($0.drop { $0 != "|" }.dropFirst()) }
+        forgetTurnedDownWords(notIn: precedingText)
         settleLocalFixOutcomes(precedingText)
-        // A sentence that is no longer in the field (deleted, or the field was cleared after sending)
-        // may be typed again and deserves a fresh check.
-        checkedSentences = checkedSentences.filter { precedingText.contains($0) }
-        locallyCheckedSentences = locallyCheckedSentences.filter { precedingText.contains($0) }
-        modelCheckedSentences = modelCheckedSentences.filter { precedingText.contains($0) }
+        forgetCheckedSentences(notIn: precedingText)
         guard let finished = FinishedSentenceExtractor.extract(from: precedingText) else {
             cancelWaiting()
             schedulePauseCheck(precedingText, caretRect: caretRect, focusChangeSequence: focusChangeSequence)
@@ -370,6 +362,27 @@ final class SentenceCheckController: SentenceFixPresenting, InlineCapturePartici
             await self?.check(finished, focusChangeSequence: focusChangeSequence, checkID: checkID)
         }
         phase = .waiting(sentence: finished.sentence, task: task)
+    }
+
+    /// What the writer turned down is kept across a field that only got a new number (a message box
+    /// that grew a line), and dropped with the words themselves.
+    private func forgetTurnedDownWords(notIn precedingText: String) {
+        // Nearly always nothing was turned down, and lowercasing a long field on every key is not free.
+        guard !rejectedWordFixes.isEmpty || !passedOverFlags.isEmpty else { return }
+        let lowered = precedingText.lowercased()
+        rejectedWordFixes = rejectedWordFixes.filter { lowered.contains($0.prefix { $0 != "→" }) }
+        passedOverFlags = passedOverFlags.filter { lowered.contains($0.drop { $0 != "|" }.dropFirst()) }
+    }
+
+    /// A sentence that is no longer in the field (deleted, or the field was cleared after sending)
+    /// may be typed again and deserves a fresh check.
+    private func forgetCheckedSentences(notIn precedingText: String) {
+        // The three sets hold mostly the same sentences, and each search reads the whole field.
+        let present = checkedSentences.union(locallyCheckedSentences).union(modelCheckedSentences)
+            .filter { precedingText.contains($0) }
+        checkedSentences.formIntersection(present)
+        locallyCheckedSentences.formIntersection(present)
+        modelCheckedSentences.formIntersection(present)
     }
 
     // MARK: - A line the writer has not ended

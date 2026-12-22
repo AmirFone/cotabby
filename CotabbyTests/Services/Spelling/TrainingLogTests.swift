@@ -20,6 +20,27 @@ final class TrainingLogTests: XCTestCase {
         TrainingLog(fileURL: fileURL, isEnabled: isEnabled, today: { Date(timeIntervalSince1970: 1_794_700_800) })
     }
 
+    func test_shownWords_areOutlinedExactlyWhenTheyReadAsAnAddressOrCode() throws {
+        // #given words of every kind the strip can show
+        let shown = [
+            "plain", "don't", "team’s", "naïve", "http", "HtTpS", "shttpd", "htt", "www", "www.example", "a@b.com",
+            "@sam", "~/notes", "/usr/local", "src/app/main.swift", "and/or", "example.com/page", "x=1", "a|b", "back`tick", ""
+        ]
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("outline-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("log.jsonl")
+        let log = TrainingLog(fileURL: url, isEnabled: { true })
+
+        // #when the strip that showed them is recorded
+        log.noteStrip(StripUse(before: "I saw", word: "the", shownFirst: shown, shownLast: [], lettersTyped: 0, pickedSlot: nil))
+
+        // #then each is kept or outlined as the sentence rule says
+        let line = try XCTUnwrap(try String(contentsOf: url, encoding: .utf8).split(separator: "\n").last)
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        let expected = shown.map { FinishedSentenceExtractor.looksMachineReadable($0) ? RecentWords.shape(of: $0) : $0 }
+        XCTAssertEqual(json["first"] as? [String], expected)
+    }
+
     func test_writtenOnAQueue_linesAreInTheFileInOrderOnceWaitedFor() throws {
         // #given a log that writes its file on a queue, as the running app does
         let log = TrainingLog(

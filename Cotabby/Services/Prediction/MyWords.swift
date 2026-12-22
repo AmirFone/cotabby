@@ -62,8 +62,13 @@ final class MyWords: ObservableObject {
 
     /// Oldest first, as the writer spells them.
     @Published private(set) var words: [String] {
-        didSet { modelLine = Self.line(for: Self.wordsForTheModel(words)) }
+        didSet {
+            modelLine = Self.line(for: Self.wordsForTheModel(words))
+            lowercasedWords = Set(words.map { $0.lowercased() })
+        }
     }
+    /// The list in lowercase. Kept for the spelling gate, which asks about it several times a key.
+    private var lowercasedWords: Set<String> = []
     /// The line for this writer's newest words. Kept, not built on demand: the language model's
     /// service asks for it on every key, and the list changes a few times a week.
     private(set) var modelLine = ""
@@ -78,9 +83,12 @@ final class MyWords: ObservableObject {
     /// Settings views; the strip reads it through its own reference.
     var recentWords: RecentWords?
     private let defaults: UserDefaults
+    /// Whether what changed is stored off the main thread (`PersonalDataDisk.set`), as the app does.
+    private let writesInBackground: Bool
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, writesInBackground: Bool = false) {
         self.defaults = defaults
+        self.writesInBackground = writesInBackground
         words = defaults.stringArray(forKey: Self.wordsKey) ?? []
         corrections = defaults.dictionary(forKey: Self.correctionsKey) as? [String: Int] ?? [:]
         declined = Set(defaults.stringArray(forKey: Self.declinedKey) ?? [])
@@ -88,6 +96,7 @@ final class MyWords: ObservableObject {
         neverSuggested = Set(defaults.stringArray(forKey: Self.neverSuggestKey) ?? [])
         // `didSet` does not run for the value set in `init`.
         modelLine = Self.line(for: Self.wordsForTheModel(words))
+        lowercasedWords = Set(words.map { $0.lowercased() })
     }
 
     /// Main-actor stores deallocated inside app-hosted tests need a nonisolated deinit; see
@@ -117,12 +126,12 @@ final class MyWords: ObservableObject {
     }
 
     func contains(_ word: String) -> Bool {
-        words.contains { $0.lowercased() == word.lowercased() }
+        lowercasedWords.contains(word.lowercased())
     }
 
     /// Whether these letters, in lowercase, are the start of a listed word (or the whole of one).
     func hasWord(startingWith lowercasedLetters: String) -> Bool {
-        words.contains { $0.lowercased().hasPrefix(lowercasedLetters) }
+        lowercasedWords.contains { $0.hasPrefix(lowercasedLetters) }
     }
 
     /// The newest listed username or address (anything not a plain word) that starts with these
@@ -148,11 +157,11 @@ final class MyWords: ObservableObject {
         guard total >= Self.usesBeforeOffer, days.count >= Self.daysBeforeOffer else {
             uses[key] = days
             if uses.count > Self.mostWordsCounted { dropLeastUsed() }
-            save()
+            store(uses, forKey: Self.usesKey)
             return nil
         }
         uses[key] = nil
-        save()
+        store(uses, forKey: Self.usesKey)
         return word
     }
 
@@ -171,11 +180,11 @@ final class MyWords: ObservableObject {
         let count = (corrections[key] ?? 0) + 1
         guard count >= Self.correctionsBeforeOffer else {
             corrections[key] = count
-            save()
+            store(corrections, forKey: Self.correctionsKey)
             return nil
         }
         corrections[key] = nil
-        save()
+        store(corrections, forKey: Self.correctionsKey)
         return word
     }
 
@@ -251,10 +260,14 @@ final class MyWords: ObservableObject {
     }
 
     private func save() {
-        defaults.set(words, forKey: Self.wordsKey)
-        defaults.set(corrections, forKey: Self.correctionsKey)
-        defaults.set(declined.sorted(), forKey: Self.declinedKey)
-        defaults.set(uses, forKey: Self.usesKey)
-        defaults.set(neverSuggested.sorted(), forKey: Self.neverSuggestKey)
+        store(words, forKey: Self.wordsKey)
+        store(corrections, forKey: Self.correctionsKey)
+        store(declined.sorted(), forKey: Self.declinedKey)
+        store(uses, forKey: Self.usesKey)
+        store(neverSuggested.sorted(), forKey: Self.neverSuggestKey)
+    }
+
+    private func store(_ value: any Sendable, forKey key: String) {
+        PersonalDataDisk.set(value, forKey: key, in: defaults, inBackground: writesInBackground)
     }
 }

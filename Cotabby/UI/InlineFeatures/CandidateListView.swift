@@ -36,6 +36,15 @@ final class CandidateListViewModel: ObservableObject {
     @Published var selectedIndex = 0
     @Published var acceptKeyLabel = "Tab"
 
+    /// Writes only what differs; nil leaves a value as it is. `@Published` announces an equal value
+    /// too, and SwiftUI then lays the whole panel out again. Nearly every typed letter draws the
+    /// strip twice, the second time with the same words, only to move the window to the caret.
+    func update(content: Content? = nil, selectedIndex: Int? = nil, acceptKeyLabel: String? = nil) {
+        if let content, content != self.content { self.content = content }
+        if let selectedIndex, selectedIndex != self.selectedIndex { self.selectedIndex = selectedIndex }
+        if let acceptKeyLabel, acceptKeyLabel != self.acceptKeyLabel { self.acceptKeyLabel = acceptKeyLabel }
+    }
+
     /// The words the writer can see, for a problem note. Empty for the panels that only report.
     var wordsOnScreen: [String] {
         switch content {

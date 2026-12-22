@@ -368,11 +368,11 @@ final class CotabbyAppEnvironment {
         let recentWriting = RecentWriting()
         // Built here, with the other things learned from the writer and before the settings
         // coordinator, so the button that forgets what was learned can reach it too.
-        let personalCorrectionMemory = PersonalCorrectionMemory()
-        let correctionJournal = CorrectionJournal()
+        let personalCorrectionMemory = PersonalCorrectionMemory(writesInBackground: true)
+        let correctionJournal = CorrectionJournal(disk: TrainingLog.backgroundDisk)
         // The writer's word list, named to the word model before everything it reads. A word they
         // keep correcting is offered for it; the offer needs the caret's screen, read when it comes.
-        let myWords = MyWords()
+        let myWords = MyWords(writesInBackground: true)
         // In memory only; read once from the bundled dictionary for which words are too common to list.
         let recentWords = RecentWords(commonWords: RecentWords.commonWords())
         myWords.recentWords = recentWords
@@ -669,8 +669,9 @@ final class CotabbyAppEnvironment {
             focusModel: focusModel,
             inserter: suggestionInserter,
             predict: { text in stripSources.flatMap { NextWordPredictor.predict(textBefore: text, sources: $0) } },
+            // Asked several times a key, so the one switch is read and not the whole `snapshot` built.
             isEnabled: {
-                suggestionSettings.snapshot.isGloballyEnabled && WordPredictionController.isEnabledInDefaults
+                suggestionSettings.isGloballyEnabled && WordPredictionController.isEnabledInDefaults
             },
             learn: { sentence in
                 Self.learn(sentence, into: knowledge, coordinator: suggestionCoordinator)
@@ -848,8 +849,9 @@ final class CotabbyAppEnvironment {
             trainingLog: trainingLog
         )
         self.problemNotes = problemNotes
+        let frontApp = FrontmostAppRecord()
         suggestionCoordinator.emojiInputObserver = { [weak inlineCommandCoordinator, weak problemNotes] event in
-            problemNotes?.noteKey(event, app: Self.appInFront())
+            problemNotes?.noteKey(event, app: frontApp.bundleIdentifier)
             return inlineCommandCoordinator?.observe(event) ?? false
         }
 

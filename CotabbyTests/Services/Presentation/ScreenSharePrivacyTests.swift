@@ -84,4 +84,29 @@ final class ScreenSharePrivacyTests: XCTestCase {
 
         XCTAssertEqual(window.sharingType, .none)
     }
+
+    func test_aWriteFromAnotherThread_doesNotHoldThatThreadUntilTheMainOneIsFree() throws {
+        // #given the switch watched, as in the app
+        let suiteName = "cotabby.test.screenshare.thread.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        let privacy = ScreenSharePrivacy(defaults: defaults)
+        let stored = DispatchSemaphore(value: 0)
+
+        // #when another thread writes while the main one waits for it, as it does at quit
+        DispatchQueue.global().async {
+            defaults.set(false, forKey: ScreenSharePrivacy.defaultsKey)
+            stored.signal()
+        }
+
+        // #then the write returns, and the switch is followed once the main thread is free
+        XCTAssertEqual(stored.wait(timeout: .now() + 5), .success)
+        let followed = expectation(description: "read on the main thread")
+        DispatchQueue.main.async { followed.fulfill() }
+        wait(for: [followed], timeout: 5)
+        let window = NSWindow()
+        window.isReleasedWhenClosed = false
+        privacy.protect(window)
+        XCTAssertEqual(window.sharingType, .readOnly)
+    }
 }

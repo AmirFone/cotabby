@@ -256,13 +256,13 @@ nonisolated final class LanguageModelLexicon: Sendable {
     /// The positions in `words` of every word starting with `prefix`.
     func range(ofPrefix prefix: String) -> Range<Int> {
         guard !prefix.isEmpty else { return 0..<words.count }
-        let target = Array(prefix.utf8)
-        func firstIndex(where isAtOrPast: ([UInt8]) -> Bool) -> Int {
+        let target = prefix.utf8
+        func firstIndex(where isAtOrPast: (String.UTF8View) -> Bool) -> Int {
             var low = 0
             var high = words.count
             while low < high {
                 let middle = (low + high) / 2
-                if isAtOrPast(Array(words[middle].utf8)) { high = middle } else { low = middle + 1 }
+                if isAtOrPast(words[middle].utf8) { high = middle } else { low = middle + 1 }
             }
             return low
         }
@@ -276,26 +276,34 @@ nonisolated final class LanguageModelLexicon: Sendable {
     /// (`log P(piece) = scores[piece] - normalizer`).
     func probabilities(scores: UnsafeBufferPointer<Float>, normalizer: Float, isSpaced: Bool) -> Probabilities {
         let (lowerSpelling, capitalSpelling) = spellings(isSpaced: isSpaced)
+        // Filled through buffers, with nothing built in between: this runs over the whole lexicon
+        // for every answer.
         func estimate(_ spelling: Spelling) -> [Float] {
-            (0..<words.count).map { index in
-                let piece = Int(spelling.firstPiece[index])
-                guard piece >= 0, piece < scores.count else { return -.infinity }
-                return scores[piece] - normalizer + spelling.logShare[index]
+            var values = [Float](repeating: -.infinity, count: words.count)
+            spelling.firstPiece.withUnsafeBufferPointer { first in
+                spelling.logShare.withUnsafeBufferPointer { share in
+                    values.withUnsafeMutableBufferPointer { values in
+                        for index in 0..<values.count {
+                            let piece = Int(first[index])
+                            if piece >= 0, piece < scores.count { values[index] = scores[piece] - normalizer + share[index] }
+                        }
+                    }
+                }
             }
+            return values
         }
         let lower = estimate(lowerSpelling)
         let capital = estimate(capitalSpelling)
         return Probabilities(lower: lower, capital: capital, combined: zip(lower, capital).map(Self.logSum))
     }
 
-    /// `probabilities` with the estimate replaced by the model's own numbers for every word whose
-    /// first piece is `piece`, from a pass over the text with that piece added.
-    ///
-    func refined(_ probabilities: Probabilities, piece: Int32, isSpaced: Bool, after: PieceContinuation) -> Probabilities {
+    /// Replaces the estimate in `probabilities` with the model's own numbers for every word whose
+    /// first piece is `piece`, from a pass over the text with that piece added. In place: an exact
+    /// pass refines several pieces, and each piece changes a handful of the whole lexicon's numbers.
+    func refine(_ probabilities: inout Probabilities, piece: Int32, isSpaced: Bool, after: PieceContinuation) {
         let (scores, normalizer, logEnd) = (after.scores, after.normalizer, after.logEnd)
         let (lowerSpelling, capitalSpelling) = spellings(isSpaced: isSpaced)
-        func refine(_ spelling: Spelling, _ estimates: [Float]) -> [Float] {
-            var values = estimates
+        func replace(_ spelling: Spelling, _ values: inout [Float]) {
             for word in spelling.wordsByFirstPiece[piece] ?? [] {
                 let index = Int(word)
                 // Undo the share to get back the first piece's own log-probability.
@@ -307,15 +315,12 @@ nonisolated final class LanguageModelLexicon: Sendable {
                     values[index] = pieceLogProbability + scores[second] - normalizer + spelling.logPairShare[index]
                 }
             }
-            return values
         }
-        let lower = refine(lowerSpelling, probabilities.lower)
-        let capital = refine(capitalSpelling, probabilities.capital)
-        var combined = probabilities.combined
+        replace(lowerSpelling, &probabilities.lower)
+        replace(capitalSpelling, &probabilities.capital)
         for word in (lowerSpelling.wordsByFirstPiece[piece] ?? []) + (capitalSpelling.wordsByFirstPiece[piece] ?? []) {
-            combined[Int(word)] = Self.logSum(lower[Int(word)], capital[Int(word)])
+            probabilities.combined[Int(word)] = Self.logSum(probabilities.lower[Int(word)], probabilities.capital[Int(word)])
         }
-        return Probabilities(lower: lower, capital: capital, combined: combined)
     }
 
     /// The first piece of `word` in the spelling that currently counts for more, and whether the

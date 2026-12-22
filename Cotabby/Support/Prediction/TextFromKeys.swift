@@ -392,7 +392,8 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
             var grown = beforeEnd
             for shown in (shownBefore + 1)...typed.count {
                 grown.append(typedPlain[shown - 1])
-                if String(grown.suffix(comparedTailLength)) == readEnd { counts.insert(shown) }
+                // The tail is only built when it can match: equal texts end in an equal character.
+                if grown.last == readEnd.last, String(grown.suffix(comparedTailLength)) == readEnd { counts.insert(shown) }
             }
         }
         return counts

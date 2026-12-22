@@ -81,11 +81,13 @@ final class CandidateListPanelController: CandidateListPanelPresenting {
                 confidence: offer.scores.indices.contains(index) ? offer.scores[index] : nil
             )
         }
-        model.content = offer.isSpellingBar
-            ? .bar(rows: rows, isContextRefined: offer.isContextRefined)
-            : .choices(header: Self.header(for: offer), rows: rows)
-        model.selectedIndex = selectedIndex
-        model.acceptKeyLabel = acceptKeyLabel
+        model.update(
+            content: offer.isSpellingBar
+                ? .bar(rows: rows, isContextRefined: offer.isContextRefined)
+                : .choices(header: Self.header(for: offer), rows: rows),
+            selectedIndex: selectedIndex,
+            acceptKeyLabel: acceptKeyLabel
+        )
         panel.ignoresMouseEvents = false
         place(near: offer.caretRect)
         installClickMonitorsIfNeeded()
@@ -93,8 +95,7 @@ final class CandidateListPanelController: CandidateListPanelPresenting {
 
     func showWordStrip(words: [String], selectedIndex: Int?, caretRect: CGRect) {
         flashHideWorkItem?.cancel()
-        model.content = .words(words)
-        model.selectedIndex = selectedIndex ?? -1
+        model.update(content: .words(words), selectedIndex: selectedIndex ?? -1)
         panel.ignoresMouseEvents = false
         place(near: caretRect)
         installClickMonitorsIfNeeded()
@@ -111,11 +112,11 @@ final class CandidateListPanelController: CandidateListPanelPresenting {
     }
 
     func setSelectedIndex(_ index: Int) {
-        model.selectedIndex = index
+        model.update(selectedIndex: index)
     }
 
     func showFlash(typo: String, correction: String, caretRect: CGRect) {
-        model.content = .flash(typo: typo, correction: correction)
+        model.update(content: .flash(typo: typo, correction: correction))
         panel.ignoresMouseEvents = true
         removeClickMonitors()
         place(near: caretRect, preferBelow: true)
@@ -126,8 +127,7 @@ final class CandidateListPanelController: CandidateListPanelPresenting {
     }
 
     func showSentenceFlash(segments: [SentenceFixSegment], caretRect: CGRect) {
-        model.content = .sentenceFix(segments)
-        model.acceptKeyLabel = ""
+        model.update(content: .sentenceFix(segments), acceptKeyLabel: "")
         panel.ignoresMouseEvents = true
         removeClickMonitors()
         place(near: caretRect, preferBelow: true)
@@ -139,9 +139,7 @@ final class CandidateListPanelController: CandidateListPanelPresenting {
 
     func showSentenceReview(_ review: SentenceReviewPresentation, caretRect: CGRect, acceptKeyLabel: String) {
         flashHideWorkItem?.cancel()
-        model.content = .review(review)
-        model.selectedIndex = review.selectedIndex
-        model.acceptKeyLabel = acceptKeyLabel
+        model.update(content: .review(review), selectedIndex: review.selectedIndex, acceptKeyLabel: acceptKeyLabel)
         panel.ignoresMouseEvents = false
         place(near: caretRect)
         installClickMonitorsIfNeeded()
@@ -149,8 +147,7 @@ final class CandidateListPanelController: CandidateListPanelPresenting {
 
     func showSentenceFix(segments: [SentenceFixSegment], caretRect: CGRect, acceptKeyLabel: String) {
         flashHideWorkItem?.cancel()
-        model.content = .sentenceFix(segments)
-        model.acceptKeyLabel = acceptKeyLabel
+        model.update(content: .sentenceFix(segments), acceptKeyLabel: acceptKeyLabel)
         panel.ignoresMouseEvents = false
         place(near: caretRect)
         installClickMonitorsIfNeeded()

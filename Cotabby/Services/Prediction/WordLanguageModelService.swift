@@ -218,7 +218,14 @@ final class WordLanguageModelService {
         } else {
             return nil
         }
-        return LanguageModelContext.make(textBefore: text.dropLast(typed.count) + finished + " ", preface: preface)?.key
+        // Appended to a copy: `dropLast(_:) + finished` counts every character of the field first,
+        // and this runs on the main thread for every key.
+        var next = text
+        // As `dropLast` did, a cut longer than the text leaves nothing rather than trapping.
+        next.removeSubrange((next.index(next.endIndex, offsetBy: -typed.count, limitedBy: next.startIndex) ?? next.startIndex)...)
+        next += finished
+        next += " "
+        return LanguageModelContext.make(textBefore: next, preface: preface)?.key
     }
 
     /// True when the answer for this text's word has been asked for and is on its way: the strip

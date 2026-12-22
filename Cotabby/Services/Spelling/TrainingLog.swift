@@ -195,7 +195,7 @@ final class TrainingLog {
     /// `use` with every shown word that is an address, a link or code replaced by its outline.
     private static func withAddressesOutlined(_ use: StripUse) -> StripUse {
         func outlined(_ words: [String]) -> [String] {
-            words.map { FinishedSentenceExtractor.looksMachineReadable($0) ? RecentWords.shape(of: $0) : $0 }
+            words.map { isAddressOrCode($0) ? RecentWords.shape(of: $0) : $0 }
         }
         return StripUse(
             before: use.before, word: use.word, shownFirst: outlined(use.shownFirst), shownLast: outlined(use.shownLast),
@@ -203,6 +203,23 @@ final class TrainingLog {
             draws: use.draws.map { StripUse.Draw(typed: $0.typed, shown: outlined($0.shown)) },
             timing: use.timing, preview: use.preview
         )
+    }
+
+    /// `looksMachineReadable` for one shown word, answered from its bytes for a word of plain
+    /// letters. A strip line holds dozens of those and none of the rules can match one without
+    /// `http` in it, while asking them cost more than the rest of the line, before the next
+    /// word's strip was drawn.
+    private static func isAddressOrCode(_ word: String) -> Bool {
+        var lastFour: UInt32 = 0
+        for byte in word.utf8 {
+            let lowercased = byte | 0x20
+            guard (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(lowercased) || byte == UInt8(ascii: "'") else {
+                return FinishedSentenceExtractor.looksMachineReadable(word)
+            }
+            lastFour = lastFour << 8 | UInt32(lowercased)
+            if lastFour == 0x6874_7470 { return true } // "http"
+        }
+        return false
     }
 
     /// How Cotabby's own machinery behaved around a word (`TrainingNote`). Saved under the same

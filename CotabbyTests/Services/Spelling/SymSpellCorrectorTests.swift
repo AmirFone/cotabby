@@ -38,6 +38,45 @@ final class SymSpellCorrectorTests: XCTestCase {
         XCTAssertNil(makeLoadedCorrector().bestCorrection(for: "qwxzy"))
     }
 
+    func test_forgivingLists_matchADirectScanForEveryOrderOfAsking() throws {
+        // #given the bundled dictionary, once in the corrector and once on its own
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "frequency_dictionary_en_82_765", withExtension: "txt"))
+        let contents = try String(contentsOf: url, encoding: .utf8)
+        let corrector = SymSpellCorrector(preloadLanguage: nil)
+        corrector.loadForTesting(contents: contents)
+        let symSpell = SymSpell()
+        symSpell.loadDictionary(contents: contents)
+
+        func direct(_ prefix: String, limit: Int) -> [SymSpellPrefixMatch] {
+            symSpell.prefixMatches(for: prefix.lowercased(), maxEditDistance: prefix.count >= 5 ? 2 : 1, limit: limit)
+        }
+        func nearMisses(_ prefix: String, limit: Int) -> [String] {
+            direct(prefix, limit: 4_000).filter { $0.halfEditDistance > 0 }.sorted { $0.count > $1.count }.prefix(limit).map(\.term)
+        }
+
+        // #then each list is what its own scan gives, asked first, second, twice, or after other letters
+        for prefix in ["con", "Canon", "hte", "recie", "becuase", "wich", "hab", "co", "zzqx", "a"] {
+            XCTAssertEqual(corrector.nearMissCompletions(of: prefix, limit: 10), nearMisses(prefix, limit: 10), prefix)
+            XCTAssertEqual(corrector.fuzzyCompletions(of: prefix, limit: 10), direct(prefix, limit: 10).map(\.term), prefix)
+            XCTAssertEqual(corrector.fuzzyCompletions(of: "the", limit: 10), direct("the", limit: 10).map(\.term), prefix)
+            XCTAssertEqual(corrector.fuzzyCompletions(of: prefix, limit: 40), direct(prefix, limit: 40).map(\.term), prefix)
+            XCTAssertEqual(corrector.fuzzyCompletions(of: prefix, limit: 0), [], prefix)
+            XCTAssertEqual(corrector.nearMissCompletions(of: prefix, limit: 25), nearMisses(prefix, limit: 25), prefix)
+        }
+    }
+
+    func test_forgivingLists_followARepublishedDictionary() {
+        // #given a list already asked for
+        let corrector = makeLoadedCorrector()
+        XCTAssertEqual(corrector.fuzzyCompletions(of: "rec", limit: 5), ["receive"])
+
+        // #when the dictionary is replaced and the same letters are asked about
+        corrector.loadForTesting(contents: "recipe 100")
+
+        // #then the answer is the new dictionary's
+        XCTAssertEqual(corrector.fuzzyCompletions(of: "rec", limit: 5), ["recipe"])
+    }
+
     func test_keepsLanguageIndexesSeparate() {
         let corrector = SymSpellCorrector(preloadLanguage: nil)
         corrector.loadForTesting(

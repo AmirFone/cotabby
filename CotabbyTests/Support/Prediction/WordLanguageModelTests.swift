@@ -198,9 +198,10 @@ final class WordLanguageModelTests: XCTestCase {
     ) -> LanguageModelScores {
         var raw = [Float](repeating: log(1e-9), count: 32)
         for (id, probability) in next { raw[id] = log(probability) }
-        let refined = raw.withUnsafeBufferPointer {
-            answer.lexicon.refined(
-                answer.probabilities, piece: piece, isSpaced: answer.key.isSpaced,
+        var refined = answer.probabilities
+        raw.withUnsafeBufferPointer {
+            answer.lexicon.refine(
+                &refined, piece: piece, isSpaced: answer.key.isSpaced,
                 after: .init(scores: $0, normalizer: 0, logEnd: log(endProbability))
             )
         }
@@ -218,6 +219,58 @@ final class WordLanguageModelTests: XCTestCase {
         XCTAssertEqual(lexicon.range(ofPrefix: "con").map { lexicon.words[$0] }, ["con", "contrary", "contributing", "contribution"])
         XCTAssertTrue(lexicon.range(ofPrefix: "zebra").isEmpty)
         XCTAssertEqual(lexicon.range(ofPrefix: "").count, lexicon.words.count)
+    }
+
+    func test_lexicon_rangeOfPrefix_matchesFilteringTheWords_forEveryBeginning() {
+        // #given words with apostrophes, accents and capitals
+        let words = ["a", "I", "I'm", "it", "it's", "its", "cafe", "caf\u{E9}", "cafes", "can", "canonical", "zoo", "\u{E9}clair"]
+        let lexicon = LanguageModelLexicon(entries: words.map { ($0, 1) }, pieces: { _ in [] })
+        let beginnings = Set(words.flatMap { word in (0...word.count).map { String(word.prefix($0)) } } + ["b", "cafz", "zz", "\u{FF}"])
+
+        // #then each range is exactly the words whose bytes start with those letters
+        for prefix in beginnings {
+            let expected = lexicon.words.filter { $0.utf8.starts(with: prefix.utf8) }
+            XCTAssertEqual(Array(lexicon.words[lexicon.range(ofPrefix: prefix)]), expected, prefix)
+        }
+    }
+
+    func test_probabilities_areEachWordsPieceAndShare_inBothSpellings() {
+        // #given scores for some pieces, one word the model cannot spell, and a score list that is
+        // too short for some pieces
+        let lexicon = makeLexicon()
+        let raw: [Float] = (0..<20).map { -Float($0) * 0.37 - 0.1 }
+        let result = raw.withUnsafeBufferPointer { lexicon.probabilities(scores: $0, normalizer: 1.5, isSpaced: true) }
+        let counts: [String: Double] = [
+            "walk": 400, "walked": 300, "walking": 200, "walks": 100, "went": 500, "the": 9000,
+            "contributing": 30, "contribution": 90, "con": 10, "contrary": 40,
+            "shin": 50, "shins": 20, "shiny": 130, "shine": 300
+        ]
+        func estimate(_ word: String, _ written: (String) -> String) -> Float {
+            guard let piece = Self.pieces[" " + written(word)]?.first, Int(piece) < raw.count else { return -.infinity }
+            let shared = lexicon.words.filter { Self.pieces[" " + written($0)]?.first == piece }
+            let total = shared.reduce(0) { $0 + (counts[$1] ?? 0) }
+            return raw[Int(piece)] - 1.5 + Float(log((counts[word] ?? 0) / total))
+        }
+
+        // #then each number is exactly the piece's probability times the word's share of it
+        for (index, word) in lexicon.words.enumerated() {
+            let lower = estimate(word) { $0 }
+            let capital = estimate(word, LanguageModelLexicon.capitalized)
+            let high = max(lower, capital)
+            XCTAssertEqual(result.lower[index], lower, word)
+            XCTAssertEqual(result.capital[index], capital, word)
+            XCTAssertEqual(result.combined[index], high == -.infinity ? high : high + log1p(exp(min(lower, capital) - high)), word)
+        }
+    }
+
+    func test_exactPass_onOneAnswerLeavesTheAnswerItStartedFromAsItWas() {
+        let answer = scores(makeLexicon(), [12: 0.4])
+        let original = answer.logProbabilities
+
+        let refined = refine(answer, piece: 12, next: [13: 0.7], endProbability: 0.15)
+
+        XCTAssertNotEqual(refined.logProbabilities, original)
+        XCTAssertEqual(answer.logProbabilities, original)
     }
 
     func test_onePieceWord_getsThePiecesProbability() {

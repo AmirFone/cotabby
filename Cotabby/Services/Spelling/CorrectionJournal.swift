@@ -10,7 +10,7 @@ import Logging
 /// line; trimmed to its newer half past `maximumBytes`.
 @MainActor
 final class CorrectionJournal {
-    enum Kind: String {
+    enum Kind: String, Sendable {
         /// Cotabby fixed it automatically and the writer typed on.
         case autoFixKept
         /// Cotabby fixed it automatically and the writer undid it.
@@ -30,10 +30,18 @@ final class CorrectionJournal {
     }
 
     static let enabledDefaultsKey = "cotabbyCorrectionJournalEnabled"
-    static let maximumBytes = 2_000_000
+    nonisolated static let maximumBytes = 2_000_000
 
     let fileURL: URL?
     private let isEnabled: () -> Bool
+    /// Where the file is written. The app hands in `TrainingLog.backgroundDisk`, which it waits
+    /// for before it quits; with nil (the tests) a line is on disk before `record` returns.
+    ///
+    /// Why a queue: a fix is recorded as the writer types the next word, on the main thread, and
+    /// opening, extending and closing the file there held up that word's keys.
+    private let disk: DispatchQueue?
+    /// Thread-safe by Apple's documentation; made once because making one costs more than a line.
+    private nonisolated(unsafe) static let timeFormatter = ISO8601DateFormatter()
     /// Told of every event, whether or not the journal is switched on: the training record
     /// (`TrainingLog`) listens here and has a switch of its own. `offered` is the fix the writer
     /// turned down; it is passed on and not written to the journal, whose format stays as it was.
@@ -41,9 +49,14 @@ final class CorrectionJournal {
     /// about addresses and code; it is not written to the journal either.
     var onRecord: ((_ kind: Kind, _ typed: String, _ final: String, _ offered: String?, _ before: String?) -> Void)?
 
-    init(fileURL: URL? = CorrectionJournal.defaultFileURL(), isEnabled: @escaping () -> Bool = CorrectionJournal.isEnabledInDefaults) {
+    init(
+        fileURL: URL? = CorrectionJournal.defaultFileURL(),
+        isEnabled: @escaping () -> Bool = CorrectionJournal.isEnabledInDefaults,
+        disk: DispatchQueue? = nil
+    ) {
         self.fileURL = fileURL
         self.isEnabled = isEnabled
+        self.disk = disk
     }
 
     nonisolated deinit {}
@@ -61,8 +74,17 @@ final class CorrectionJournal {
     func record(_ kind: Kind, typed: String, final: String, offered: String? = nil, before: String? = nil) {
         onRecord?(kind, typed, final, offered, before)
         guard isEnabled(), let fileURL, !typed.isEmpty else { return }
-        var entry: [String: String] = [
-            "time": ISO8601DateFormatter().string(from: Date()),
+        let time = Date()
+        guard let disk else {
+            Self.append(kind, typed: typed, final: final, time: time, to: fileURL)
+            return
+        }
+        disk.async { Self.append(kind, typed: typed, final: final, time: time, to: fileURL) }
+    }
+
+    private nonisolated static func append(_ kind: Kind, typed: String, final: String, time: Date, to fileURL: URL) {
+        let entry: [String: String] = [
+            "time": timeFormatter.string(from: time),
             "kind": kind.rawValue,
             "typed": typed,
             "final": final
@@ -77,19 +99,26 @@ final class CorrectionJournal {
             defer { try? handle.close() }
             try handle.seekToEnd()
             try handle.write(contentsOf: data + Data("\n".utf8))
-            if try handle.offset() > UInt64(Self.maximumBytes) { trimToNewerHalf() }
+            if try handle.offset() > UInt64(maximumBytes) { trimToNewerHalf(fileURL) }
         } catch {
             CotabbyLogger.app.error("Could not write the correction journal: \(error.localizedDescription)")
         }
     }
 
+    /// Returns once every line recorded so far is in the file.
+    func waitForDisk() {
+        disk?.sync {}
+    }
+
     func clear() {
         guard let fileURL else { return }
+        // A line still on its way would bring the removed file back.
+        waitForDisk()
         try? FileManager.default.removeItem(at: fileURL)
     }
 
-    private func trimToNewerHalf() {
-        guard let fileURL, let data = try? Data(contentsOf: fileURL) else { return }
+    private nonisolated static func trimToNewerHalf(_ fileURL: URL) {
+        guard let data = try? Data(contentsOf: fileURL) else { return }
         // The newer half starts at the first line break past the middle: one search and one copy,
         // where joining the kept lines one at a time copied everything again for each line.
         let middle = data.startIndex + data.count / 2

@@ -2,8 +2,8 @@ import Foundation
 import Logging
 
 /// File overview:
-/// Writes what Cotabby has learned from the writer (their words, their phrases) to disk, away
-/// from the main thread.
+/// Writes what Cotabby has learned from the writer (their words, their phrases, their fixes) to
+/// disk, away from the main thread.
 ///
 /// Why this exists: both stores used to encode themselves and write the file on the main thread,
 /// one of them on every finished sentence and every Return. The main thread is also where each
@@ -15,7 +15,13 @@ import Logging
 /// One serial queue for every file, so a write and the removal that follows a reset can never
 /// run out of order and bring a cleared file back.
 ///
-/// Owns no state. `PersonalVocabulary` and `PersonalPhraseModel` call it; nothing else does.
+/// The stores kept in UserDefaults have a second queue (`set`). It must stay apart from the file
+/// queue: a UserDefaults write posts `didChangeNotification`, and an observer registered on the
+/// main queue holds the writing thread until the main one is free, so the main thread may never
+/// wait for that queue without a limit.
+///
+/// Owns no state. `PersonalVocabulary`, `PersonalPhraseModel`, `PersonalCorrectionMemory` and
+/// `MyWords` call it.
 nonisolated enum PersonalDataDisk {
     private static let queue = DispatchQueue(label: "com.cotabby.personal-data", qos: .utility)
 
@@ -44,8 +50,23 @@ nonisolated enum PersonalDataDisk {
         }
     }
 
-    /// Returns once everything handed over so far is on disk. For tests.
+    private static let defaultsQueue = DispatchQueue(label: "com.cotabby.personal-defaults", qos: .utility)
+    private static let defaultsWrites = DispatchGroup()
+
+    /// Stores `value` under `key` (nil removes it), in the order of the calls. Without
+    /// `inBackground` (the tests) it is stored before this returns.
+    static func set(_ value: (any Sendable)?, forKey key: String, in defaults: UserDefaults, inBackground: Bool) {
+        guard inBackground else {
+            defaults.set(value, forKey: key)
+            return
+        }
+        defaultsQueue.async(group: defaultsWrites) { defaults.set(value, forKey: key) }
+    }
+
+    /// Returns once everything handed over so far is stored. Asked before the app quits, and by tests.
     static func waitUntilWritten() {
         queue.sync {}
+        // Limited, see the file overview: quitting must not hang on an observer waiting for this thread.
+        _ = defaultsWrites.wait(timeout: .now() + 1)
     }
 }

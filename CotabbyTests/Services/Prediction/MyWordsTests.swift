@@ -14,6 +14,26 @@ final class MyWordsTests: XCTestCase {
 
     // MARK: - Always suggest after uses
 
+    func test_countsStoredOneAtATime_andOffTheMainThread_areReadBackByTheNextLaunch() throws {
+        // #given a list storing as the app does, a use and a correction short of an offer for each word
+        let suiteName = "cotabby.test.mywords.counts.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        let words = MyWords(defaults: defaults, writesInBackground: true)
+        for _ in 1..<MyWords.usesBeforeOffer { XCTAssertNil(words.noteUse(of: "Kubernetes", onDay: "2026-12-21")) }
+        for _ in 1..<MyWords.correctionsBeforeOffer { XCTAssertNil(words.noteCorrection(to: "necessary")) }
+        words.add("rhythm")
+
+        // #when the next launch reads what was stored
+        PersonalDataDisk.waitUntilWritten()
+        let next = MyWords(defaults: defaults)
+
+        // #then one more of each makes the offer
+        XCTAssertEqual(next.words, ["rhythm"])
+        XCTAssertEqual(next.noteUse(of: "Kubernetes", onDay: "2026-12-22"), "Kubernetes")
+        XCTAssertEqual(next.noteCorrection(to: "necessary"), "necessary")
+    }
+
     func test_noteUse_asksAtTheFifthUse_onTheSecondDay() {
         // #given a name typed four times on one day
         let words = makeWords()

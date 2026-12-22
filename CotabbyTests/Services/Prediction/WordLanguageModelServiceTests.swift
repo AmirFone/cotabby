@@ -170,6 +170,28 @@ final class WordLanguageModelServiceTests: XCTestCase {
         XCTAssertTrue(ahead?.text.hasPrefix(preface) ?? false)
     }
 
+    func test_lookAheadKey_isTheTextWithTheLettersReplacedByTheWord_whateverTheTextHolds() throws {
+        // #given long, accented and emoji texts, with letters typed at the end
+        let openings = [
+            "We went. ", String(repeating: "Zoe\u{301} didn\u{2019}t go \u{2014} \u{1F642} fine. ", count: 120),
+            "line one\r\nand ", "a \u{1F1FA}\u{1F1F8} "
+        ]
+        for opening in openings {
+            for typed in ["wal", "Wal", "walk", "w"] {
+                let text = opening + typed
+                let scores = LanguageModelFixture.scores(textBefore: text, ["walk": 0.1, "walked": 0.8])
+                let context = try XCTUnwrap(LanguageModelContext.make(textBefore: text))
+                let word = typed.lowercased() == "walk" ? typed : typed + "walked".dropFirst(typed.count)
+
+                // #then the key is the one for the text with the word finished and its space
+                XCTAssertEqual(
+                    WordLanguageModelService.lookAheadKey(textBefore: text, context: context, scores: scores),
+                    LanguageModelContext.make(textBefore: opening + word + " ")?.key, text
+                )
+            }
+        }
+    }
+
     func test_lookAheadKey_beforeAnyLetterOrWithNoWordToFinish_isNothing() {
         XCTAssertNil(lookAheadKey("Yesterday we ", ["walk": 0.1]))
         XCTAssertNil(lookAheadKey("Yesterday we zz", ["walk": 0.1]))

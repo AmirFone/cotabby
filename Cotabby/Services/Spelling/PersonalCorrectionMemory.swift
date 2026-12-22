@@ -33,6 +33,10 @@ final class PersonalCorrectionMemory {
     static let maximumTypos = 2_000
 
     private let userDefaults: UserDefaults
+    /// Whether what changed is stored off the main thread (`PersonalDataDisk.set`), as the app
+    /// does: each store copies a whole dictionary of up to `maximumTypos` entries, and it used to
+    /// do so while the writer typed the word after a fix.
+    private let writesInBackground: Bool
     private var entries: [String: [String: Int]] {
         // Any change to the fixes on record makes the index of their starts stale.
         didSet { slipsByFirstLetters = nil }
@@ -50,8 +54,9 @@ final class PersonalCorrectionMemory {
     /// automatic fix the writer undid or changed (`settledFix`).
     private var recent: [String: [String]]
 
-    init(userDefaults: UserDefaults = .standard) {
+    init(userDefaults: UserDefaults = .standard, writesInBackground: Bool = false) {
         self.userDefaults = userDefaults
+        self.writesInBackground = writesInBackground
         entries = userDefaults.dictionary(forKey: Self.defaultsKey) as? [String: [String: Int]] ?? [:]
         insertionOrder = Array(entries.keys)
         kept = userDefaults.stringArray(forKey: Self.keptDefaultsKey) ?? []
@@ -82,10 +87,10 @@ final class PersonalCorrectionMemory {
         // meant) marked the slip as intended and it was never flagged again.
         if let index = kept.firstIndex(of: key) {
             kept.remove(at: index)
-            userDefaults.set(kept, forKey: Self.keptDefaultsKey)
+            store(kept, forKey: Self.keptDefaultsKey)
         }
         if leftStanding.removeValue(forKey: key) != nil {
-            userDefaults.set(leftStanding, forKey: Self.standingDefaultsKey)
+            store(leftStanding, forKey: Self.standingDefaultsKey)
         }
         if entries[key] == nil {
             insertionOrder.append(key)
@@ -97,8 +102,8 @@ final class PersonalCorrectionMemory {
             entries.removeValue(forKey: oldest)
             recent.removeValue(forKey: oldest)
         }
-        userDefaults.set(entries, forKey: Self.defaultsKey)
-        userDefaults.set(recent, forKey: Self.recentDefaultsKey)
+        store(entries, forKey: Self.defaultsKey)
+        store(recent, forKey: Self.recentDefaultsKey)
     }
 
     /// The fix the writer's last three outcomes for a short slip all made, or nil when there
@@ -178,7 +183,7 @@ final class PersonalCorrectionMemory {
         let rejectionWasNoted = entries[key] != nil
         if rejectionWasNoted {
             noteOutcome(Self.rejected, of: key)
-            userDefaults.set(recent, forKey: Self.recentDefaultsKey)
+            store(recent, forKey: Self.recentDefaultsKey)
         }
         guard let count = entries[key]?[value], count >= SpellingCandidateRanker.habitAutoCount
         else { return (false, rejectionWasNoted) }
@@ -207,7 +212,7 @@ final class PersonalCorrectionMemory {
                 entries[key]?[other] = uses / 2 > 0 ? uses / 2 : nil
             }
         }
-        userDefaults.set(entries, forKey: Self.defaultsKey)
+        store(entries, forKey: Self.defaultsKey)
         return (true, rejectionWasNoted)
     }
 
@@ -225,7 +230,7 @@ final class PersonalCorrectionMemory {
         guard !key.isEmpty, !kept.contains(key) else { return }
         kept.append(key)
         if kept.count > Self.maximumTypos { kept.removeFirst(kept.count - Self.maximumTypos) }
-        userDefaults.set(kept, forKey: Self.keptDefaultsKey)
+        store(kept, forKey: Self.keptDefaultsKey)
     }
 
     /// A word Cotabby flags was still there, as typed, in a line the writer finished: they saw
@@ -254,7 +259,7 @@ final class PersonalCorrectionMemory {
         guard key.count >= 3, !kept.contains(key) else { return false }
         let fixesOnRecord = entries[key]?.values.reduce(0, +) ?? 0
         let lines = (leftStanding[key] ?? 0) + 1
-        defer { userDefaults.set(leftStanding, forKey: Self.standingDefaultsKey) }
+        defer { store(leftStanding, forKey: Self.standingDefaultsKey) }
         guard lines >= Self.linesBeforeAWordIsKept + Self.linesForEachFixOnRecord * fixesOnRecord else {
             // Mostly one-off slips, which never come back: when the tally is full, the singles go.
             if leftStanding.count >= Self.maximumTypos { leftStanding = leftStanding.filter { $0.value > 1 } }
@@ -361,9 +366,14 @@ final class PersonalCorrectionMemory {
         kept = []
         leftStanding = [:]
         recent = [:]
-        userDefaults.removeObject(forKey: Self.recentDefaultsKey)
-        userDefaults.removeObject(forKey: Self.defaultsKey)
-        userDefaults.removeObject(forKey: Self.keptDefaultsKey)
-        userDefaults.removeObject(forKey: Self.standingDefaultsKey)
+        store(nil, forKey: Self.recentDefaultsKey)
+        store(nil, forKey: Self.defaultsKey)
+        store(nil, forKey: Self.keptDefaultsKey)
+        store(nil, forKey: Self.standingDefaultsKey)
+    }
+
+    /// Every write and removal goes this one way, so they reach the defaults in the order made.
+    private func store(_ value: (any Sendable)?, forKey key: String) {
+        PersonalDataDisk.set(value, forKey: key, in: userDefaults, inBackground: writesInBackground)
     }
 }

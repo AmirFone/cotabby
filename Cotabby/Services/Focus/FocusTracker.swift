@@ -104,6 +104,7 @@ final class FocusTracker {
     // is what turns a Chrome renderer from "AX-unaware" (omnibox-only) into a tree the focus
     // queries and hit-test fallback can actually resolve.
     private let chromiumAccessibilityEnabler = ChromiumAccessibilityEnabler()
+    private let applicationIdentities = ApplicationIdentityCache()
 
     init(
         pollInterval: TimeInterval = 0.08,
@@ -394,7 +395,7 @@ final class FocusTracker {
 
         focusedIdentityInLastCapture = nil
         let focusedElement: AXUIElement
-        var preresolvedApplication: NSRunningApplication?
+        var preresolvedApplication: ApplicationIdentity?
         if let systemFocused = AXHelper.focusedElement() {
             focusedElement = systemFocused
             // System focus works here, so we are not in the OOPIF fallback mode; drop any stale
@@ -402,7 +403,7 @@ final class FocusTracker {
             chromiumHitTestCache = nil
         } else if let fallback = resolveChromiumFocusFallback() {
             focusedElement = fallback.element
-            preresolvedApplication = fallback.application
+            preresolvedApplication = ApplicationIdentity(fallback.application)
         } else {
             let frontmost = NSWorkspace.shared.frontmostApplication
             return inactiveCapture(
@@ -419,8 +420,8 @@ final class FocusTracker {
         // For a hit-test fallback we trust the frontmost browser (`preresolvedApplication`): the
         // element's own pid can be a renderer subprocess rather than the browser the user sees.
         guard let application = preresolvedApplication
-            ?? AXHelper.owningApplication(of: focusedElement)
-            ?? NSWorkspace.shared.frontmostApplication else {
+            ?? applicationIdentities.owner(of: focusedElement)
+            ?? NSWorkspace.shared.frontmostApplication.map({ ApplicationIdentity($0) }) else {
             return inactiveCapture(
                 applicationName: "No active application",
                 bundleIdentifier: nil,
@@ -556,7 +557,7 @@ final class FocusTracker {
     /// with consistently high `resolveMs` in a browser confirms the main-thread walk is the stall.
     private func logResolveTiming(
         since start: ContinuousClock.Instant,
-        application: NSRunningApplication,
+        application: ApplicationIdentity,
         snapshot: FocusSnapshot
     ) {
         guard CotabbyDebugOptions.isEnabled else {
@@ -573,7 +574,7 @@ final class FocusTracker {
     /// Emits one log line per suppression transition. The gate is consulted on every poll tick, so
     /// without dedupe this would write ~12-20 lines/second for as long as the user stays in the
     /// disabled app.
-    private func noteCaptureSuppressed(for application: NSRunningApplication) {
+    private func noteCaptureSuppressed(for application: ApplicationIdentity) {
         let bundleIdentifier = application.bundleIdentifier
         guard lastSuppressedBundleIdentifier != bundleIdentifier else {
             return
