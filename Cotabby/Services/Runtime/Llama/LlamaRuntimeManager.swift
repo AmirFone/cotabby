@@ -31,20 +31,22 @@ final class LlamaRuntimeManager: ObservableObject {
         selectedModelFilename
     }
 
-    convenience init() {
+    convenience init(profiler: InferenceProfiler? = nil) {
         self.init(
             configuration: .default,
-            runtimeLocator: BundledRuntimeLocator()
+            runtimeLocator: BundledRuntimeLocator(),
+            profiler: profiler
         )
     }
 
     init(
         configuration: LlamaRuntimeConfiguration,
-        runtimeLocator: BundledRuntimeLocator
+        runtimeLocator: BundledRuntimeLocator,
+        profiler: InferenceProfiler? = nil
     ) {
         self.configuration = configuration
         self.runtimeLocator = runtimeLocator
-        core = LlamaRuntimeCore()
+        core = LlamaRuntimeCore(profiler: profiler)
         refreshAvailableModels()
     }
 

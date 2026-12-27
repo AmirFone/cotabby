@@ -39,8 +39,12 @@ final class FoundationModelSuggestionEngine {
     private let availabilityService: FoundationModelAvailabilityService
     private var cachedSession: CachedSession?
 
-    init(availabilityService: FoundationModelAvailabilityService) {
+    /// Told of every run of the model; nil records nothing.
+    private let profiler: InferenceProfiler?
+
+    init(availabilityService: FoundationModelAvailabilityService, profiler: InferenceProfiler? = nil) {
         self.availabilityService = availabilityService
+        self.profiler = profiler
     }
 
     func generateSuggestion(for request: SuggestionRequest) async throws -> SuggestionResult {
@@ -92,6 +96,14 @@ final class FoundationModelSuggestionEngine {
                 )
             }
 
+            // Apple's model runs in a process of its own and tells no token counts, so the profile has
+            // its times and what the Mac was doing, not where inside the model the time went.
+            var work = ModelWork()
+            var outcome = "failed"
+            let run = profiler?.begin(.ghostText, "generate", model: "Apple Intelligence", staysOnThread: false)
+            defer {
+                run?.end(outcome, work: work)
+            }
             let session = ensureSession(for: request, model: model)
             let stream = session.streamResponse(
                 to: prompt,
@@ -107,6 +119,8 @@ final class FoundationModelSuggestionEngine {
             for try await partial in stream {
                 rawSuggestion = partial.content
                 didReceiveSnapshot = true
+                work.noteResult()
+                work.decodes += 1
                 try Task.checkCancellation()
                 // This engine is main-actor confined, so partials forward inline (no hop). Empty
                 // normalizations are withheld; the coordinator's monotonic policy handles the rest.
@@ -136,6 +150,7 @@ final class FoundationModelSuggestionEngine {
                     "Apple Intelligence finished streaming without producing any content."
                 )
             }
+            outcome = "ok"
             let normalization = SuggestionTextNormalizer.normalizeDetailed(
                 rawSuggestion,
                 for: request,

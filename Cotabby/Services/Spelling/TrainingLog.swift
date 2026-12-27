@@ -67,9 +67,14 @@ final class TrainingLog {
     /// record. The note itself is saved whole when the writer saves it (`noteProblem`).
     var standsDown: () -> Bool = { false }
 
+    /// The inference profile, which has a file of its own and goes out in the same export. Told of
+    /// trouble here too, since every note about a word passes through this class.
+    var profile: InferenceProfiler?
+
     /// This launch's name in the file: random, so two launches' sequences cannot be confused, and
-    /// saying nothing about when it was.
-    private let run = String(UUID().uuidString.prefix(8)).lowercased()
+    /// saying nothing about when it was. The app hands in the inference profile's, so that a word
+    /// here and the model runs behind it there can be matched.
+    private let run: String
     private var order = 0
     private var firstUptime: UInt64?
     private var recentDecisions: [SpellingDecisionRecord] = []
@@ -97,8 +102,10 @@ final class TrainingLog {
         savesContext: @escaping () -> Bool = { TrainingLog.isOn(TrainingLog.contextDefaultsKey) },
         savesApp: @escaping () -> Bool = { TrainingLog.isOn(TrainingLog.appDefaultsKey) },
         uptimeNanoseconds: @escaping () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
-        disk: DispatchQueue? = nil
+        disk: DispatchQueue? = nil,
+        run: String = String(UUID().uuidString.prefix(8)).lowercased()
     ) {
+        self.run = run
         self.disk = disk
         self.fileURL = fileURL
         self.isEnabled = isEnabled
@@ -229,6 +236,7 @@ final class TrainingLog {
     /// address) is not tested as prose: it holds no text, and read as an address it threw away
     /// the very note it was made to keep. The text before it still is.
     func note(_ note: TrainingNote) {
+        profile?.noteTrouble(note)
         remember(.note(note))
         guard isRecording else { return }
         let word = note.word == RecentWords.shape(of: note.word) ? "" : note.word
@@ -303,6 +311,7 @@ final class TrainingLog {
         var lines = [TrainingLogLine]()
         if order == 0, let session = session?() { lines.append(TrainingLogLine(session, stamp: nextStamp())) }
         lines.append(TrainingLogLine(.problem(note), stamp: nextStamp()))
+        profile?.noteTrouble(kind: "feedback", how: (note.kinds ?? [note.kind]).map(\.rawValue).joined(separator: "+"))
         return lines.allSatisfy(writeNow)
     }
 
@@ -415,8 +424,13 @@ final class TrainingLog {
         return size.intValue > 0
     }
 
+    /// Whether there is anything to export, show or delete: the record above, or the inference
+    /// profile, which is kept whether the record is on or not.
+    func hasAnythingToExport() -> Bool { hasSavedData() || profile?.hasSavedData() == true }
+
     /// Writes the training examples to `destination`, one JSON object per line, and returns how
-    /// many there are.
+    /// many there are. The inference profile's lines follow them, as they stand in its own file
+    /// (`scope` is `inference`).
     ///
     /// A note's picture is written into the note itself, as base64 (`ProblemNote.picturePNG`),
     /// so the export is one file to hand over: a folder of pictures beside it was easy to leave
@@ -424,7 +438,7 @@ final class TrainingLog {
     @discardableResult
     func export(to destination: URL) throws -> Int {
         let examples = TrainingExampleBuilder.examples(fromLines: lines()).map(withItsPicture)
-        try TrainingExampleBuilder.jsonLines(examples).write(to: destination, options: .atomic)
+        try (TrainingExampleBuilder.jsonLines(examples) + (profile?.contents() ?? Data())).write(to: destination, options: .atomic)
         return examples.count
     }
 
@@ -445,6 +459,7 @@ final class TrainingLog {
     /// line until the next launch, and a decision equal to the last one before the delete was
     /// skipped as a repeat of a line that no longer existed.
     func clear() {
+        profile?.clear()
         guard let fileURL else { return }
         waitForDisk()
         try? FileManager.default.removeItem(at: fileURL)

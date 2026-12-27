@@ -37,6 +37,8 @@ def main():
 
     with open(arguments.export, encoding="utf-8") as file:
         examples = [json.loads(line) for line in file if line.strip()]
+    # The inference profile goes out in the same file and has a reader of its own (`read_profile.py`).
+    examples = [example for example in examples if example.get("scope") != "inference"]
     print_problems([example for example in examples if example.get("scope") == "problem"])
     sentences = [example for example in examples if example.get("scope") == "sentence"]
     steps = [step for example in examples for step in example.get("steps") or []]

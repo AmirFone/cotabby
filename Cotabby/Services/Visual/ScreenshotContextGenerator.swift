@@ -45,7 +45,8 @@ final class ScreenshotContextGenerator {
     init(
         screenshotService: (any WindowScreenshotCapturing)? = nil,
         textExtractor: (any ScreenTextExtracting)? = nil,
-        configuration: VisualContextConfiguration? = nil
+        configuration: VisualContextConfiguration? = nil,
+        profiler: InferenceProfiler? = nil
     ) {
         let actualConfig = configuration ?? .default
         self.screenshotService = screenshotService ?? WindowScreenshotService()
@@ -53,7 +54,8 @@ final class ScreenshotContextGenerator {
             textExtractor
             ?? ScreenTextExtractor(
                 maxImageDimension: actualConfig.maxImageDimension,
-                maxRecognizedCharacters: actualConfig.maxRecognizedCharacters
+                maxRecognizedCharacters: actualConfig.maxRecognizedCharacters,
+                profiler: profiler
             )
         self.configuration = actualConfig
     }

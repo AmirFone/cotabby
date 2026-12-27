@@ -272,6 +272,14 @@ jq 'select(.category == "runtime")' ~/Library/Logs/Cotabby/cotabby.jsonl
 - Chrome-specific weirdness → start with `~/Desktop/cotabby-ax-dump.txt`, then `focus`
 - Wrong backend chosen → `suggestion` router selection log (`engine`, `fallback_engine`)
 
+**Slow or late suggestions.** Start from the inference profile, not from a guess: every run of an
+on-device model, every word finished and everything that went wrong is recorded with its timing split,
+the state of the Mac and the apps using it most (`~/Library/Application Support/Cotabby/inference-profile.jsonl`,
+and in every training export). `python3 Tools/training/read_profile.py <export or profile>` lists the
+worst moments and what slow runs have in common. New code that runs a model goes through
+`InferenceProfiler.begin`; `Tools/training/check_profile_coverage.py` fails otherwise. Never put text the
+user typed in the profile: it is always on because it has none.
+
 **Console.app fallback** (when `-cotabby-debug` wasn't set):
 
 ```bash

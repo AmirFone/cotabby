@@ -24,6 +24,9 @@ struct TrainingDataSection: View {
     /// Whether the file holds anything, which is what the buttons go by. It is not the same as
     /// `sentenceCount > 0`: see `TrainingLog.hasSavedData`.
     @State private var hasSavedData = false
+    /// Whether there is anything for the buttons to act on: the record, or the inference profile
+    /// beside it, which is kept with the record off too.
+    @State private var hasAnythingToExport = false
     @State private var exportStatus: String?
     @State private var isConfirmingDelete = false
     @State private var problems: [ProblemNote] = []
@@ -67,21 +70,34 @@ struct TrainingDataSection: View {
             }
             .disabled(!savesExamples)
 
+            // Said here because it has no switch: it holds no text, and a slow day that was not
+            // measured cannot be looked into afterwards.
+            SettingsRowLabel(
+                title: "Performance Profile",
+                description: "Always kept, so a slow moment can be looked into: how long each run of the on-device " +
+                    "models and each word took, how busy this Mac was, and which apps were using it most. Numbers " +
+                    "and app names only, never anything you typed. Stored on this Mac, exported with the examples, " +
+                    "and removed by Delete All.",
+                systemImage: "gauge.with.needle"
+            )
+
             LabeledContent {
                 HStack {
                     Button("Export…") { export() }
-                        .disabled(!hasSavedData)
+                        .disabled(!hasAnythingToExport)
                     Button("Show in Finder") {
-                        if let url = trainingLog.fileURL {
-                            NSWorkspace.shared.activateFileViewerSelecting([url])
-                        }
+                        let files = [trainingLog.fileURL, trainingLog.profile?.fileURL].compactMap { $0 }
+                        NSWorkspace.shared.activateFileViewerSelecting(files.filter { FileManager.default.fileExists(atPath: $0.path) })
                     }
-                    .disabled(!hasSavedData)
+                    .disabled(!hasAnythingToExport)
                     Button("Delete All", role: .destructive) { isConfirmingDelete = true }
-                        .disabled(!hasSavedData)
+                        .disabled(!hasAnythingToExport)
                 }
             } label: {
-                Text(Self.summary(sentenceCount: sentenceCount, hasSavedData: hasSavedData, isSaving: savesExamples))
+                Text(Self.summary(
+                    sentenceCount: sentenceCount, hasSavedData: hasSavedData, isSaving: savesExamples,
+                    hasProfile: hasAnythingToExport
+                ))
                 if let exportStatus {
                     Text(exportStatus)
                 }
@@ -102,7 +118,7 @@ struct TrainingDataSection: View {
             readWhatIsSaved()
         }
         .confirmationDialog(
-            "Delete all saved training examples?",
+            "Delete everything saved here?",
             isPresented: $isConfirmingDelete,
             titleVisibility: .visible
         ) {
@@ -116,7 +132,7 @@ struct TrainingDataSection: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Everything in the training record is removed from this Mac: the saved sentences, the words, fixes " +
-                "and text before them saved alongside, and your problem notes. "
+                "and text before them saved alongside, your problem notes, and the performance profile. "
                 + "Files you already exported are not touched. This can't be undone.")
         }
     }
@@ -125,6 +141,7 @@ struct TrainingDataSection: View {
     private func readWhatIsSaved() {
         sentenceCount = trainingLog.sentenceCount()
         hasSavedData = trainingLog.hasSavedData()
+        hasAnythingToExport = trainingLog.hasAnythingToExport()
         problems = trainingLog.problems()
     }
 
@@ -133,9 +150,11 @@ struct TrainingDataSection: View {
     /// file. A file with no counted sentence can still hold typed words and the fixes offered for
     /// them (fragments, and text with a link or code in it, are never counted as sentences), and the
     /// line has to say so for the writer to know there is something to delete.
-    nonisolated static func summary(sentenceCount: Int, hasSavedData: Bool, isSaving: Bool) -> String {
+    nonisolated static func summary(sentenceCount: Int, hasSavedData: Bool, isSaving: Bool, hasProfile: Bool = false) -> String {
         let saved: String
         switch (hasSavedData, sentenceCount) {
+        // The buttons beside this line work then, so it has to say on what.
+        case (false, _) where hasProfile: saved = "Only the performance profile is saved, no examples"
         case (false, _): saved = "Nothing saved"
         case (true, 0): saved = "Typed words and fixes saved, no sentences counted yet"
         case (true, 1): saved = "1 sentence saved"
@@ -154,7 +173,8 @@ struct TrainingDataSection: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let count = try trainingLog.export(to: url)
-            exportStatus = "Exported \(count.formatted()) examples to \(url.lastPathComponent)."
+            let runs = trainingLog.profile?.runCount() ?? 0
+            exportStatus = "Exported \(count.formatted()) examples and \(runs.formatted()) model runs to \(url.lastPathComponent)."
         } catch {
             exportStatus = "Could not export: \(error.localizedDescription)"
         }

@@ -66,9 +66,9 @@ final class CotabbyAppEnvironment {
     /// background, so the first finished sentence does not wait for it. The service is kept alive by
     /// the closure, which the sentence controller holds for the life of the app.
     private static func sentenceModelProofread(
-        suggestionCoordinator: SuggestionCoordinator, warmsUp: Bool
+        suggestionCoordinator: SuggestionCoordinator, warmsUp: Bool, profiler: InferenceProfiler
     ) -> (@MainActor (FinishedSentence) async -> LocalProofreadResult?)? {
-        let sentenceModel = SentenceModelService(modelURL: SentenceModelService.defaultModelURL())
+        let sentenceModel = SentenceModelService(modelURL: SentenceModelService.defaultModelURL(), profiler: profiler)
         guard sentenceModel.isInstalled else { return nil }
         // Loaded ahead only when sentences are being checked. With the check off (the default)
         // the model's 0.6 GB stay on disk; switched on later, the first sentence pays for the load.
@@ -163,6 +163,7 @@ final class CotabbyAppEnvironment {
     let inlineCommandCoordinator: InlineCommandCoordinator
     /// The writer's notes about what went wrong (`ProblemNoteController`).
     let problemNotes: ProblemNoteController
+    let inferenceProfiler: InferenceProfiler
     let emojiUsageStore: EmojiUsageStore
     let welcomeCoordinator: WelcomeCoordinator
     let huggingFaceSearchService: HuggingFaceSearchService
@@ -183,7 +184,13 @@ final class CotabbyAppEnvironment {
         let permissionGuidanceController = PermissionGuidanceController(
             permissionManager: permissionManager
         )
-        let runtimeManager = LlamaRuntimeManager()
+        // First, because everything that runs a model reports to it.
+        let inferenceProfiler = InferenceProfiler(
+            // The unit tests' host app builds this same graph; its runs are not the writer's.
+            fileURL: AppDelegate.isRunningUnderXCTest ? nil : InferenceProfiler.defaultFileURL()
+        )
+        self.inferenceProfiler = inferenceProfiler
+        let runtimeManager = LlamaRuntimeManager(profiler: inferenceProfiler)
         let runtimeModel = RuntimeBootstrapModel(runtimeManager: runtimeManager)
         let modelDownloadManager = ModelDownloadManager()
         let suggestionSettings = SuggestionSettingsModel(
@@ -306,7 +313,7 @@ final class CotabbyAppEnvironment {
         let activationIndicatorController = ActivationIndicatorController()
         let clipboardContextProvider = ClipboardContextProvider()
         let clipboardRelevanceFilter = ClipboardRelevanceFilter()
-        let screenshotContextGenerator = ScreenshotContextGenerator()
+        let screenshotContextGenerator = ScreenshotContextGenerator(profiler: inferenceProfiler)
         let visualContextCoordinator = VisualContextCoordinator(
             screenshotContextGenerator: screenshotContextGenerator,
             screenRecordingPermissionProvider: { permissionManager.screenRecordingGranted }
@@ -315,7 +322,7 @@ final class CotabbyAppEnvironment {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
             foundationModelEngine = FoundationModelSuggestionEngine(
-                availabilityService: foundationModelAvailabilityService
+                availabilityService: foundationModelAvailabilityService, profiler: inferenceProfiler
             )
             CotabbyLogger.app.info("Foundation model engine available")
         } else {
@@ -379,7 +386,8 @@ final class CotabbyAppEnvironment {
         let myWordsOffer = MyWordsOfferPanelController(myWords: myWords)
         // The opt-in training record hears of every word event through the journal, so the call
         // sites that already report to the journal need no second line.
-        let trainingLog = TrainingLog(disk: TrainingLog.backgroundDisk)
+        let trainingLog = TrainingLog(disk: TrainingLog.backgroundDisk, run: inferenceProfiler.launch.run)
+        trainingLog.profile = inferenceProfiler
         myWordsOffer.onNote = { trainingLog.note($0) }
         correctionJournal.onRecord = { [weak focusModel] kind, typed, final, offered, before in
             trainingLog.noteWord(kind, typed: typed, final: final, offered: offered, before: before)
@@ -533,7 +541,8 @@ final class CotabbyAppEnvironment {
         suggestionCoordinator.wordIntentRefiner = wordIntentRefiner
 
         let modelProofread = Self.sentenceModelProofread(
-            suggestionCoordinator: suggestionCoordinator, warmsUp: suggestionSettings.snapshot.isSentenceCheckEnabled
+            suggestionCoordinator: suggestionCoordinator, warmsUp: suggestionSettings.snapshot.isSentenceCheckEnabled,
+            profiler: inferenceProfiler
         )
         let sentenceCheckController = SentenceCheckController(
             panel: CandidateListPanelController(),
@@ -625,7 +634,8 @@ final class CotabbyAppEnvironment {
             modelURL: WordLanguageModelService.defaultModelURL(),
             wordListURLs: WordLanguageModelService.bundledWordListURLs(),
             recentWriting: recentWriting,
-            myWords: myWords
+            myWords: myWords,
+            profiler: inferenceProfiler
         )
         wordLanguageModel.warmUp()
         // The strip's panel is the one list with a right-click menu on its words.
@@ -668,7 +678,9 @@ final class CotabbyAppEnvironment {
             panel: wordStripPanel,
             focusModel: focusModel,
             inserter: suggestionInserter,
-            predict: { text in stripSources.flatMap { NextWordPredictor.predict(textBefore: text, sources: $0) } },
+            predict: { text in
+                inferenceProfiler.timed(.choosing) { stripSources.flatMap { NextWordPredictor.predict(textBefore: text, sources: $0) } }
+            },
             // Asked several times a key, so the one switch is read and not the whole `snapshot` built.
             isEnabled: {
                 suggestionSettings.isGloballyEnabled && WordPredictionController.isEnabledInDefaults
@@ -689,7 +701,9 @@ final class CotabbyAppEnvironment {
         wordPredictionController.onSentenceSettled = { [weak focusModel] sentence, textBefore in
             trainingLog.noteSentence(sentence, textBefore: textBefore, app: focusModel?.snapshot.bundleIdentifier)
         }
+        suggestionCoordinator.profiler = inferenceProfiler
         wordPredictionController.onStripUse = { use in
+            inferenceProfiler.noteWord(use)
             // The two-word preview's silent trial: what it would have shown after this word,
             // written beside it, so a week of the record says whether it is worth showing.
             trainingLog.noteStrip(use) { use in
@@ -756,7 +770,8 @@ final class CotabbyAppEnvironment {
                 version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
                 stripModel: WordLanguageModelService.defaultModelURL()?.lastPathComponent,
                 hasSentenceModel: FileManager.default.fileExists(atPath: SentenceModelService.defaultModelURL().path),
-                memoryGB: Int((ProcessInfo.processInfo.physicalMemory + (1 << 29)) >> 30)
+                memoryGB: Int((ProcessInfo.processInfo.physicalMemory + (1 << 29)) >> 30),
+                startedAt: inferenceProfiler.launch.milliseconds()
             )
         }
         wordLanguageModel.onPassTimed = { [weak wordPredictionController] in

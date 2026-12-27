@@ -27,6 +27,15 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
     private var engine = CotabbyInferenceEngine()
     private var preparedRuntime: PreparedLlamaRuntime?
 
+    /// Told of every run of the model; nil records nothing.
+    private let profiler: InferenceProfiler?
+    /// What the run under way has done so far, for the profile. Guarded by `autocompleteLock`.
+    private var work = ModelWork()
+
+    init(profiler: InferenceProfiler? = nil) {
+        self.profiler = profiler
+    }
+
     private let autocompleteLock = NSLock()
     private var autocompleteSequenceID: Int32 = -1
     private var autocompletePromptBytes: [UInt8] = []
@@ -83,12 +92,16 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
                 "gpu_layers": .stringConvertible(configuration.gpuLayerCount)
             ]
         )
+        let modelName = resolvedRuntime.modelFileURL.lastPathComponent
+        let run = profiler?.begin(.ghostText, "load", model: modelName)
         let status = engine.loadModel(
             resolvedRuntime.modelFileURL.path,
             configuration.gpuLayerCount,
             configuration.contextWindowTokens,
             configuration.batchSize
         )
+        run?.finish(status == .ok ? "ok" : "failed")
+        run?.close()
 
         guard status == .ok else {
             CotabbyLogger.runtime.error(
@@ -111,6 +124,11 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
             gpuLayerCount: Int(engine.getGPULayerCount()),
             backendName: "CotabbyInferenceEngine (llama.cpp in-process)"
         )
+        let fileSize = try? resolvedRuntime.modelFileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        profiler?.noteModel(modelName, for: .ghostText, facts: ModelFacts(
+            bytes: fileSize.map(UInt64.init), contextSize: result.contextWindowTokens, gpuLayers: result.gpuLayerCount,
+            threads: result.threadCount
+        ))
         self.preparedRuntime = result
         loggedTrimRejectionForCurrentModel = false
         modelRejectsPartialTrims = false
@@ -140,6 +158,7 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         options: LlamaGenerationOptions,
         onPartialRawText: ((String) -> Void)? = nil
     ) throws -> LlamaGenerationOutput {
+        let asked = ModelWork.now()
         let preparation = try preparedPrompt(prompt: prompt, cachedPrefixBytes: cachedPrefixBytes, options: options, kind: "generate")
 
         lifecycleCondition.lock()
@@ -163,14 +182,20 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         // target ahead of its prompt decode; every exit (including a cancelled prefill throwing)
         // must clear it so a late abort can never flag a recycled sequence slot.
         defer { clearAbortTarget() }
+        // Every way out of here is a run to write down, the throwing ones above all.
+        let run = beginRun("generate", askedAt: asked)
+        var outcome = "failed"
+        defer { end(run, outcome) }
 
-        let sequenceID = try obtainAutocompleteSequence(
-            promptTokens: preparation.promptTokens,
-            promptBytes: preparation.promptBytes,
-            fingerprint: preparation.fingerprint,
-            cachedPrefixBytes: preparation.cachedPrefixBytes,
-            options: options
-        )
+        let sequenceID = try notingCancellation(in: &outcome) {
+            try obtainAutocompleteSequence(
+                promptTokens: preparation.promptTokens,
+                promptBytes: preparation.promptBytes,
+                fingerprint: preparation.fingerprint,
+                cachedPrefixBytes: preparation.cachedPrefixBytes,
+                options: options
+            )
+        }
 
         defer {
             // Trim sampled tokens so KV retains only the prompt for the next request. A rejected
@@ -192,6 +217,7 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
             options: options,
             onPartialRawText: onPartialRawText
         )
+        outcome = decode.engineCancelled || Task.isCancelled ? "cancelled" : work.written == 0 ? "nothing" : "ok"
         if decode.engineCancelled {
             // The engine's per-sequence abort flag is set-once; an aborted sequence would refuse
             // every future decode, so drop it and let the next request build fresh.
@@ -210,6 +236,7 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         cachedPrefixBytes: Int? = nil,
         options: LlamaGenerationOptions
     ) throws {
+        let asked = ModelWork.now()
         let preparation = try preparedPrompt(prompt: prompt, cachedPrefixBytes: cachedPrefixBytes, options: options, kind: "prefill")
 
         lifecycleCondition.lock()
@@ -248,13 +275,19 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
             throw CancellationError()
         }
 
-        let sequenceID = try obtainAutocompleteSequence(
-            promptTokens: preparation.promptTokens,
-            promptBytes: preparation.promptBytes,
-            fingerprint: preparation.fingerprint,
-            cachedPrefixBytes: preparation.cachedPrefixBytes,
-            options: options
-        )
+        let run = beginRun("prefill", askedAt: asked)
+        var outcome = "failed"
+        defer { end(run, outcome) }
+        let sequenceID = try notingCancellation(in: &outcome) {
+            try obtainAutocompleteSequence(
+                promptTokens: preparation.promptTokens,
+                promptBytes: preparation.promptBytes,
+                fingerprint: preparation.fingerprint,
+                cachedPrefixBytes: preparation.cachedPrefixBytes,
+                options: options
+            )
+        }
+        outcome = "ok"
 
         // `decodePrompt` samples one seed token beyond the prompt, so the trim is what restores
         // prompt-only KV. If it is rejected, the warmed sequence still carries the seed and can
@@ -269,6 +302,31 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
             engine.destroySequence(sequenceID)
             autocompleteSequenceID = -1
             logTrimRejectionIfNeeded(reusableTokenCount: preparation.promptTokens.count)
+        }
+    }
+
+    // MARK: - Profile
+
+    /// Starts the record of a run. With `autocompleteLock` held: the time since `askedAt` is then the
+    /// wait for the run before it, which a writer who types on pays for every superseded suggestion.
+    private func beginRun(_ kind: String, askedAt: UInt64) -> InferenceRun? {
+        work = ModelWork()
+        return profiler?.begin(
+            .ghostText, kind, model: preparedRuntime?.resolvedRuntime.modelFileURL.lastPathComponent ?? "", requestedAt: askedAt
+        )
+    }
+
+    private func end(_ run: InferenceRun?, _ outcome: String) {
+        run?.finish(outcome, work: work)
+        run?.close()
+    }
+
+    private func notingCancellation<Result>(in outcome: inout String, _ body: () throws -> Result) throws -> Result {
+        do {
+            return try body()
+        } catch let error as CancellationError {
+            outcome = "cancelled"
+            throw error
         }
     }
 
@@ -380,7 +438,11 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
                 break
             }
 
-            let result = engine.sampleNext(sequenceID)
+            let before = work.writing
+            let result = work.timed(\.writing) { engine.sampleNext(sequenceID) }
+            work.decodes += 1
+            work.slowest = max(work.slowest, work.writing - before)
+            work.noteResult()
 
             if result.was_cancelled {
                 stopReason = "engine_cancelled"
@@ -403,6 +465,7 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
             let piece = Self.extractPiece(result)
             generatedText += piece
             tokensGenerated += 1
+            work.written = tokensGenerated
             sumLogprob += Double(result.logprob)
             // Cumulative text, not the delta: consumers render whole partials, and cumulative
             // semantics make late or reordered deliveries harmless downstream.
@@ -589,12 +652,16 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
                             )
                             setAbortTarget(autocompleteSequenceID)
                             var mutableRemaining = remaining
-                            let status = engine.decodePrompt(
-                                autocompleteSequenceID,
-                                &mutableRemaining,
-                                Int32(mutableRemaining.count),
-                                Int32(reusableTokenCount)
-                            )
+                            (work.text, work.reused, work.read) = (promptTokens.count, reusableTokenCount, remaining.count)
+                            let sequenceID = autocompleteSequenceID
+                            let status = work.timed(\.reading) {
+                                engine.decodePrompt(
+                                    sequenceID,
+                                    &mutableRemaining,
+                                    Int32(mutableRemaining.count),
+                                    Int32(reusableTokenCount)
+                                )
+                            }
                             if status == .cancelled {
                                 // The caller's request was superseded mid-prefill. Do NOT rebuild
                                 // fresh here: that would decode the full stale prompt right after
@@ -653,7 +720,8 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
 
         setAbortTarget(seqID)
         var tokens = promptTokens
-        let status = engine.decodePrompt(seqID, &tokens, Int32(tokens.count), 0)
+        (work.text, work.reused, work.read) = (tokens.count, 0, work.read + tokens.count)
+        let status = work.timed(\.reading) { engine.decodePrompt(seqID, &tokens, Int32(tokens.count), 0) }
         guard status == .ok else {
             engine.destroySequence(seqID)
             if status == .cancelled {

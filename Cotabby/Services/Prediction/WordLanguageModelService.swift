@@ -64,13 +64,17 @@ final class WordLanguageModelService {
     /// The writer's word list, named to the model before everything it reads (`MyWords`).
     private let myWords: MyWords?
 
-    /// - Parameter wordListURLs: see `WordLanguageModelCore.init`. Empty means no model.
+    /// - Parameters:
+    ///   - wordListURLs: see `WordLanguageModelCore.init`. Empty means no model.
+    ///   - profiler: told of every run of the model; nil records nothing.
     init(
         modelURL: URL?, wordListURLs: [URL], recentWriting: RecentWriting? = nil, myWords: MyWords? = nil,
         loadCore: @escaping @Sendable (URL, [URL]) -> WordLanguageModelCore? = { WordLanguageModelCore(modelURL: $0, wordListURLs: $1) },
-        retryLoadAfter: TimeInterval = 30
+        retryLoadAfter: TimeInterval = 30, profiler: InferenceProfiler? = nil
     ) {
-        worker = Worker(modelURL: modelURL, wordListURLs: wordListURLs, loadCore: loadCore, retryLoadAfter: retryLoadAfter)
+        worker = Worker(
+            modelURL: modelURL, wordListURLs: wordListURLs, loadCore: loadCore, retryLoadAfter: retryLoadAfter, profiler: profiler
+        )
         self.recentWriting = recentWriting
         self.myWords = myWords
         worker.onPassTimed = { [weak self] milliseconds in self?.notePass(milliseconds) }
@@ -184,13 +188,13 @@ final class WordLanguageModelService {
         if refinement != refinementAsked, refinement != refinementDeclined, !latest.piecesWorthRefining(prefix: prefix).isEmpty {
             refinementAsked = refinement
             worker.request(.refinement(latest, prefix: prefix)) { [weak self] in
-                self?.acceptRefinement($0, for: refinement)
+                self?.acceptRefinement($0, for: refinement) ?? .late
             }
         }
         if let next = Self.lookAheadKey(textBefore: text, context: context, scores: latest, preface: myWords?.modelLine ?? ""),
            next != aheadAsked {
             aheadAsked = next
-            worker.request(.lookAhead(next)) { [weak self] in self?.acceptAhead($0) }
+            worker.request(.lookAhead(next)) { [weak self] in self?.acceptAhead($0) ?? .late }
         }
         return latest
     }
@@ -260,7 +264,7 @@ final class WordLanguageModelService {
         // The worker also drops a look-ahead that is still waiting. One that never reported
         // back must be askable again, or the text it was for is never read ahead.
         if aheadAsked != ahead?.key { aheadAsked = nil }
-        worker.request(.answer(key)) { [weak self] in self?.accept($0) }
+        worker.request(.answer(key)) { [weak self] in self?.accept($0) ?? .late }
     }
 
     private func replaceLatest(with next: LanguageModelScores) {
@@ -268,46 +272,55 @@ final class WordLanguageModelService {
         latest = next
     }
 
-    private func acceptAhead(_ scores: LanguageModelScores?) {
-        guard let scores else { return }
+    /// What became of an answer, for the inference profile (`InferencePassLine.fate`). It says how
+    /// much of the model's work anybody read: a `late` answer cost a whole pass and was thrown away.
+    enum Fate: String {
+        case drawn, known, kept, late, warmUp, none
+    }
+
+    private func acceptAhead(_ scores: LanguageModelScores?) -> Fate {
+        guard let scores else { return .none }
         ahead = scores
         // The writer got there before the look-ahead finished: the strip is waiting for this.
-        guard awaited == scores.key, latest?.key != scores.key else { return }
+        guard awaited == scores.key, latest?.key != scores.key else { return .kept }
         replaceLatest(with: scores)
         onReady?()
+        return .drawn
     }
 
     /// An exact pass came back. Its numbers replace the ones in hand and nobody is told: the
     /// strip on screen keeps the order it was drawn in, and the next key's strip is drawn from
     /// these. A strip that re-ordered itself a moment after it appeared is what this avoids; a
     /// recorded week had the first word change with no key in one word in six.
-    private func acceptRefinement(_ scores: LanguageModelScores?, for request: RefinementRequest) {
+    private func acceptRefinement(_ scores: LanguageModelScores?, for request: RefinementRequest) -> Fate {
         if refinementAsked == request { refinementAsked = nil }
         guard let scores else {
             refinementDeclined = request
-            return
+            return .none
         }
         // The writer has started another word since: these numbers are for a text nobody reads.
-        guard latest?.key == scores.key else { return }
+        guard latest?.key == scores.key else { return .late }
         latest = scores
+        return .kept
     }
 
-    private func accept(_ scores: LanguageModelScores?) {
+    private func accept(_ scores: LanguageModelScores?) -> Fate {
         isAnswering = scores != nil
         if scores == nil || scores?.key == answerOnItsWay { answerOnItsWay = nil }
-        guard let scores else { return }
+        guard let scores else { return .none }
         // The same answer the strip already has (from the look-ahead, or kept from before a
         // Backspace): nothing new to draw. The one in hand may also carry exact numbers for
         // the letters typed (`acceptRefinement`), which this pass does not have; replacing it
         // drew the next strip in the rougher order.
-        if let latest, latest.key == scores.key { return }
+        if let latest, latest.key == scores.key { return .known }
         replaceLatest(with: scores)
         // A pass that was already running when the writer typed on comes back for the word
         // before. Nobody is waiting for it, and telling the strip made it draw the strip it was
         // holding back in the table's order, then re-order it when the answer it was waiting for
         // landed a moment later: the first word changing with no key.
-        guard scores.key == awaited else { return }
+        guard scores.key == awaited else { return awaited == nil ? .warmUp : .late }
         onReady?()
+        return .drawn
     }
 
     enum Job {
@@ -316,8 +329,15 @@ final class WordLanguageModelService {
         case lookAhead(LanguageModelContext.Key)
     }
 
-    /// How an answer gets back to the main thread.
-    typealias Delivery = @MainActor (LanguageModelScores?) -> Void
+    /// How an answer gets back to the main thread, which says what it did with it.
+    typealias Delivery = @MainActor (LanguageModelScores?) -> Fate
+
+    /// A request waiting for its turn: what it needs, who gets the answer, and when it was made.
+    private struct Wanted<Need> {
+        let need: Need
+        let deliver: Delivery
+        let at = ModelWork.now()
+    }
 
     /// The queue side. It keeps at most one answer, one refinement and one look-ahead waiting.
     ///
@@ -337,9 +357,12 @@ final class WordLanguageModelService {
         private let wordListURLs: [URL]
         private let queue = DispatchQueue(label: "com.cotabby.word-language-model", qos: .userInitiated)
         private let lock = NSLock()
-        private var wantedAnswer: (key: LanguageModelContext.Key, deliver: Delivery)?
-        private var wantedRefinement: (job: Job, deliver: Delivery)?
-        private var wantedLookAhead: (key: LanguageModelContext.Key, deliver: Delivery)?
+        private var wantedAnswer: Wanted<LanguageModelContext.Key>?
+        private var wantedRefinement: Wanted<Job>?
+        private var wantedLookAhead: Wanted<LanguageModelContext.Key>?
+        /// Requests a newer one took the place of, by kind, since the last run; for the profile.
+        private var dropped: [String: Int] = [:]
+        private let profiler: InferenceProfiler?
         private var isRunning = false
         /// Set and read on the main thread only (it is called there).
         var onPassTimed: ((Int) -> Void)?
@@ -352,8 +375,10 @@ final class WordLanguageModelService {
 
         init(
             modelURL: URL?, wordListURLs: [URL],
-            loadCore: @escaping @Sendable (URL, [URL]) -> WordLanguageModelCore?, retryLoadAfter: TimeInterval
+            loadCore: @escaping @Sendable (URL, [URL]) -> WordLanguageModelCore?, retryLoadAfter: TimeInterval,
+            profiler: InferenceProfiler?
         ) {
+            self.profiler = profiler
             self.modelURL = modelURL
             self.wordListURLs = wordListURLs
             self.loadCore = loadCore
@@ -364,18 +389,43 @@ final class WordLanguageModelService {
             lock.lock()
             switch job {
             case .answer(let key):
-                wantedAnswer = (key, deliver)
+                noteDropped(answer: wantedAnswer != nil, refinement: wantedRefinement != nil, lookAhead: wantedLookAhead != nil)
+                wantedAnswer = Wanted(need: key, deliver: deliver)
                 wantedRefinement = nil
                 wantedLookAhead = nil
             case .refinement:
-                wantedRefinement = (job, deliver)
+                noteDropped(refinement: wantedRefinement != nil)
+                wantedRefinement = Wanted(need: job, deliver: deliver)
             case .lookAhead(let key):
-                wantedLookAhead = (key, deliver)
+                noteDropped(lookAhead: wantedLookAhead != nil)
+                wantedLookAhead = Wanted(need: key, deliver: deliver)
             }
             let shouldStart = !isRunning
             if shouldStart { isRunning = true }
             lock.unlock()
             if shouldStart { queue.async { self.drain() } }
+        }
+
+        /// With `lock` held.
+        private func noteDropped(answer: Bool = false, refinement: Bool = false, lookAhead: Bool = false) {
+            if answer { dropped["answer", default: 0] += 1 }
+            if refinement { dropped["refinement", default: 0] += 1 }
+            if lookAhead { dropped["lookAhead", default: 0] += 1 }
+        }
+
+        /// Runs `work` on the model and records it. The load, when this is the run that needs it, has
+        /// happened by then and has a record of its own.
+        private func profiled(
+            _ kind: String, askedAt: UInt64, dropped: [String: Int], _ work: (WordLanguageModelCore) -> LanguageModelScores?
+        ) -> (scores: LanguageModelScores?, run: InferenceRun?) {
+            guard let core = loadedCore() else { return (nil, nil) }
+            let run = profiler?.begin(.strip, kind, model: modelURL?.lastPathComponent ?? "", requestedAt: askedAt)
+            let scores = work(core)
+            let done = core.takeWork()
+            // Asked for something it could not give without running the model (a look-ahead that does
+            // not continue the text, letters that single out no piece).
+            run?.finish(scores == nil ? "nothing" : "ok", work: done, dropped: dropped)
+            return (scores, run)
         }
 
         private func drain() {
@@ -392,20 +442,24 @@ final class WordLanguageModelService {
                     wantedRefinement = nil
                 }
                 if answer == nil, refinement == nil, lookAhead == nil { isRunning = false }
+                let dropped = self.dropped
+                self.dropped = [:]
                 lock.unlock()
 
                 let started = DispatchTime.now().uptimeNanoseconds
-                let scores: LanguageModelScores?
+                let (scores, run): (LanguageModelScores?, InferenceRun?)
                 let kind: String
                 let deliver: Delivery
                 if let answer {
-                    scores = loadedCore()?.scores(for: answer.key)
+                    (scores, run) = profiled("answer", askedAt: answer.at, dropped: dropped) { $0.scores(for: answer.need) }
                     (kind, deliver) = ("answer", answer.deliver)
-                } else if let refinement, case .refinement(let earlier, let prefix) = refinement.job {
-                    scores = loadedCore()?.refine(earlier, forPrefix: prefix)
+                } else if let refinement, case .refinement(let earlier, let prefix) = refinement.need {
+                    (scores, run) = profiled("refinement", askedAt: refinement.at, dropped: dropped) {
+                        $0.refine(earlier, forPrefix: prefix)
+                    }
                     (kind, deliver) = (scores == nil ? "nothing to refine" : "refinement", refinement.deliver)
                 } else if let lookAhead {
-                    scores = loadedCore()?.lookAhead(to: lookAhead.key)
+                    (scores, run) = profiled("lookAhead", askedAt: lookAhead.at, dropped: dropped) { $0.lookAhead(to: lookAhead.need) }
                     (kind, deliver) = (scores == nil ? "no look-ahead" : "look-ahead", lookAhead.deliver)
                 } else {
                     return
@@ -414,7 +468,12 @@ final class WordLanguageModelService {
                 CotabbyLogger.suggestion.debug("Word language model: \(kind) in \(String(format: "%.1f", milliseconds)) ms")
                 DispatchQueue.main.async { [weak self] in
                     self?.onPassTimed?(Int(milliseconds))
-                    deliver(scores)
+                    // The hand-over is timed before the answer is used: drawing the strip is not waiting.
+                    run?.answerArrived()
+                    // On a line of its own: inside `run?.close(…)` it would not be delivered at all
+                    // when nothing is being profiled.
+                    let fate = deliver(scores)
+                    run?.close(fate: fate.rawValue)
                 }
             }
         }
@@ -429,7 +488,11 @@ final class WordLanguageModelService {
                 didTryLoading = true
                 guard let modelURL, !wordListURLs.isEmpty else { return nil }
                 let started = DispatchTime.now().uptimeNanoseconds
+                let run = profiler?.begin(.strip, "load", model: modelURL.lastPathComponent)
                 core = loadCore(modelURL, wordListURLs)
+                run?.finish(core == nil ? "failed" : "ok", work: core?.takeWork() ?? ModelWork())
+                run?.close()
+                if let core { profiler?.noteModel(modelURL.lastPathComponent, for: .strip, facts: core.facts) }
                 let milliseconds = (DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
                 if core == nil {
                     failedLoadAt = DispatchTime.now().uptimeNanoseconds

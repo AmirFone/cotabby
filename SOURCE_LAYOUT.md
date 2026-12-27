@@ -61,7 +61,8 @@ Cotabby/
 │   ├── Runtime/
 │   │   ├── AppleIntelligence/        Foundation Models availability and engine
 │   │   ├── Llama/                    llama engine, manager, and native core
-│   │   └── OpenAICompatible/         endpoint transport, credentials, and engine
+│   │   ├── OpenAICompatible/         endpoint transport, credentials, and engine
+│   │   └── Profiling/                the inference profile's recorder
 │   ├── Spelling/                     live spell-checking services
 │   ├── Suggestion/
 │   │   └── State/                    work identity and mutable interaction state
@@ -88,7 +89,7 @@ Cotabby/
 │   │   └── Style/                    ghost text font and color rules
 │   ├── Prompting/                    Apple and base-model prompt rendering
 │   ├── Runtime/
-│   │   ├── Hardware/                 device capability and resource sampling
+│   │   ├── Hardware/                 device capability, resource, machine, and app-usage sampling
 │   │   ├── BundledRuntimeLocator.swift
 │   │   ├── DecodeStopPolicy.swift
 │   │   └── DownloadOutcomeClassifier.swift

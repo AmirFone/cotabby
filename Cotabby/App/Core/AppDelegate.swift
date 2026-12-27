@@ -265,6 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TrainingLog.backgroundDisk.sync {}
         // The same for the writer's learned words and phrases (`PersonalDataDisk`).
         PersonalDataDisk.waitUntilWritten()
+        environment.inferenceProfiler.waitUntilWritten()
         guard didStartServices else {
             return
         }

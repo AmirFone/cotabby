@@ -609,6 +609,12 @@ extension SuggestionCoordinator {
         state = .idle
     }
 
+    /// Every decision of the spelling engine is made through here, so the inference profile knows how
+    /// long the slowest one of each word held the main thread.
+    private func timedDecision(_ decide: () -> TypoGateDecision) -> TypoGateDecision {
+        profiler?.timed(.spelling, decide) ?? decide()
+    }
+
     /// Does the spelling work for the word at the caret the moment a character is typed, instead of
     /// after the host has published that key. The field will read `precedingText` a few milliseconds
     /// from now; until then the main thread is only waiting, so the dictionary lookups and the system
@@ -620,7 +626,7 @@ extension SuggestionCoordinator {
         guard settingsSnapshot.suppressCompletionsOnTypo else { return nil }
         let inputs = TypoGateInputs(dependencies: spellingEngineDependencies, precedingText: precedingText, textAfter: textAfter)
         // A bar that is held back takes nothing from the strip, so the strip draws for this key.
-        let decision = inputs.decide(settings: typoGateSettings(before: precedingText))
+        let decision = timedDecision { inputs.decide(settings: typoGateSettings(before: precedingText)) }
         isSpellingPendingForLastKey = decision != .proceed && !holdsBack(decision, precedingText: precedingText)
         preparedTypoGate = PreparedTypoGate(precedingText: precedingText, textAfter: textAfter, inputs: inputs)
         rememberOffer(decision, precedingText: precedingText)
@@ -681,7 +687,7 @@ extension SuggestionCoordinator {
             CotabbyLogger.suggestion.debug("Fix from the keys not typed: this word's fix is still awaited")
             return false
         }
-        let decision = prepared.inputs.decide(settings: typoGateSettings(before: prepared.precedingText))
+        let decision = timedDecision { prepared.inputs.decide(settings: typoGateSettings(before: prepared.precedingText)) }
         guard case let .applyCorrection(word, correctedWord) = decision else { return false }
         // This text has been looked at; the read that shows it later must not start over.
         typedTextCheck = TypedTextCheck(field: field, pollGeneration: hostPublishPollGeneration, checkedPrecedingText: text)
@@ -756,7 +762,7 @@ extension SuggestionCoordinator {
         noticeSelfCorrections(precedingText: context.precedingText)
         // Settling may just have found that the writer undid this very fix (`dismissedTypo`).
         guard dismissedTypo == nil else { return false }
-        let decision = prepared.inputs.decide(settings: typoGateSettings(before: prepared.precedingText))
+        let decision = timedDecision { prepared.inputs.decide(settings: typoGateSettings(before: prepared.precedingText)) }
         // Asked last, because asking records this text as looked at. The normal route asks again
         // for the same text when this lane stands down, and gets the same answer. A bar that is
         // held back is nothing to hurry: it goes the normal route, which takes the prepared work.
@@ -808,7 +814,7 @@ extension SuggestionCoordinator {
                 precedingText: rawContext.precedingText,
                 textAfter: rawContext.trailingText
             )
-        let decision = inputs.decide(settings: typoGateSettings(before: rawContext.precedingText))
+        let decision = timedDecision { inputs.decide(settings: typoGateSettings(before: rawContext.precedingText)) }
         traceTyping("decided")
         return carryOut(decision, inputs: inputs, rawContext: rawContext, workID: workID)
     }
@@ -896,7 +902,7 @@ extension SuggestionCoordinator {
                   context.precedingText == rawContext.precedingText, context.trailingText == rawContext.trailingText,
                   self.dismissedTypo == nil, SyntheticEventPoster.secondsUntilSettled <= 0,
                   self.currentDisabledReason(focusSnapshot: self.focusModel.snapshot) == nil else { return }
-            let decision = inputs.decideHeldWord()
+            let decision = self.timedDecision { inputs.decideHeldWord() }
             guard decision != .proceed, decision != .suppress else { return }
             // The strip already lists this fix, one Tab or Option+digit away. Swapping it for a
             // bar that says the same, and back again at the next letter, is the flicker a

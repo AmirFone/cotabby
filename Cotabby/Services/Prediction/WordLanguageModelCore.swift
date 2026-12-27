@@ -66,6 +66,10 @@ nonisolated final class WordLanguageModelCore {
         scratch = [Float](repeating: 0, count: model.vocabularyCount)
     }
 
+    /// For the inference profile: what the model did since this was last asked, and what it is.
+    func takeWork() -> ModelWork { model.takeWork() }
+    var facts: ModelFacts { model.facts }
+
     /// The words of every list that can be read, each once, in the order first seen, with the
     /// largest count any list gives it.
     static func entries(in wordListURLs: [URL]) -> [(word: String, count: Double)] {
@@ -105,6 +109,7 @@ nonisolated final class WordLanguageModelCore {
         var kept = min(shared, pieces.count - 1)
         // A model that cannot wind its memory back has emptied it instead; read the text afresh.
         if !model.rollBack(last: memory.count - kept) { kept = 0 }
+        (model.work.text, model.work.reused) = (pieces.count, kept)
         let result = model.appendForNextPieceScores(Array(pieces[kept...])) { scores, normalizer in
             answer(for: key, scores: scores, normalizer: normalizer)
         }
@@ -186,6 +191,7 @@ nonisolated final class WordLanguageModelCore {
         guard pieces.count > memory.count, pieces.count < Int(LlamaTokenModel.contextSize) - 8,
               pieces.starts(with: memory) else { return nil }
         let added = Array(pieces[memory.count...])
+        (model.work.text, model.work.reused) = (pieces.count, memory.count)
         let result = model.appendForNextPieceScores(added) { scores, normalizer in
             answer(for: key, scores: scores, normalizer: normalizer)
         }

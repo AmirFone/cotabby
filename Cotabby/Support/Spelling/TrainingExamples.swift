@@ -41,8 +41,10 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
     /// What the sentence model would change in a finished sentence, how sure it was of each word,
     /// and what was done about each: the "why" behind a sentence fix that was or was not made.
     case sentencePass(sentence: String, words: [SentencePassWord])
-    /// Which build and models produced the events that follow, written once per launch.
-    case session(version: String, stripModel: String?, hasSentenceModel: Bool, memoryGB: Int? = nil)
+    /// Which build and models produced the events that follow, written once per launch. `startedAt` is
+    /// how many milliseconds after the launch this line was written: the lines after it count from
+    /// here, the inference profile's from the launch, and this is what puts them on one clock.
+    case session(version: String, stripModel: String?, hasSentenceModel: Bool, memoryGB: Int? = nil, startedAt: Int? = nil)
     /// Something that went right or wrong around a word that none of the above says: whether an
     /// edit Cotabby typed landed, why a pick typed nothing, why a fix was not made.
     case note(TrainingNote)
@@ -91,10 +93,11 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
                 "event": "sentencePass", "text": sentence,
                 "words": words.map { ["typed": $0.typed, "written": $0.written, "p": $0.probability, "action": $0.action] as [String: Any] }
             ]
-        case let .session(version, stripModel, hasSentenceModel, memoryGB):
+        case let .session(version, stripModel, hasSentenceModel, memoryGB, startedAt):
             var object: [String: Any] = ["event": "session", "version": version, "sentenceModel": hasSentenceModel]
             if let stripModel { object["stripModel"] = stripModel }
             if let memoryGB { object["memoryGB"] = memoryGB }
+            if let startedAt { object["startedAt"] = startedAt }
             return object
         case let .word(how, typed, final, offered):
             var object = ["event": "word", "how": how, "typed": typed, "final": final]
@@ -131,7 +134,8 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
             guard let version = json["version"] as? String else { return nil }
             return .session(
                 version: version, stripModel: json["stripModel"] as? String,
-                hasSentenceModel: json["sentenceModel"] as? Bool ?? false, memoryGB: json["memoryGB"] as? Int
+                hasSentenceModel: json["sentenceModel"] as? Bool ?? false, memoryGB: json["memoryGB"] as? Int,
+                startedAt: json["startedAt"] as? Int
             )
         case "word", "sentenceFix":
             return outcome(from: json)
@@ -474,6 +478,9 @@ nonisolated struct TrainingExample: Codable, Equatable, Sendable {
         /// This Mac's memory in gigabytes, from 0.4.7. The strip's model is 0.6 to 3.8 GB, and
         /// whether that is a lot depends on this number.
         var memoryGB: Int?
+        /// Milliseconds from the launch to this launch's first line, from 0.4.39. Added to an example's
+        /// `at` it gives the time the inference profile's lines are stamped with.
+        var startedAt: Int?
     }
     struct Change: Codable, Equatable, Sendable {
         /// The word as the writer typed it.
@@ -542,9 +549,10 @@ nonisolated enum TrainingExampleBuilder {
                 assembly.pendingDetails.append(Detail(note: note, place: place))
             case let .sentencePass(sentence, words):
                 assembly.pendingDetails.append(Detail(pass: SentencePass(sentence: sentence, words: words), place: place))
-            case let .session(version, stripModel, hasSentenceModel, memoryGB):
+            case let .session(version, stripModel, hasSentenceModel, memoryGB, startedAt):
                 assembly.session = .init(
-                    version: version, stripModel: stripModel, hasSentenceModel: hasSentenceModel, memoryGB: memoryGB
+                    version: version, stripModel: stripModel, hasSentenceModel: hasSentenceModel, memoryGB: memoryGB,
+                    startedAt: startedAt
                 )
             case let .problem(note):
                 problems.append(example(for: note, stamp: line.stamp, session: assembly.session))

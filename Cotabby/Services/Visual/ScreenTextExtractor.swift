@@ -78,11 +78,15 @@ struct ScreenTextExtractor: ScreenTextExtracting {
 
     let maxImageDimension: Int
     let maxRecognizedCharacters: Int
+    /// Told of every reading of the screen (a model runs for it too); nil records nothing.
+    private let profiler: InferenceProfiler?
 
     init(
         maxImageDimension: Int = VisualContextConfiguration.default.maxImageDimension,
-        maxRecognizedCharacters: Int = VisualContextConfiguration.default.maxRecognizedCharacters
+        maxRecognizedCharacters: Int = VisualContextConfiguration.default.maxRecognizedCharacters,
+        profiler: InferenceProfiler? = nil
     ) {
+        self.profiler = profiler
         self.maxImageDimension = maxImageDimension
         self.maxRecognizedCharacters = maxRecognizedCharacters
     }
@@ -109,6 +113,7 @@ struct ScreenTextExtractor: ScreenTextExtracting {
 
         return try await withCheckedThrowingContinuation { continuation in
             let resumer = OCRContinuationResumer()
+            let asked = ModelWork.now()
 
             DispatchQueue.global(qos: .userInitiated).async {
                 let request = VNRecognizeTextRequest { request, error in
@@ -180,10 +185,15 @@ struct ScreenTextExtractor: ScreenTextExtracting {
                 request.usesLanguageCorrection = true
                 request.minimumTextHeight = 0.008
 
+                let run = profiler?.begin(.screenText, "ocr", model: "Vision", requestedAt: asked)
                 do {
                     let handler = VNImageRequestHandler(cgImage: preparedImage, options: [:])
                     try handler.perform([request])
+                    run?.finish(request.results?.isEmpty == false ? "ok" : "nothing")
+                    run?.close()
                 } catch {
+                    run?.finish("failed")
+                    run?.close()
                     resumer.resume {
                         let elapsedMilliseconds = Int(Date().timeIntervalSince(startedAt) * 1000)
                         self.log("ocr-failed elapsed_ms=\(elapsedMilliseconds) reason=\(error.localizedDescription)")

@@ -410,6 +410,10 @@ final class TrainingLogTests: XCTestCase {
             TrainingDataSection.summary(sentenceCount: 0, hasSavedData: false, isSaving: false), "Nothing saved. Saving is off."
         )
         XCTAssertEqual(
+            TrainingDataSection.summary(sentenceCount: 0, hasSavedData: false, isSaving: false, hasProfile: true),
+            "Only the performance profile is saved, no examples. Saving is off."
+        )
+        XCTAssertEqual(
             TrainingDataSection.summary(sentenceCount: 1, hasSavedData: true, isSaving: true), "1 sentence saved. Saving is on."
         )
         XCTAssertEqual(

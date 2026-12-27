@@ -115,11 +115,13 @@ stage lint lint
 stage unit-tests unit_tests
 stage tool-suites tool_suites
 stage generated-lists generated_lists
+# No model may run without the inference profile hearing of it.
+stage profile-coverage python3 -I Tools/training/check_profile_coverage.py
 wait
 
 failed=0
 printf '\n%-18s %-6s %s\n' "stage" "result" "seconds"
-for name in lint unit-tests tool-suites generated-lists; do
+for name in lint unit-tests tool-suites generated-lists profile-coverage; do
   read -r result seconds < "$OUT/$name.status"
   printf '%-18s %-6s %s\n' "$name" "$result" "$seconds"
   [ "$result" = PASS ] || failed=1
@@ -128,7 +130,7 @@ echo
 for name in unit-tests tool-suites; do
   echo "--- $name"; tail -n 12 "$OUT/$name.log"
 done
-for name in lint generated-lists; do
+for name in lint generated-lists profile-coverage; do
   read -r result _ < "$OUT/$name.status"
   [ "$result" = PASS ] || { echo "--- $name"; cat "$OUT/$name.log"; }
 done

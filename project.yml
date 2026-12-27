@@ -221,6 +221,7 @@ targets:
       - Cotabby/Support/Spelling/AmericanSpellings.swift
       - Cotabby/Services/Prediction/WordLanguageModelCore.swift
       - Cotabby/Services/Runtime/Llama/LlamaTokenModel.swift
+      - Cotabby/Models/Runtime/Metrics/ModelWork.swift
       - Cotabby/Support/Spelling/SentenceModelCorrection.swift
       - Cotabby/Support/Spelling/TrainingExamples.swift
       - Cotabby/Support/Feedback/ProblemNote.swift

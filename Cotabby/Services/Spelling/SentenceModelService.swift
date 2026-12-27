@@ -43,8 +43,12 @@ nonisolated final class SentenceModelService: @unchecked Sendable {
     private var model: LlamaTokenModel?
     private var didTryLoading = false
 
-    init(modelURL: URL) {
+    /// Told of every run of the model; nil records nothing.
+    private let profiler: InferenceProfiler?
+
+    init(modelURL: URL, profiler: InferenceProfiler? = nil) {
         self.modelURL = modelURL
+        self.profiler = profiler
     }
 
     var isInstalled: Bool { FileManager.default.fileExists(atPath: modelURL.path) }
@@ -54,19 +58,28 @@ nonisolated final class SentenceModelService: @unchecked Sendable {
     /// slower than the ones after it).
     func warmUp() {
         queue.async {
-            guard let model = self.loadedModel() else { return }
-            _ = SentenceModelDecoder.correct("This is a sentance to warm up.", model: model)
+            _ = self.run("warmUp", "This is a sentance to warm up.", askedAt: nil)
         }
     }
 
     /// The model's corrected version of `sentence`, or nil when no model is installed or it failed.
     func correct(_ sentence: String) async -> SentenceModelOutput? {
-        await withCheckedContinuation { continuation in
+        let asked = ModelWork.now()
+        return await withCheckedContinuation { continuation in
             queue.async {
-                let output = self.loadedModel().flatMap { SentenceModelDecoder.correct(sentence, model: $0) }
-                continuation.resume(returning: output)
+                continuation.resume(returning: self.run("correct", sentence, askedAt: asked))
             }
         }
+    }
+
+    /// One sentence through the model, recorded. On `queue`.
+    private func run(_ kind: String, _ sentence: String, askedAt: UInt64?) -> SentenceModelOutput? {
+        guard let model = loadedModel() else { return nil }
+        let run = profiler?.begin(.sentence, kind, model: modelURL.lastPathComponent, requestedAt: askedAt)
+        let output = SentenceModelDecoder.correct(sentence, model: model)
+        run?.finish(output == nil ? "failed" : "ok", work: model.takeWork())
+        run?.close()
+        return output
     }
 
     private func loadedModel() -> LlamaTokenModel? {
@@ -74,7 +87,11 @@ nonisolated final class SentenceModelService: @unchecked Sendable {
             didTryLoading = true
             guard isInstalled else { return nil }
             let started = DispatchTime.now().uptimeNanoseconds
+            let run = profiler?.begin(.sentence, "load", model: modelURL.lastPathComponent)
             model = LlamaTokenModel(url: modelURL)
+            run?.finish(model == nil ? "failed" : "ok")
+            run?.close()
+            if let model { profiler?.noteModel(modelURL.lastPathComponent, for: .sentence, facts: model.facts) }
             let milliseconds = (DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
             if model == nil {
                 CotabbyLogger.runtime.error("Sentence model: could not load \(modelURL.lastPathComponent)")

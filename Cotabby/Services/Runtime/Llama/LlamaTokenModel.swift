@@ -45,6 +45,9 @@ nonisolated final class LlamaTokenModel: SentenceTokenModel {
     /// Pieces currently in the context's memory; also the position of the next piece.
     private var count: Int32 = 0
     private var pieceCache: [Int32: [UInt8]] = [:]
+    /// What the model has done since `takeWork` was last called, for the inference profile. Its owner
+    /// adds what only it knows (how much of the text was already in memory).
+    var work = ModelWork()
     private var scratch: [Float]
 
     init?(url: URL) {
@@ -104,6 +107,47 @@ nonisolated final class LlamaTokenModel: SentenceTokenModel {
         return bytes
     }
 
+    /// The work done since this was last asked, and starts counting afresh.
+    func takeWork() -> ModelWork {
+        defer { work = ModelWork() }
+        return work
+    }
+
+    /// What this model is, for the inference profile.
+    var facts: ModelFacts {
+        var name = [CChar](repeating: 0, count: 128)
+        let length = llama_model_desc(model, &name, name.count)
+        return ModelFacts(
+            kind: length > 0 ? String(bytes: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, encoding: .utf8) : nil,
+            bytes: llama_model_size(model), parameters: llama_model_n_params(model), layers: Int(llama_model_n_layer(model)),
+            contextSize: Int(llama_n_ctx(context)), threads: Int(llama_n_threads(context))
+        )
+    }
+
+    /// Runs the batch as it is filled. All of the model code goes through here and `scores(at:)`, so
+    /// a pass is timed the same way whatever asked for it.
+    private func decodeBatch() -> Bool {
+        work.decodes += 1
+        work.read += Int(batch.n_tokens)
+        let before = work.submit
+        let ran = work.timed(\.submit) { llama_decode(context, batch) == 0 }
+        lastSubmit = work.submit - before
+        return ran
+    }
+
+    /// How long the last `decodeBatch` took, for the slowest step.
+    private var lastSubmit: UInt64 = 0
+
+    /// The model's raw scores after the piece at `index` of the batch. `llama_decode` only hands the
+    /// work to the GPU; asking for the scores is what waits for it, so that is timed here.
+    private func scores(at index: Int32) -> UnsafeMutablePointer<Float>? {
+        let before = work.gpuWait
+        let scores = work.timed(\.gpuWait) { llama_get_logits_ith(context, index) }
+        work.slowest = max(work.slowest, lastSubmit + work.gpuWait - before)
+        work.noteResult()
+        return scores
+    }
+
     /// How many pieces are in the memory.
     var pieceCount: Int { Int(count) }
 
@@ -133,7 +177,7 @@ nonisolated final class LlamaTokenModel: SentenceTokenModel {
             // llama.cpp calls this flag "logits": whether to compute the prediction after this piece.
             batch.logits[index] = index >= first ? 1 : 0
         }
-        guard llama_decode(context, batch) == 0 else { return nil }
+        guard decodeBatch() else { return nil }
         count += Int32(tokens.count)
         var predictions: [SentenceModelPrediction] = []
         predictions.reserveCapacity(tokens.count - first)
@@ -173,11 +217,11 @@ nonisolated final class LlamaTokenModel: SentenceTokenModel {
                 batch.seq_id[offset]?[0] = 0
                 batch.logits[offset] = start + offset == tokens.count - 1 ? 1 : 0
             }
-            guard llama_decode(context, batch) == 0 else { return nil }
+            guard decodeBatch() else { return nil }
             count += Int32(lastBatchCount)
             start = end
         }
-        guard let scores = llama_get_logits_ith(context, Int32(lastBatchCount - 1)) else { return nil }
+        guard let scores = scores(at: Int32(lastBatchCount - 1)) else { return nil }
         return body(UnsafeBufferPointer(start: scores, count: vocabularySize), normalizer(of: scores))
     }
 
@@ -209,9 +253,10 @@ nonisolated final class LlamaTokenModel: SentenceTokenModel {
             batch.seq_id[index]?[0] = Int32(index + 1)
             batch.logits[index] = 1
         }
-        guard llama_decode(context, batch) == 0 else { return false }
+        work.branches = max(work.branches, pieces.count)
+        guard decodeBatch() else { return false }
         for index in pieces.indices {
-            guard let scores = llama_get_logits_ith(context, Int32(index)) else { return false }
+            guard let scores = scores(at: Int32(index)) else { return false }
             body(index, UnsafeBufferPointer(start: scores, count: vocabularySize), normalizer(of: scores))
         }
         return true
@@ -221,6 +266,8 @@ nonisolated final class LlamaTokenModel: SentenceTokenModel {
     /// relative to the best score so the exponentials stay in range. Accelerate does the sweeps
     /// with vector instructions; a Swift loop over 150,000 scores would cost more than the pass.
     private func normalizer(of scores: UnsafePointer<Float>) -> Float {
+        let started = ModelWork.now()
+        defer { work.scoring += ModelWork.now() - started }
         var best: Float = 0
         var bestIndex: vDSP_Length = 0
         vDSP_maxvi(scores, 1, &best, &bestIndex, vDSP_Length(vocabularySize))
@@ -265,7 +312,9 @@ nonisolated final class LlamaTokenModel: SentenceTokenModel {
     /// relative to the best score so the exponentials stay in range. Accelerate does both sweeps
     /// with vector instructions; a Swift loop here would cost more than the model pass.
     private func prediction(atBatchIndex index: Int32) -> SentenceModelPrediction? {
-        guard let scores = llama_get_logits_ith(context, index) else { return nil }
+        guard let scores = scores(at: index) else { return nil }
+        let started = ModelWork.now()
+        defer { work.scoring += ModelWork.now() - started }
         var best: Float = 0
         var bestIndex: vDSP_Length = 0
         vDSP_maxvi(scores, 1, &best, &bestIndex, vDSP_Length(vocabularySize))
