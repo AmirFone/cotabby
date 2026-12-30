@@ -70,9 +70,14 @@ final class InferenceCoverageTests: XCTestCase {
         let runs = try lines(profiler)
         let passes = runs.filter { $0["kind"] as? String != "load" }
         XCTAssertGreaterThan(timed, 12)
-        XCTAssertEqual(passes.count, timed)
+        XCTAssertEqual(passes.filter { $0["outcome"] as? String == "ok" }.count, timed)
+        // ... and one for each answer that needed no run, which says so
+        let known = passes.filter { $0["outcome"] as? String == "known" }
+        XCTAssertFalse(known.isEmpty)
+        XCTAssertTrue(known.allSatisfy { $0["kind"] as? String == "answer" && $0["decodes"] == nil })
         let kinds = Set(passes.compactMap { $0["kind"] as? String })
-        XCTAssertEqual(kinds, ["answer", "lookAhead", "refinement"])
+        XCTAssertTrue(kinds.isSuperset(of: ["answer", "lookAhead"]))
+        XCTAssertTrue(kinds.isSubset(of: ["answer", "lookAhead", "refinement", "refineAndLookAhead"]))
         // ... each saying what the model did and what became of the answer
         XCTAssertTrue(passes.allSatisfy { $0["fate"] != nil && $0["handOver"] != nil && $0["cpu"] != nil })
         XCTAssertEqual(passes.first?["fate"] as? String, "warmUp")
@@ -83,7 +88,7 @@ final class InferenceCoverageTests: XCTestCase {
         XCTAssertTrue(answered.contains { ($0["reused"] as? Int ?? 0) > 0 })
         // Which of these an answer gets depends on whether the look-ahead or the writer was first.
         XCTAssertTrue(passes.contains { ["drawn", "known"].contains($0["fate"] as? String) })
-        XCTAssertTrue(passes.contains { $0["kind"] as? String == "lookAhead" && $0["fate"] as? String == "kept" })
+        XCTAssertTrue(passes.contains { ($0["kind"] as? String ?? "").lowercased().hasSuffix("lookahead") && $0["fate"] as? String == "kept" })
 
         // #and the load has a line, with what the model is
         XCTAssertEqual(runs.filter { $0["kind"] as? String == "load" }.map { $0["outcome"] as? String }, ["ok"])
@@ -137,10 +142,9 @@ final class InferenceCoverageTests: XCTestCase {
         let profiler = makeProfiler()
         let missing = folder.appendingPathComponent("missing.gguf")
         let service = WordLanguageModelService(modelURL: missing, wordListURLs: [words], profiler: profiler)
-        var timed = 0
-        service.onPassTimed = { _ in timed += 1 }
         service.warmUp()
-        wait("the try") { timed == 1 }
+        wait("the try") { profiler.runCount() == 1 }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
 
         // #then the profile says so, instead of saying nothing
         XCTAssertEqual(try lines(profiler).map { $0["kind"] as? String }, ["load"])

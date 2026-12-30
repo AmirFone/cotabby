@@ -29,10 +29,13 @@ nonisolated final class LlamaTokenModel: SentenceTokenModel {
     private static let batchCapacity: Int32 = 512
     /// How many different next pieces one pass can try after the text in memory (`scoresAfterEach`).
     static let branchCapacity = 8
+    /// How many texts that go on from the one in memory can be kept beside it (`Branch.kept`).
+    static let keptBranches = 4
     /// llama.cpp asks for one process-wide setup call; a `static let` runs exactly once. The log
     /// callback is silenced the same way the ghost-text engine does it, or every load would print
     /// hundreds of lines to stderr.
     private static let backend: Void = {
+        GPUMemoryRest.lengthen()
         llama_log_set({ _, _, _ in }, nil)
         llama_backend_init()
     }()
@@ -65,7 +68,7 @@ nonisolated final class LlamaTokenModel: SentenceTokenModel {
         // of its own, so one pass answers "what follows the text plus this piece" for several
         // pieces at once. One shared buffer (`kv_unified`) means a branch points at the text's
         // entries instead of copying them, and the text keeps the whole context size.
-        contextParameters.n_seq_max = UInt32(1 + Self.branchCapacity)
+        contextParameters.n_seq_max = UInt32(1 + Self.branchCapacity + Self.keptBranches)
         contextParameters.kv_unified = true
         guard let context = llama_init_from_model(model, contextParameters) else {
             llama_model_free(model)
@@ -225,41 +228,99 @@ nonisolated final class LlamaTokenModel: SentenceTokenModel {
         return body(UnsafeBufferPointer(start: scores, count: vocabularySize), normalizer(of: scores))
     }
 
+    /// One way the text in memory may go on, tried in a pass over several (`scoresAfterEach`).
+    struct Branch {
+        let pieces: [Int32]
+        /// The place (0 up to `keptBranches`) the branch stays in after the pass, so that `goOn` can make
+        /// it the text without reading it again; nil drops it, which is what an exact pass wants.
+        var kept: Int?
+    }
+
     /// For each of `pieces`: the model's scores for what comes after the text in memory with that
-    /// one piece added, handed to `body` in order with the piece's place in `pieces`. The memory
-    /// is left exactly as it was. False when the model could not run; the memory is then still the
-    /// text, with no branch left behind.
-    ///
-    /// Why one pass instead of one per piece: a pass over a single piece costs the same ten
-    /// milliseconds on the GPU whether it carries one piece or eight, because nearly all of that
-    /// is the fixed cost of running the layers at all. Each piece goes in at the same position on
-    /// a sequence of its own that shares the text (`llama_memory_seq_cp` marks the text's entries
-    /// as belonging to that sequence too; nothing is copied), and the sequences are dropped again
-    /// afterwards. Nothing is appended to the text itself, so there is nothing to roll back.
+    /// one piece added, handed to `body` in order with the piece's place in `pieces`.
     func scoresAfterEach(
         of pieces: [Int32],
         _ body: (_ index: Int, _ scores: UnsafeBufferPointer<Float>, _ normalizer: Float) -> Void
     ) -> Bool {
-        guard !pieces.isEmpty, pieces.count <= Self.branchCapacity, (1..<Self.contextSize).contains(count) else { return false }
+        pieces.count <= Self.branchCapacity && scoresAfterEach(of: pieces.map { Branch(pieces: [$0]) }, body)
+    }
+
+    /// For each of `branches`: the model's scores for what comes after the text in memory with the
+    /// branch's pieces added, handed to `body` in order with the branch's place in `branches`. The
+    /// text in memory is left exactly as it was. False when the model could not run; the memory is
+    /// then still the text, with no branch left behind.
+    ///
+    /// Why one pass instead of one per branch: a pass over a single piece costs the same ten
+    /// milliseconds on the GPU whether it carries one piece or four, because nearly all of that
+    /// is the fixed cost of running the layers at all. Each branch goes in on a sequence of its own
+    /// that shares the text (`llama_memory_seq_cp` marks the text's entries as belonging to that
+    /// sequence too; nothing is copied). Nothing is appended to the text itself, so there is nothing
+    /// to roll back.
+    func scoresAfterEach(
+        of branches: [Branch],
+        _ body: (_ index: Int, _ scores: UnsafeBufferPointer<Float>, _ normalizer: Float) -> Void
+    ) -> Bool {
+        let total = branches.reduce(0) { $0 + $1.pieces.count }
+        let passing = branches.filter { $0.kept == nil }.count
+        guard !branches.isEmpty, branches.allSatisfy({ !$0.pieces.isEmpty }), passing <= Self.branchCapacity,
+              total <= Int(Self.batchCapacity), count >= 1, count + Int32(total) <= Self.contextSize else { return false }
         let memory = llama_get_memory(context)
-        for branch in 1...pieces.count { llama_memory_seq_cp(memory, 0, Int32(branch), -1, -1) }
+        var nextPassing: Int32 = 0
+        let sequences = branches.map { branch -> Int32 in
+            if let place = branch.kept { return Self.sequence(ofKept: place) }
+            nextPassing += 1
+            return nextPassing
+        }
         // Negative bounds mean the whole sequence, which llama.cpp can always remove.
-        defer { for branch in 1...pieces.count { _ = llama_memory_seq_rm(memory, Int32(branch), -1, -1) } }
-        batch.n_tokens = Int32(pieces.count)
-        for (index, piece) in pieces.enumerated() {
-            batch.token[index] = piece
-            batch.pos[index] = count
-            batch.n_seq_id[index] = 1
-            batch.seq_id[index]?[0] = Int32(index + 1)
-            batch.logits[index] = 1
+        func drop(_ dropped: (Branch) -> Bool) {
+            for (branch, sequence) in zip(branches, sequences) where dropped(branch) { _ = llama_memory_seq_rm(memory, sequence, -1, -1) }
         }
-        work.branches = max(work.branches, pieces.count)
-        guard decodeBatch() else { return false }
-        for index in pieces.indices {
-            guard let scores = scores(at: Int32(index)) else { return false }
-            body(index, UnsafeBufferPointer(start: scores, count: vocabularySize), normalizer(of: scores))
+        drop { $0.kept != nil }
+        for sequence in sequences { llama_memory_seq_cp(memory, 0, sequence, -1, -1) }
+        var index = 0
+        var lastOfBranch: [Int32] = []
+        for (branch, sequence) in zip(branches, sequences) {
+            for (offset, piece) in branch.pieces.enumerated() {
+                batch.token[index] = piece
+                batch.pos[index] = count + Int32(offset)
+                batch.n_seq_id[index] = 1
+                batch.seq_id[index]?[0] = sequence
+                batch.logits[index] = offset == branch.pieces.count - 1 ? 1 : 0
+                index += 1
+            }
+            lastOfBranch.append(Int32(index - 1))
         }
+        batch.n_tokens = Int32(index)
+        work.branches = max(work.branches, branches.count)
+        guard decodeBatch() else {
+            drop { _ in true }
+            return false
+        }
+        for (branch, position) in lastOfBranch.enumerated() {
+            guard let scores = scores(at: position) else {
+                drop { _ in true }
+                return false
+            }
+            body(branch, UnsafeBufferPointer(start: scores, count: vocabularySize), normalizer(of: scores))
+        }
+        drop { $0.kept == nil }
         return true
+    }
+
+    private static func sequence(ofKept place: Int) -> Int32 { Int32(1 + branchCapacity + place) }
+
+    /// Makes the branch kept in `place`, which added `pieces` pieces, the text in memory. Costs no pass:
+    /// its entries are marked as the text's own.
+    func goOn(toKept place: Int, adding pieces: Int) {
+        let memory = llama_get_memory(context)
+        llama_memory_seq_cp(memory, Self.sequence(ofKept: place), 0, count, -1)
+        count += Int32(pieces)
+    }
+
+    /// Forgets the branch kept in `place`. Has to be done before the text it goes on from changes, or its
+    /// entries take up room for good.
+    func dropKept(_ place: Int) {
+        _ = llama_memory_seq_rm(llama_get_memory(context), Self.sequence(ofKept: place), -1, -1)
     }
 
     /// The number that turns a raw score into a log-probability: log Σ exp(score), worked out

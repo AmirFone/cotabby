@@ -128,7 +128,7 @@ final class RandomWriting {
         ]
         let lag = lags.randomElement(using: &dice)!
         if lag.1.count == 1 { writer.field.readLag = lag.1[0] } else if !lag.1.isEmpty { writer.field.unevenLags = lag.1 }
-        for habit in SimulatedField.Habit.allCases where Int.random(in: 0..<7, using: &dice) == 0 { writer.field.habits.insert(habit) }
+        for habit in SimulatedField.Habit.allCases where habit != .freezes && Int.random(in: 0..<7, using: &dice) == 0 { writer.field.habits.insert(habit) }
         pace = [18, 35, 70, 70, 110].randomElement(using: &dice)!
         let habits = writer.field.habits.map(\.rawValue).sorted().joined(separator: " ")
         description = "seed \(seed), shows keys \(lag.0), key every \(pace) ms, \(habits.isEmpty ? "plain app" : habits)"
@@ -336,7 +336,7 @@ final class RandomWriting {
         if oldWords.joined().lowercased() == newWords.joined().lowercased(), newWords.count >= oldWords.count { return }
         // With nothing up there was nothing to pick: what is typed then is a fix nobody asked for.
         if isPicking && !writer.upAtTheLastKey.isEmpty || editsAtTheLastKeptPick == edits - 1 {
-            if isTheBarsWordBehindTheNextOne(was: was, now: now) { return }
+            if isTheBarsWordBehindTheNextOne(was: was, now: now) || isTheCardsEarlierWord(old: oldWords, new: newWords) { return }
             // The key can have been given up and the edit be the fix of a later word.
             if writer.upAtTheLastKey.isEmpty, faultsOfAFix(was: was, now: now).isEmpty { return }
             // A pick may change the word at the caret or add one. Whatever is before that stays.
@@ -378,6 +378,15 @@ final class RandomWriting {
 
     /// A pick from the bar with the next word already begun: the bar's own word became one the bar
     /// showed, and what was typed behind it is there as it was.
+    /// The pause card fixes a word typed past, wherever it stands: that one word is on the card, and so is what
+    /// it became.
+    private func isTheCardsEarlierWord(old: [String], new: [String]) -> Bool {
+        let changed = zip(old, new).filter { $0 != $1 }
+        guard old.count == new.count, changed.count == 1, let (typed, fixed) = changed.first else { return false }
+        let up = writer.upAtTheLastKey.map { $0.lowercased() }
+        return up.contains(typed.lowercased()) && up.contains(fixed.lowercased())
+    }
+
     private func isTheBarsWordBehindTheNextOne(was: Substring, now: Substring) -> Bool {
         guard let typed = writer.upAtTheLastKey.first, let found = was.range(of: typed, options: .backwards) else { return false }
         let since = was[found.upperBound...]
@@ -411,7 +420,12 @@ final class RandomWriting {
 
 extension SuggestionCoordinatorSpellingModelTests {
     /// A few numbers on every run of the suite; `TEST_RUNNER_COTABBY_SESSIONS=500` for a night.
-    func test_randomWriting_neverHarmsTheText_andAlwaysRecovers() async throws {
+    func test_randomWriting_neverHarmsTheText_andAlwaysRecovers() async throws { try await writeAtRandom() }
+
+    /// The same sessions in apps that stop reporting for a second or two at a time as well.
+    func test_randomWriting_inAppsThatFreeze_neverHarmsTheText_andAlwaysRecovers() async throws { try await writeAtRandom(appsFreeze: true) }
+
+    private func writeAtRandom(appsFreeze: Bool = false) async throws {
         let environment = ProcessInfo.processInfo.environment
         let first = environment["COTABBY_SEED"].flatMap(UInt64.init)
         let count = environment["COTABBY_SESSIONS"].flatMap(UInt64.init) ?? 16
@@ -430,6 +444,8 @@ extension SuggestionCoordinatorSpellingModelTests {
         func session(_ seed: UInt64) async -> RandomWriting? {
             guard let writer = try? makeWriter(session: .steady) else { return nil }
             let writing = RandomWriting(seed: seed, writer: writer, isWord: isWord)
+            // Not one of the habits thrown for: that would give every number another session.
+            if appsFreeze { writer.field.habits.insert(.freezes) }
             await writing.write(steps: 60)
             return writing
         }

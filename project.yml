@@ -104,6 +104,9 @@ targetTemplates:
     deploymentTarget: "14.0"
     sources:
       - path: Cotabby
+        # Tools run from inside a source folder may leave logs there, and anything found here ships.
+        excludes:
+          - "**/logs/**"
     dependencies:
       - package: Sparkle
         product: Sparkle
@@ -220,6 +223,7 @@ targets:
       - Cotabby/Services/Prediction/RecentWords.swift
       - Cotabby/Support/Spelling/AmericanSpellings.swift
       - Cotabby/Services/Prediction/WordLanguageModelCore.swift
+      - Cotabby/Services/Runtime/Llama/GPUMemoryRest.swift
       - Cotabby/Services/Runtime/Llama/LlamaTokenModel.swift
       - Cotabby/Models/Runtime/Metrics/ModelWork.swift
       - Cotabby/Support/Spelling/SentenceModelCorrection.swift

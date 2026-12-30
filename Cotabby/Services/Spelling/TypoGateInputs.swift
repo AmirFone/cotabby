@@ -187,12 +187,9 @@ final class TypoGateInputs {
 
     private func candidates(_ word: String, isMidWord: Bool, settings: TypoGate.Settings) -> [SpellingCandidate] {
         guard isMidWord, settings.holdsUnfinishedWords else { return candidates(word, isMidWord: isMidWord) }
+        // Nothing is looked up at the key itself, which the writer's next one waits behind. The pause
+        // after it is used instead (`SuggestionCoordinator.getReadyForTheSpace`).
         heldSettings = settings
-        // The one lookup still made at the key. Its answer is memoized, and the space that
-        // finishes these same letters must not be the first to wait for it.
-        if word.count >= Self.nativeGuessMinimumMidWordLength {
-            _ = dependencies.spellChecker.nativeCorrections(for: word, language: language(for: word)?.rawValue)
-        }
         return []
     }
 

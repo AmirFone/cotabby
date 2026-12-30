@@ -74,7 +74,8 @@ final class SlowHostScenarioTests: XCTestCase {
         // #given a whole paragraph typed in one go, longer than the states the keys remember
         let harness = makeHarness(precedingText: "")
         harness.note("")
-        let paragraph = "the numbers look a lot better than they did last week, we went through all of them on the phone "
+        let sentence = "the numbers look a lot better than they did last week, we went through all of them on the phone "
+        let paragraph = String(repeating: sentence, count: TextFromKeys.mostEarlierStates / sentence.count + 1)
             + "with the others, and after the call today I want to g"
         XCTAssertGreaterThan(paragraph.count, TextFromKeys.mostEarlierStates)
         for character in paragraph { type(character, into: harness) }

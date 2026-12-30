@@ -313,13 +313,16 @@ struct AXTextGeometryResolver {
         // TextKit repair can lay out the complete prefix.
         let selectedRun = textRuns[placement.runIndex]
         guard selectedRun.allowsProportionalCaretPlacement else {
-            return resolveWrappedRunCaret(
-                selectedRun,
-                parentText: parentText,
-                parentSelection: parentSelection,
-                fallbackFrame: fallbackFrame
-            )
+            return wrappedRunCaretFromItsLetter(selectedRun, fallbackFrame: fallbackFrame)
+                ?? wrappedRunCaretLaidOut(
+                    selectedRun,
+                    placement: placement,
+                    fallbackFrame: fallbackFrame,
+                    seenLine: staticRunThrottle?.seenLine(focusChangeSequence: focusChangeSequence)
+                )
+                ?? wrappedRunCaretEstimated(parentText: parentText, parentSelection: parentSelection, fallbackFrame: fallbackFrame)
         }
+        staticRunThrottle?.noteLine(selectedRun, focusChangeSequence: focusChangeSequence)
 
         // Derive metrics only from runs that plausibly describe one visual line. A wrapped union
         // frame would divide one line's width by several lines' characters, poisoning both the
@@ -367,16 +370,13 @@ struct AXTextGeometryResolver {
         )
     }
 
-    /// Resolves an ambiguous multi-line AXStaticText frame without proportional placement.
-    ///
-    /// Keeping this recovery path separate makes the main child-run resolver describe only run
-    /// selection and single-line geometry. It also keeps Claude's exact-character preference and
-    /// TextKit fallback as one invariant: both paths must avoid repeating the same deep AX walk.
-    private func resolveWrappedRunCaret(
-        _ selectedRun: StaticTextRunWalkThrottle.TextRun,
-        parentText: String,
-        parentSelection: NSRange,
-        fallbackFrame: CGRect?
+    // A multi-line AXStaticText frame is ambiguous: no proportional placement in it means anything. The
+    // three ways below stand apart from the main child-run resolver, which so describes only run
+    // selection and single-line geometry. None of them repeats the deep AX walk.
+
+    /// The exact way: the app told where the letter before the caret is.
+    private func wrappedRunCaretFromItsLetter(
+        _ selectedRun: StaticTextRunWalkThrottle.TextRun, fallbackFrame: CGRect?
     ) -> CaretGeometryResult? {
         // Claude's wrapped leaf still exposes the exact previous-character rectangle even though
         // its zero-length caret query fails. The trailing edge is the real caret insertion point.
@@ -400,6 +400,30 @@ struct AXTextGeometryResolver {
             }
         }
 
+        return nil
+    }
+
+    /// For Teams, which tells neither letters nor lines: the frame of the wrapped text is real, and the
+    /// text fits into it in one way only.
+    private func wrappedRunCaretLaidOut(
+        _ selectedRun: StaticTextRunWalkThrottle.TextRun,
+        placement: CaretRunPlacement,
+        fallbackFrame: CGRect?,
+        seenLine: WrappedTextCaret.SeenLine?
+    ) -> CaretGeometryResult? {
+        let frame = AXHelper.cocoaRect(fromAccessibilityRect: selectedRun.frame)
+        let offset = Int((placement.fraction * CGFloat((selectedRun.text as NSString).length)).rounded())
+        // A box that scrolls can have the text's end outside it, and the caret is not drawn there.
+        guard let caret = WrappedTextCaret.rect(at: offset, in: selectedRun.text, frame: frame, seen: seenLine),
+              rectIsNearAnchor(caret, anchor: fallbackFrame) else { return nil }
+        return CaretGeometryResult(rect: caret, quality: .derived, sourceDetail: "wrapped-run-laid-out")
+    }
+
+    /// With nothing to go by but the field itself. TextKit repair can lay out the complete prefix in
+    /// it when something is presented.
+    private func wrappedRunCaretEstimated(
+        parentText: String, parentSelection: NSRange, fallbackFrame: CGRect?
+    ) -> CaretGeometryResult? {
         guard let fallbackFrame, !fallbackFrame.isEmpty else {
             return nil
         }

@@ -44,10 +44,12 @@ nonisolated struct InferencePassLine: Codable, Equatable, Sendable {
     let at: Int
     let day: String
     let feature: InferenceFeature
-    /// `load`, `warmUp`, `answer`, `refinement`, `lookAhead`, `correct`, `generate`, `prefill`, `ocr`.
+    /// `load`, `warmUp`, `answer`, `refinement`, `lookAhead`, `refineAndLookAhead` (both in one pass),
+    /// `wake`, `correct`, `generate`, `prefill`, `ocr`.
     let kind: String
     let model: String
-    /// `ok`, `nothing` (it ran and had no answer to give), `cancelled` or `failed`.
+    /// `ok`, `known` (the answer was in hand and no pass was needed), `nothing` (it had no answer to
+    /// give), `cancelled` or `failed`.
     var outcome = "ok"
     /// What became of the strip's answer: `drawn` (it redrew the strip), `known` (the strip already
     /// had it, from the look-ahead or a Backspace), `kept` (stored for the next key), `late` (the
@@ -126,9 +128,14 @@ nonisolated struct InferenceWordLine: Codable, Equatable, Sendable {
     /// The spelling engine deciding, and the strip's words being put together: both on the main
     /// thread, where the writer's next key waits behind them.
     var spelling: Double?
+    /// A fix worked out before its Space, in the pause after a letter.
+    var spellingAhead: Double?
     var choosing: Double?
     /// Reads the app left unanswered.
     var missed: Int?
+    /// How long the app in front had shown nothing new while the word was typed. The strip then goes by
+    /// the keys alone, and stands where the caret is reckoned to be.
+    var frozen: Int?
     /// Which of these took a tenth of a second or more; that is where a person starts to see it.
     var slow: [String]?
 

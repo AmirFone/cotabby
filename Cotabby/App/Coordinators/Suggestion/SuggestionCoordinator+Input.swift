@@ -200,6 +200,7 @@ extension SuggestionCoordinator {
         fixInPlaceOfLastKey = nil
         fixDecidedAtLastKey = nil
         isWordInProgressForFix = false
+        pauseBeforeTheSpace?.cancel()
         // A key held down sends thirty of these a second. None of them finishes a word the
         // writer is thinking about, and the spelling work for each one was main-thread time
         // taken from the next real key.
@@ -230,10 +231,9 @@ extension SuggestionCoordinator {
         // have left, so the work is prepared for that.
         let fromKeys = fieldAlreadyShowsLastKey ? nil : wordPredictionPresenter?.textAfterKeys(typing: suffix)
         textFromKeysAtLastKey = fromKeys
-        let decision = prepareTypoGate(
-            precedingText: fieldAlreadyShowsLastKey ? baseline.precedingText : fromKeys ?? baseline.precedingText + suffix,
-            textAfter: baseline.trailingText
-        )
+        let textNow = fieldAlreadyShowsLastKey ? baseline.precedingText : fromKeys ?? baseline.precedingText + suffix
+        let decision = prepareTypoGate(precedingText: textNow, textAfter: baseline.trailingText)
+        getReadyForTheSpace(after: textNow, textAfter: baseline.trailingText)
         guard let fromKeys, case .applyCorrection? = decision else { return }
         fixDecidedAtLastKey = fromKeys
         routeFixFromKeys(FixFromKeys(text: fromKeys, field: baseline.focusChangeSequence), after: event, in: baseline)

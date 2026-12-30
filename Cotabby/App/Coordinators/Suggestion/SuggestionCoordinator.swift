@@ -82,6 +82,12 @@ final class SuggestionCoordinator: ObservableObject {
     }
 
     var preparedTypoGate: PreparedTypoGate?
+    /// The same for the Space that may come next, done in the pause after a letter
+    /// (`getReadyForTheSpace`), and the pause being waited for.
+    var typoGateAfterTheSpace: PreparedTypoGate?
+    var pauseBeforeTheSpace: DispatchWorkItem?
+    /// Told of a fix worked out before its Space was typed, with the text as the fix will leave it.
+    var onFixForeseen: ((_ textAfterTheFix: String) -> Void)?
     /// The work prepared for the last typed key ends in a fix, the bar, or a suppression. Read by
     /// the word strip, which then leaves that key alone.
     var isSpellingPendingForLastKey = false

@@ -59,7 +59,7 @@ def main():
             for call in MODEL_CALLS:
                 found[call][path.name] += line.count(call)
             decides = ".decide(settings:" in line or ".decideHeldWord()" in line
-            if path.name.startswith("SuggestionCoordinator") and decides and "timedDecision {" not in line:
+            if path.name.startswith("SuggestionCoordinator") and decides and not re.search(r"timedDecision(\(ahead: true\))? \{", line):
                 problems.append(f"{path.name}:{number}: a spelling decision outside timedDecision")
     for call, allowed in MODEL_CALLS.items():
         here = {name: count for name, count in found[call].items() if count}

@@ -382,4 +382,16 @@ final class WordLanguageModelTests: XCTestCase {
 
         XCTAssertEqual(refined.piecesWorthRefining(prefix: "shin"), [])
     }
+
+    func test_bothSpellingsAddedUpTogether_areWhatOneWordAtATimeGives() {
+        // #given pairs near and far apart, equal, and with one or both impossible
+        let first: [Float] = [-1, -20, -3, -.infinity, -7, -.infinity, 0, -90]
+        let second: [Float] = [-1.5, -2, -3, -4, -.infinity, -.infinity, -40, -91]
+
+        // #then the sweep gives the same numbers, and no word becomes "not a number"
+        for (index, sum) in LanguageModelLexicon.logSums(first, second).enumerated() {
+            let one = LanguageModelLexicon.logSum(first[index], second[index])
+            if one == -.infinity { XCTAssertEqual(sum, one) } else { XCTAssertEqual(sum, one, accuracy: 0.0001) }
+        }
+    }
 }

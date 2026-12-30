@@ -45,11 +45,23 @@ final class StaticTextRunWalkThrottle {
     private var lastSequence: UInt64?
     private var lastWalkAt: Date?
     private var cachedRuns: [TextRun]?
+    private var lineSeen: (field: UInt64, line: WrappedTextCaret.SeenLine)?
 
     // A `@MainActor` class with stored properties takes the isolated-deinit back-deploy path on
     // dealloc, which over-releases and aborts app-hosted test runs; releasing value types needs
     // no main-actor hop. Same workaround as `EmojiUsageStore` and `SystemMetricsStore`.
     nonisolated deinit {}
+
+    /// The line with the caret, the last time it was one line in this field. A message starts as one
+    /// line, and once it wraps some apps tell only the frame of all its lines.
+    func seenLine(focusChangeSequence: UInt64) -> WrappedTextCaret.SeenLine? {
+        lineSeen.flatMap { $0.field == focusChangeSequence ? $0.line : nil }
+    }
+
+    func noteLine(_ run: TextRun, focusChangeSequence: UInt64) {
+        guard let line = WrappedTextCaret.SeenLine(text: run.text, frame: run.frame) else { return }
+        lineSeen = (focusChangeSequence, line)
+    }
 
     /// Drops the cached walk so the next caller pays a fresh one regardless of the window.
     ///

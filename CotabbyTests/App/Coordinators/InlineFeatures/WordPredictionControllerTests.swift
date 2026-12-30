@@ -2851,9 +2851,11 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.inserter.insertedChunks.first, "t ")
     }
 
-    func test_pickWhileTheHostNeverPublishedALetterTypedLongAgo_typesNothing_andTheStripIsTheOneForTheField() {
-        // #given the same, and a host that has not shown the `e` long after it was typed: the
-        // app did something else with that key, and the field is right
+    /// This used to type nothing: past 1.2 s the app was taken to have done something else with the
+    /// letter. Two recorded days showed the other case, a chat app that had stopped reporting, in every
+    /// Tab that ended that way. The writer has the text and the strip in front of them when they press it.
+    func test_pickWhileTheHostHasNotPublishedALetterTypedAWhileAgo_isTypedFromTheKeys() {
+        // #given the same, and a host that has still not shown the `e` more than a second later
         let harness = makeHarness(precedingText: "I want to g")
         harness.note("I want to g")
         _ = harness.controller.observe(Self.typed("e"))
@@ -2863,16 +2865,8 @@ final class WordPredictionControllerTests: XCTestCase {
         _ = harness.controller.observe(Self.key(48))
         flushMainQueue()
 
-        // #then nothing was typed, and the strip is the one for the text the field does hold:
-        // the writer pressed Tab and got no word, and is not left with no strip as well
-        XCTAssertTrue(harness.typedNothing)
-        XCTAssertFalse(harness.panel.isHidden)
-
-        // #when Tab is pressed again
-        _ = harness.controller.observe(Self.key(48))
-        flushMainQueue()
-
-        // #then a word is typed over the one letter the field holds
+        // #then the word on the strip is typed, once
+        XCTAssertEqual(harness.inserter.insertedChunks, ["t "])
     }
 
     func test_pickTypedFromTheKeys_isNotTypedAgainWhenTheWriterTypesOn() {
@@ -4192,6 +4186,8 @@ final class RecordingStripPanel: CandidateListPanelPresenting {
     private(set) var words: [String] = []
     /// How many times a strip was drawn: a redraw is a round trip to the window server.
     private(set) var timesShown = 0
+    /// Where the strip was last placed.
+    private(set) var caretRect: CGRect?
 
     func show(offer: CandidateOffer, selectedIndex: Int, acceptKeyLabel: String) {}
     func setSelectedIndex(_ index: Int) { selectedIndex = index }
@@ -4201,6 +4197,7 @@ final class RecordingStripPanel: CandidateListPanelPresenting {
         isHidden = false
         timesShown += 1
         self.words = words
+        self.caretRect = caretRect
         self.selectedIndex = selectedIndex
     }
     func showFlash(typo: String, correction: String, caretRect: CGRect) {}
@@ -4295,9 +4292,12 @@ final class StripFocus: SuggestionFocusProviding {
     }
 
     /// Another field unless `sameElement` says the field only got a new number (its frame changed).
-    func publish(precedingText: String, focusChangeSequence: UInt64, sameElement: Bool = false, caretRect: CGRect? = nil) {
+    func publish(
+        precedingText: String, focusChangeSequence: UInt64, sameElement: Bool = false, caretRect: CGRect? = nil,
+        inputFrameRect: CGRect? = nil, trailingText: String = ""
+    ) {
         snapshot = Self.make(
-            precedingText: precedingText, focusChangeSequence: focusChangeSequence, role: role, bundleIdentifier: bundleIdentifier,
+            precedingText: precedingText, trailingText: trailingText, focusChangeSequence: focusChangeSequence, role: role, bundleIdentifier: bundleIdentifier,
             elementIdentifier: sameElement ? "field-1" : "field-\(focusChangeSequence)"
         )
         if let caretRect, let context = snapshot.context {
@@ -4305,7 +4305,8 @@ final class StripFocus: SuggestionFocusProviding {
                 applicationName: "TestApp", bundleIdentifier: "com.test.app", capability: .supported,
                 context: CotabbyTestFixtures.focusedInputSnapshot(
                     bundleIdentifier: bundleIdentifier, elementIdentifier: context.elementIdentifier, role: role,
-                    caretRect: caretRect, precedingText: precedingText, focusChangeSequence: focusChangeSequence
+                    caretRect: caretRect, inputFrameRect: inputFrameRect, precedingText: precedingText,
+                    focusChangeSequence: focusChangeSequence
                 )
             )
         }

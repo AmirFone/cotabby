@@ -378,22 +378,59 @@ enum AXHelper {
     /// then has no backticks to tell code by. Web engines mark such text `AXCodeStyleGroup`.
     ///
     /// The caret is not an element, so the point just before it is hit-tested: there sits the
-    /// last letter typed. From there the climb stops at the field itself, where code would have
-    /// been met already, and after a few steps, since a code mark is never far above a letter.
+    /// last letter typed. A box that scrolled since the caret was read has something else there, and
+    /// the field's pieces of text are then searched for the word (`DrawnCodeAtCaret`).
     /// A hit in another application (a panel over the caret) says nothing about the field.
-    static func isDrawnAsCode(beforeCaret caretRect: CGRect, processIdentifier: pid_t) -> Bool {
+    static func isDrawnAsCode(beforeCaret caretRect: CGRect, word: String, processIdentifier: pid_t) -> Bool {
         let point = CGPoint(x: caretRect.minX - 2, y: caretRect.midY)
-        guard var current = element(atCocoaPoint: point) else { return false }
+        var hit = element(atCocoaPoint: point)
         var hitProcess: pid_t = 0
-        guard AXUIElementGetPid(current, &hitProcess) == .success, hitProcess == processIdentifier else { return false }
+        if let element = hit, AXUIElementGetPid(element, &hitProcess) != .success || hitProcess != processIdentifier { hit = nil }
+        return DrawnCodeAtCaret.isCode(
+            word: word,
+            hit: hit.flatMap(pieceOfText),
+            others: { focusedElement(forApplicationPID: processIdentifier).map { piecesOfText(in: $0, holding: word) } ?? [] },
+            caret: caretRect
+        )
+    }
+
+    /// What is drawn in `element`, and whether as code. From there the climb stops at the field itself,
+    /// where code would have been met already, and after a few steps, since a code mark is never far
+    /// above a letter.
+    private static func pieceOfText(_ element: AXUIElement) -> DrawnCodeAtCaret.Piece? {
+        let text = stringValue(for: kAXRoleAttribute as CFString, on: element) == kAXStaticTextRole as String
+            ? stringValue(for: kAXValueAttribute as CFString, on: element) ?? "" : ""
+        let frame = rectValue(for: "AXFrame" as CFString, on: element).map(cocoaRect(fromAccessibilityRect:)) ?? .zero
+        var current = element
         for _ in 0..<6 {
-            if stringValue(for: kAXSubroleAttribute as CFString, on: current) == codeStyleSubrole { return true }
+            if stringValue(for: kAXSubroleAttribute as CFString, on: current) == codeStyleSubrole {
+                return DrawnCodeAtCaret.Piece(text: text, frame: frame, isCode: true)
+            }
             let role = stringValue(for: kAXRoleAttribute as CFString, on: current) ?? ""
-            if isKnownEditableRole(role) || role == kAXWindowRole as String { return false }
-            guard let parent = parentElement(of: current) else { return false }
+            if isKnownEditableRole(role) || role == kAXWindowRole as String { break }
+            guard let parent = parentElement(of: current) else { break }
             current = parent
         }
-        return false
+        return DrawnCodeAtCaret.Piece(text: text, frame: frame, isCode: false)
+    }
+
+    /// The field's pieces of text that hold `word`, from its end, where the writer mostly is. Bounded: this
+    /// is asked between a key and its fix.
+    private static func piecesOfText(in field: AXUIElement, holding word: String) -> [DrawnCodeAtCaret.Piece] {
+        var pieces: [DrawnCodeAtCaret.Piece] = [], visited = 0
+        func walk(_ element: AXUIElement, depth: Int) {
+            guard depth <= 8, visited < 80, pieces.count < 4 else { return }
+            visited += 1
+            if stringValue(for: kAXRoleAttribute as CFString, on: element) == kAXStaticTextRole as String {
+                if stringValue(for: kAXValueAttribute as CFString, on: element)?.contains(word) == true, let piece = pieceOfText(element) {
+                    pieces.append(piece)
+                }
+                return
+            }
+            childElements(of: element).reversed().forEach { walk($0, depth: depth + 1) }
+        }
+        walk(field, depth: 0)
+        return pieces
     }
 
     private static let codeStyleSubrole = "AXCodeStyleGroup"
@@ -466,6 +503,30 @@ enum AXHelper {
         return MarkerSelectionSynthesizer.make(
             beforeCaret: beforeText, selected: selectedText, afterCaret: afterText)
     }
+
+    private static let markerRangeForElementAttribute = "AXTextMarkerRangeForUIElement" as CFString
+
+    /// The caret of a web field put where it is in the field's text (`CaretAmongBlocks`); nil where the app
+    /// told it right or cannot be asked.
+    ///
+    /// Asked only when the caret told is short of the end of the text, which it is in every such field, and
+    /// in no field where the writer types on at the end. It then takes three more requests, some 0.4 ms in
+    /// the chat app this is for.
+    static func caretAmongBlocks(
+        _ caret: Int, on element: AXUIElement, parameterizedAttributes: Set<String>
+    ) -> Int? {
+        guard parameterizedAttributes.contains(markerRangeForElementAttribute as String),
+              parameterizedAttributes.contains(stringForMarkerRangeAttribute as String),
+              let length = intValue(for: kAXNumberOfCharactersAttribute as CFString, on: element),
+              caret < length, length <= longestTextLookedThrough,
+              let whole = copyOpaqueParameterized(markerRangeForElementAttribute, parameter: element, on: element),
+              let counted = stringForMarkerRange(whole, on: element),
+              let shown = stringValue(for: kAXValueAttribute as CFString, on: element) else { return nil }
+        return CaretAmongBlocks.offset(caret, in: counted, shownAs: shown)
+    }
+
+    /// Longer than any message, short enough to be walked at every read.
+    private static let longestTextLookedThrough = 20_000
 
     /// Builds an `AXTextMarkerRange` spanning two markers via `AXTextMarkerRangeForUnorderedTextMarkers`.
     private static func markerRange(

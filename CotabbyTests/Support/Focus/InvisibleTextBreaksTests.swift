@@ -15,6 +15,18 @@ final class InvisibleTextBreaksTests: XCTestCase {
         XCTAssertEqual(read, "Thanks!\nAlso the report")
     }
 
+    func test_theFillerAnEditorPutsAtTheCaret_isNoLineBreak() {
+        // #given a word typed behind inline code: the editor Teams uses holds the place of the caret there
+        // with seven joiners in a row
+        let filler = String(repeating: "\u{2060}", count: 7)
+
+        // #when it is read
+        let read = InvisibleTextBreaks.readable("The function run_all\(filler) shoud", joinersEndLines: true)
+
+        // #then the word is in the middle of the line, as it is on screen
+        XCTAssertEqual(read, "The function run_all" + String(repeating: " ", count: 7) + " shoud")
+    }
+
     func test_everyInvisibleBreak_keepsTheTextTheSameLength() {
         // #given each kind of invisible break, with a caret position after it
         let field = "a\u{2060}\u{2060}b\u{FEFF}c\u{200B}d"

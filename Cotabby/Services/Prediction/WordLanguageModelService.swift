@@ -34,14 +34,23 @@ final class WordLanguageModelService {
     /// True from the model's first answer until it fails to give one. Before that (still loading,
     /// or no model at all) nobody should wait for it.
     private var isAnswering = false
-    /// The answer worked out ahead for the text as it will be once the current word is finished
-    /// (`lookAheadKey`), and the text it was last asked for, so each is asked once.
-    private var ahead: LanguageModelScores?
-    private var aheadAsked: LanguageModelContext.Key?
-    /// The answer `latest` took the place of. Backspace over the space that finished a word
-    /// puts the caret back on that word, and its answer was worked out a moment ago: without
-    /// this it was asked for again, and the strip was held back for an answer already known.
-    private var earlier: LanguageModelScores?
+    /// The last few answers that are not `latest`, newest last: those worked out ahead for the texts
+    /// the current word may end in (`textsAhead`), and those `latest` took the place of. Backspace
+    /// over the space that finished a word puts the caret back on that word, and its answer was worked
+    /// out a moment ago.
+    private var known: [LanguageModelScores] = []
+    private static let answersKept = 8
+    /// The texts asked for ahead and not answered yet, so each is asked once.
+    private var aheadAsked: Set<LanguageModelContext.Key> = []
+    /// What to get ready while the writer types the next letter, put together by `scores` and by
+    /// `prepare(forTextBefore:shown:)` and sent as one job.
+    private var preparation = Preparation()
+
+    private struct Preparation {
+        var refinement: (request: RefinementRequest, scores: LanguageModelScores)?
+        var ahead: [LanguageModelContext.Key] = []
+        var isToBeSent = false
+    }
     /// The text whose answer the strip is waiting for; an answer worked out ahead for it is used
     /// the moment it lands.
     private var awaited: LanguageModelContext.Key?
@@ -63,6 +72,14 @@ final class WordLanguageModelService {
     private let recentWriting: RecentWriting?
     /// The writer's word list, named to the model before everything it reads (`MyWords`).
     private let myWords: MyWords?
+
+    /// What a word becomes when its space is typed, where that is known without asking the spelling
+    /// engine: a fix from the table of certain ones, one this writer always makes, or the capital that
+    /// starts a sentence. Nil for a word that stays as typed. Set by `CotabbyAppEnvironment`.
+    ///
+    /// Half the words whose next strip was late in two recorded days had just been fixed: the answer had
+    /// been worked out for the word as typed.
+    var wordAfterItsSpace: ((_ typed: String, _ textBefore: String) -> String?)?
 
     /// - Parameters:
     ///   - wordListURLs: see `WordLanguageModelCore.init`. Empty means no model.
@@ -166,6 +183,38 @@ final class WordLanguageModelService {
         request(LanguageModelContext.Key(text: myWords?.modelLine ?? "", isSpaced: false))
     }
 
+    /// The writer is back (a click, another field, another app) and may be about to type. A model that has
+    /// rested is run once for nothing, so its first real answer does not pay for the rest: 50 to 150 ms
+    /// after a minute or two, and up to a second once its memory was let go (`GPUMemoryRest`).
+    func wake() {
+        guard isAnswering, ModelWork.now() &- lastAskedAt >= Self.restWorthWakingFrom else { return }
+        lastAskedAt = ModelWork.now()
+        worker.request(.wake) { _ in .warmUp }
+    }
+
+    private static let restWorthWakingFrom: UInt64 = 20_000_000_000
+    private var lastAskedAt: UInt64 = 0
+
+    /// The caret has come to rest in `fieldText` and nothing has been typed there yet. Its answer is worked
+    /// out now: the first word in another field or message has the most to read, up to 200 ms of it, and
+    /// used to start with the first letter.
+    func getReady(forTextBefore fieldText: String) {
+        guard isAnswering, let key = modelContext(forTextBefore: fieldText)?.key, latest?.key != key else { return }
+        readiedFor = key
+        request(key)
+    }
+
+    private var readiedFor: LanguageModelContext.Key?
+
+    /// The word being typed is a slip and will be fixed at its Space: the answer for the text with the fix
+    /// is worked out ahead like one for a word on the strip.
+    func getReady(forTextAfterFix text: String) {
+        guard latest != nil, let key = modelContext(forTextBefore: text)?.key else { return }
+        preparation.ahead.append(key)
+        preparation.isToBeSent = true
+        sendPreparation()
+    }
+
     /// The model's answer for the text before the caret, when it is the one already worked out.
     /// Otherwise nil, and the answer is requested: `onReady` fires when it is there. With letters
     /// typed, the exact numbers for the words those letters single out are requested too, once.
@@ -174,39 +223,103 @@ final class WordLanguageModelService {
         guard let context = modelContext(forTextBefore: fieldText) else { return nil }
         guard let latest, latest.key == context.key else {
             awaited = context.key
-            // The model still reads the text itself (its memory has to move on to this word for
-            // the refinements), but the strip does not wait for that when the look-ahead got here
-            // first.
+            // The model still has to move its memory on to this text for the refinements, but the strip
+            // does not wait for that when the answer got here first.
             request(context.key)
-            guard let known = [ahead, earlier].compactMap({ $0 }).first(where: { $0.key == context.key }) else { return nil }
-            replaceLatest(with: known)
+            guard let answer = known.last(where: { $0.key == context.key }) else { return nil }
+            replaceLatest(with: answer)
             CotabbyLogger.suggestion.debug("Word language model: ready ahead in 0 ms")
-            return known
+            return answer
         }
         let prefix = context.prefix.lowercased()
         let refinement = RefinementRequest(key: context.key, prefix: prefix)
         if refinement != refinementAsked, refinement != refinementDeclined, !latest.piecesWorthRefining(prefix: prefix).isEmpty {
             refinementAsked = refinement
-            worker.request(.refinement(latest, prefix: prefix)) { [weak self] in
-                self?.acceptRefinement($0, for: refinement) ?? .late
-            }
+            preparation.refinement = (refinement, latest)
         }
-        if let next = Self.lookAheadKey(textBefore: text, context: context, scores: latest, preface: myWords?.modelLine ?? ""),
-           next != aheadAsked {
-            aheadAsked = next
-            worker.request(.lookAhead(next)) { [weak self] in self?.acceptAhead($0) ?? .late }
+        preparation.ahead = Self.lookAheadKey(textBefore: text, context: context, scores: latest, preface: myWords?.modelLine ?? "")
+            .map { [$0] } ?? []
+        // Whoever draws the strip says in a moment what is on it (`prepare`), which makes for better
+        // guesses. Sent without that when nobody does.
+        if !preparation.isToBeSent {
+            preparation.isToBeSent = true
+            DispatchQueue.main.async { [weak self] in self?.sendPreparation() }
         }
         return latest
     }
 
-    /// The text the look-ahead answer in hand is for, if any. Tests wait on this instead of a fixed
+    /// The strip for `fieldText` shows `words`. Gets the answers ready for the texts the writer may be
+    /// about to reach: the word as typed (or as its space will leave it), and the first word of the
+    /// strip, which is what Tab types.
+    ///
+    /// The guess used to be the model's own best word, which the strip often puts second (the writer's
+    /// habits and their slips count there and not here). Over two recorded days these two would have
+    /// had the next strip ready for 81 words in 100, where the one guess had it for 62.
+    func prepare(forTextBefore fieldText: String, shown words: [String]) {
+        guard preparation.isToBeSent else { return }
+        let text = textRead(forTextBefore: fieldText)
+        if let latest, let context = modelContext(forTextBefore: fieldText), context.key == latest.key, !context.prefix.isEmpty {
+            preparation.ahead = Self.textsAhead(
+                textBefore: text, typed: context.prefix, shown: words, scores: latest, preface: myWords?.modelLine ?? "",
+                wordAfterItsSpace: wordAfterItsSpace
+            )
+        }
+        sendPreparation()
+    }
+
+    /// The texts to read ahead for `typed` at the end of `text`, likeliest first.
+    static func textsAhead(
+        textBefore text: String, typed: String, shown words: [String], scores: LanguageModelScores, preface: String = "",
+        wordAfterItsSpace: ((_ typed: String, _ textBefore: String) -> String?)? = nil
+    ) -> [LanguageModelContext.Key] {
+        let before = Self.text(text, withoutLast: typed)
+        var endings: [String] = []
+        if let becomes = wordAfterItsSpace?(typed, before) {
+            endings.append(becomes)
+        } else if scores.lexicon.index(of: typed.lowercased()) != nil {
+            endings.append(typed)
+        }
+        if let first = words.first { endings.append(first) }
+        var keys: [LanguageModelContext.Key] = []
+        for ending in endings {
+            guard let key = LanguageModelContext.make(textBefore: before + ending + " ", preface: preface)?.key else { continue }
+            if !keys.contains(key) { keys.append(key) }
+        }
+        return keys
+    }
+
+    private func sendPreparation() {
+        guard preparation.isToBeSent else { return }
+        let refinement = preparation.refinement
+        let keys = preparation.ahead.filter { key in !aheadAsked.contains(key) && !known.contains { $0.key == key } }
+        preparation = Preparation()
+        guard refinement != nil || !keys.isEmpty else { return }
+        aheadAsked.formUnion(keys)
+        lastAskedAt = ModelWork.now()
+        worker.request(.preparation(refining: refinement.map { ($0.scores, $0.request.prefix) }, ahead: keys)) { [weak self] result in
+            guard let self else { return .late }
+            self.aheadAsked.subtract(keys)
+            let refined = refinement.map { self.acceptRefinement(result.refined, for: $0.request) }
+            let ahead = result.ahead.map { self.acceptAhead($0) }
+            return ahead.contains(.drawn) ? .drawn : refined ?? ahead.first ?? .none
+        }
+    }
+
+    /// The text the last look-ahead answer in hand is for, if any. Tests wait on this instead of a fixed
     /// time, which a busy machine would not keep to.
-    var lookAheadText: String? { ahead?.key.text }
+    var lookAheadText: String? { lastAhead?.text }
+    private var lastAhead: LanguageModelContext.Key?
+
+    /// Whether the answer for `text` is in hand.
+    func isReady(forTextBefore fieldText: String) -> Bool {
+        guard let key = modelContext(forTextBefore: fieldText)?.key else { return false }
+        return latest?.key == key || known.contains { $0.key == key }
+    }
 
     /// The text the model will be asked about next if the writer finishes the current word the
     /// likely way: the letters typed when they already spell a word (every word typed out in full
-    /// passes through this just before its space), otherwise the first word of the strip, which
-    /// is what a pick types. Nil before any letter, or when neither gives a word.
+    /// passes through this just before its space), otherwise the model's best word that begins with
+    /// them. Nil before any letter, or when neither gives a word.
     nonisolated static func lookAheadKey(
         textBefore text: String, context: LanguageModelContext, scores: LanguageModelScores, preface: String = ""
     ) -> LanguageModelContext.Key? {
@@ -222,14 +335,16 @@ final class WordLanguageModelService {
         } else {
             return nil
         }
-        // Appended to a copy: `dropLast(_:) + finished` counts every character of the field first,
-        // and this runs on the main thread for every key.
-        var next = text
+        return LanguageModelContext.make(textBefore: Self.text(text, withoutLast: typed) + finished + " ", preface: preface)?.key
+    }
+
+    /// Cut from a copy: `dropLast(_:)` and an addition count every character of the field first, and
+    /// this runs on the main thread for every key.
+    private nonisolated static func text(_ text: String, withoutLast typed: String) -> String {
+        var cut = text
         // As `dropLast` did, a cut longer than the text leaves nothing rather than trapping.
-        next.removeSubrange((next.index(next.endIndex, offsetBy: -typed.count, limitedBy: next.startIndex) ?? next.startIndex)...)
-        next += finished
-        next += " "
-        return LanguageModelContext.make(textBefore: next, preface: preface)?.key
+        cut.removeSubrange((cut.index(cut.endIndex, offsetBy: -typed.count, limitedBy: cut.startIndex) ?? cut.startIndex)...)
+        return cut
     }
 
     /// True when the answer for this text's word has been asked for and is on its way: the strip
@@ -250,10 +365,12 @@ final class WordLanguageModelService {
     private var answerOnItsWay: LanguageModelContext.Key?
 
     private func request(_ key: LanguageModelContext.Key) {
-        // The worker drops an exact pass that is still waiting when a new text is asked about, so
-        // that pass will never report back.
+        // The worker drops work for the word before that is still waiting when a new text is asked about,
+        // so it will never report back.
         refinementAsked = nil
         refinementDeclined = nil
+        preparation.refinement = nil
+        preparation.ahead = []
         // The strip asks again for the same text while the answer is being worked out (when its
         // wait for the model runs out, and on every redraw). Each of those used to queue the
         // same pass once more behind the one running, and the writer's next key then waited
@@ -261,15 +378,22 @@ final class WordLanguageModelService {
         // order arriving inside the strip's wait and the words swapping after they are drawn.
         guard key != answerOnItsWay else { return }
         answerOnItsWay = key
-        // The worker also drops a look-ahead that is still waiting. One that never reported
-        // back must be askable again, or the text it was for is never read ahead.
-        if aheadAsked != ahead?.key { aheadAsked = nil }
-        worker.request(.answer(key)) { [weak self] in self?.accept($0) ?? .late }
+        lastAskedAt = ModelWork.now()
+        // One that never reported back must be askable again, or its text is never read ahead.
+        aheadAsked = []
+        worker.request(.answer(key)) { [weak self] in self?.accept($0.answer) ?? .late }
     }
 
     private func replaceLatest(with next: LanguageModelScores) {
-        if let latest, latest.key != next.key { earlier = latest }
+        if let latest, latest.key != next.key { keep(latest) }
+        known.removeAll { $0.key == next.key }
         latest = next
+    }
+
+    private func keep(_ scores: LanguageModelScores) {
+        known.removeAll { $0.key == scores.key }
+        known.append(scores)
+        if known.count > Self.answersKept { known.removeFirst(known.count - Self.answersKept) }
     }
 
     /// What became of an answer, for the inference profile (`InferencePassLine.fate`). It says how
@@ -278,11 +402,14 @@ final class WordLanguageModelService {
         case drawn, known, kept, late, warmUp, none
     }
 
-    private func acceptAhead(_ scores: LanguageModelScores?) -> Fate {
-        guard let scores else { return .none }
-        ahead = scores
+    private func acceptAhead(_ scores: LanguageModelScores) -> Fate {
+        lastAhead = scores.key
+        guard latest?.key != scores.key else { return .kept }
         // The writer got there before the look-ahead finished: the strip is waiting for this.
-        guard awaited == scores.key, latest?.key != scores.key else { return .kept }
+        guard awaited == scores.key else {
+            keep(scores)
+            return .kept
+        }
         replaceLatest(with: scores)
         onReady?()
         return .drawn
@@ -318,48 +445,54 @@ final class WordLanguageModelService {
         // before. Nobody is waiting for it, and telling the strip made it draw the strip it was
         // holding back in the table's order, then re-order it when the answer it was waiting for
         // landed a moment later: the first word changing with no key.
-        guard scores.key == awaited else { return awaited == nil ? .warmUp : .late }
+        guard scores.key == awaited else { return awaited == nil || scores.key == readiedFor ? .warmUp : .late }
         onReady?()
         return .drawn
     }
 
     enum Job {
         case answer(LanguageModelContext.Key)
-        case refinement(LanguageModelScores, prefix: String)
-        case lookAhead(LanguageModelContext.Key)
+        case preparation(refining: (scores: LanguageModelScores, prefix: String)?, ahead: [LanguageModelContext.Key])
+        case wake
     }
 
-    /// How an answer gets back to the main thread, which says what it did with it.
-    typealias Delivery = @MainActor (LanguageModelScores?) -> Fate
+    /// What a job brought: `answer` for the text asked about, the other two for a preparation.
+    struct JobResult {
+        var answer: LanguageModelScores?
+        var refined: LanguageModelScores?
+        var ahead: [LanguageModelScores] = []
+        /// How often the model ran for it: none when the answer was in hand.
+        var passes = 0
+    }
+
+    /// How a result gets back to the main thread, which says what it did with it.
+    typealias Delivery = @MainActor (JobResult) -> Fate
 
     /// A request waiting for its turn: what it needs, who gets the answer, and when it was made.
-    private struct Wanted<Need> {
-        let need: Need
+    private struct Wanted {
+        let job: Job
         let deliver: Delivery
         let at = ModelWork.now()
     }
 
-    /// The queue side. It keeps at most one answer, one refinement and one look-ahead waiting.
+    /// The queue side. It keeps at most one answer and one preparation waiting.
     ///
     /// Only the newest answer request is worth working on: by the time an older one could finish,
     /// the writer has typed on and nobody will read it. Nothing takes an answer's place (it is
-    /// what the strip is waiting for), and a new answer request drops a waiting refinement and
-    /// look-ahead, which belonged to the word before.
+    /// what the strip is waiting for), and a new answer request drops a waiting preparation, which
+    /// belonged to the word before.
     ///
-    /// The look-ahead runs before the refinement. It used to run last, as "a guess about the word
-    /// after this one". But it is what puts the next word's strip up the moment the space is
-    /// pressed, and when it has not finished by then the strip waits a whole pass or shows the
-    /// table's order first. The refinement sharpens an order that is not redrawn before the next
-    /// key anyway. On a Mac where a pass takes 35 ms there is not always time for both between
-    /// two keys, and then the look-ahead is the one to have.
+    /// The exact pass for the letters typed and the look-ahead to the next word used to be two jobs, one
+    /// behind the other. On a Mac where a pass takes 28 ms the second waited out the first at half the
+    /// letters. They go through the model together now, for little more than the time of one.
     private final class Worker: @unchecked Sendable {
         private let modelURL: URL?
         private let wordListURLs: [URL]
         private let queue = DispatchQueue(label: "com.cotabby.word-language-model", qos: .userInitiated)
         private let lock = NSLock()
-        private var wantedAnswer: Wanted<LanguageModelContext.Key>?
-        private var wantedRefinement: Wanted<Job>?
-        private var wantedLookAhead: Wanted<LanguageModelContext.Key>?
+        private var wantedAnswer: Wanted?
+        private var wantedPreparation: Wanted?
+        private var wantedWake: Wanted?
         /// Requests a newer one took the place of, by kind, since the last run; for the profile.
         private var dropped: [String: Int] = [:]
         private let profiler: InferenceProfiler?
@@ -387,18 +520,17 @@ final class WordLanguageModelService {
 
         func request(_ job: Job, deliver: @escaping Delivery) {
             lock.lock()
+            let wanted = Wanted(job: job, deliver: deliver)
             switch job {
-            case .answer(let key):
-                noteDropped(answer: wantedAnswer != nil, refinement: wantedRefinement != nil, lookAhead: wantedLookAhead != nil)
-                wantedAnswer = Wanted(need: key, deliver: deliver)
-                wantedRefinement = nil
-                wantedLookAhead = nil
-            case .refinement:
-                noteDropped(refinement: wantedRefinement != nil)
-                wantedRefinement = Wanted(need: job, deliver: deliver)
-            case .lookAhead(let key):
-                noteDropped(lookAhead: wantedLookAhead != nil)
-                wantedLookAhead = Wanted(need: key, deliver: deliver)
+            case .answer:
+                if wantedAnswer != nil { dropped["answer", default: 0] += 1 }
+                if wantedPreparation != nil { dropped["preparation", default: 0] += 1 }
+                (wantedAnswer, wantedPreparation) = (wanted, nil)
+            case .preparation:
+                if wantedPreparation != nil { dropped["preparation", default: 0] += 1 }
+                wantedPreparation = wanted
+            case .wake:
+                wantedWake = wanted
             }
             let shouldStart = !isRunning
             if shouldStart { isRunning = true }
@@ -406,76 +538,80 @@ final class WordLanguageModelService {
             if shouldStart { queue.async { self.drain() } }
         }
 
-        /// With `lock` held.
-        private func noteDropped(answer: Bool = false, refinement: Bool = false, lookAhead: Bool = false) {
-            if answer { dropped["answer", default: 0] += 1 }
-            if refinement { dropped["refinement", default: 0] += 1 }
-            if lookAhead { dropped["lookAhead", default: 0] += 1 }
-        }
-
-        /// Runs `work` on the model and records it. The load, when this is the run that needs it, has
-        /// happened by then and has a record of its own.
-        private func profiled(
-            _ kind: String, askedAt: UInt64, dropped: [String: Int], _ work: (WordLanguageModelCore) -> LanguageModelScores?
-        ) -> (scores: LanguageModelScores?, run: InferenceRun?) {
-            guard let core = loadedCore() else { return (nil, nil) }
-            let run = profiler?.begin(.strip, kind, model: modelURL?.lastPathComponent ?? "", requestedAt: askedAt)
-            let scores = work(core)
-            let done = core.takeWork()
-            // Asked for something it could not give without running the model (a look-ahead that does
-            // not continue the text, letters that single out no piece).
-            run?.finish(scores == nil ? "nothing" : "ok", work: done, dropped: dropped)
-            return (scores, run)
+        /// With `lock` held. The next request to work on; the queue stops running when there is none.
+        private func nextWanted() -> Wanted? {
+            for place in [\Worker.wantedAnswer, \Worker.wantedPreparation, \Worker.wantedWake] {
+                guard let wanted = self[keyPath: place] else { continue }
+                self[keyPath: place] = nil
+                return wanted
+            }
+            return nil
         }
 
         private func drain() {
             while true {
                 lock.lock()
-                let answer = wantedAnswer
-                let lookAhead = answer == nil ? wantedLookAhead : nil
-                let refinement = answer == nil && lookAhead == nil ? wantedRefinement : nil
-                if answer != nil {
-                    wantedAnswer = nil
-                } else if lookAhead != nil {
-                    wantedLookAhead = nil
-                } else {
-                    wantedRefinement = nil
-                }
-                if answer == nil, refinement == nil, lookAhead == nil { isRunning = false }
+                let next = nextWanted()
+                if next == nil { isRunning = false }
                 let dropped = self.dropped
                 self.dropped = [:]
                 lock.unlock()
+                guard let next else { return }
 
                 let started = DispatchTime.now().uptimeNanoseconds
-                let (scores, run): (LanguageModelScores?, InferenceRun?)
-                let kind: String
-                let deliver: Delivery
-                if let answer {
-                    (scores, run) = profiled("answer", askedAt: answer.at, dropped: dropped) { $0.scores(for: answer.need) }
-                    (kind, deliver) = ("answer", answer.deliver)
-                } else if let refinement, case .refinement(let earlier, let prefix) = refinement.need {
-                    (scores, run) = profiled("refinement", askedAt: refinement.at, dropped: dropped) {
-                        $0.refine(earlier, forPrefix: prefix)
-                    }
-                    (kind, deliver) = (scores == nil ? "nothing to refine" : "refinement", refinement.deliver)
-                } else if let lookAhead {
-                    (scores, run) = profiled("lookAhead", askedAt: lookAhead.at, dropped: dropped) { $0.lookAhead(to: lookAhead.need) }
-                    (kind, deliver) = (scores == nil ? "no look-ahead" : "look-ahead", lookAhead.deliver)
-                } else {
-                    return
-                }
+                let (result, run) = work(on: next, dropped: dropped)
                 let milliseconds = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
-                CotabbyLogger.suggestion.debug("Word language model: \(kind) in \(String(format: "%.1f", milliseconds)) ms")
+                let took = String(format: "%.1f", milliseconds)
+                CotabbyLogger.suggestion.debug("Word language model: \(Self.name(of: next.job)) in \(took) ms")
                 DispatchQueue.main.async { [weak self] in
-                    self?.onPassTimed?(Int(milliseconds))
+                    // Only when the model ran: an answer that was in hand took no pass, and counted as one
+                    // it made the strip's wait for the next too short.
+                    if result.passes > 0 { self?.onPassTimed?(Int(milliseconds)) }
                     // The hand-over is timed before the answer is used: drawing the strip is not waiting.
                     run?.answerArrived()
                     // On a line of its own: inside `run?.close(…)` it would not be delivered at all
                     // when nothing is being profiled.
-                    let fate = deliver(scores)
+                    let fate = next.deliver(result)
                     run?.close(fate: fate.rawValue)
                 }
             }
+        }
+
+        private static func name(of job: Job) -> String {
+            switch job {
+            case .answer: return "answer"
+            case let .preparation(refining, ahead):
+                return ahead.isEmpty ? "refinement" : refining == nil ? "lookAhead" : "refineAndLookAhead"
+            case .wake: return "wake"
+            }
+        }
+
+        /// Runs the model for `wanted` and records it. The load, when this is the run that needs it, has
+        /// happened by then and has a record of its own.
+        private func work(on wanted: Wanted, dropped: [String: Int]) -> (result: JobResult, run: InferenceRun?) {
+            // A Mac whose model is not loaded has nothing to wake.
+            if case .wake = wanted.job, core == nil { return (JobResult(), nil) }
+            guard let core = loadedCore() else { return (JobResult(), nil) }
+            let run = profiler?.begin(
+                .strip, Self.name(of: wanted.job), model: modelURL?.lastPathComponent ?? "", requestedAt: wanted.at
+            )
+            var result = JobResult()
+            switch wanted.job {
+            case .answer(let key):
+                result.answer = core.scores(for: key)
+            case let .preparation(refining, ahead):
+                let prepared = core.prepare(refining: refining, ahead: ahead)
+                (result.refined, result.ahead) = (prepared.refined, prepared.ahead)
+            case .wake:
+                core.wake()
+            }
+            let done = core.takeWork()
+            // `nothing`: asked for something it could not give without running the model (a text that does not
+            // go on from the one in memory). `known`: it had the answer, and only its memory moved on.
+            let outcome = done.decodes > 0 ? "ok" : result.answer == nil ? "nothing" : "known"
+            run?.finish(outcome, work: done, dropped: dropped)
+            result.passes = done.decodes
+            return (result, run)
         }
 
         private func loadedCore() -> WordLanguageModelCore? {

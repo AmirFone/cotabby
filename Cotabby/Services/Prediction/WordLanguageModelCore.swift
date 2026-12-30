@@ -31,7 +31,17 @@ nonisolated final class WordLanguageModelCore {
     /// The last few answers built, newest last. A text looked ahead to (or left by Backspace) is
     /// read again to move the memory on to it, and its answer need not be built again.
     private var recentAnswers: [LanguageModelScores] = []
-    private static let answersRemembered = 3
+    private static let answersRemembered = 8
+    /// Texts read ahead that the model still holds beside the one in its memory, oldest first
+    /// (`LlamaTokenModel.Branch.kept`). When the writer gets to one, the memory goes on to it with no
+    /// pass at all. They hang on the text in memory and are let go before it changes.
+    private var ahead: [Ahead] = []
+
+    private struct Ahead {
+        let key: LanguageModelContext.Key
+        let pieces: [Int32]
+        let place: Int
+    }
     /// Whether the model reads several next pieces in one pass, each on a branch of the text
     /// (`LlamaTokenModel.scoresAfterEach`). Asked once at load, like `canRollBack`.
     let canBranch: Bool
@@ -102,6 +112,8 @@ nonisolated final class WordLanguageModelCore {
         if pieces.count > limit {
             pieces = [pieces[0]] + pieces.suffix(limit - 1)
         }
+        if let known = moveMemory(to: pieces, for: key) { return known }
+        letGoOfTextsAhead()
         var shared = 0
         while shared < min(memory.count, pieces.count), memory[shared] == pieces[shared] { shared += 1 }
         // The last piece is always run again: its prediction is the answer, and llama.cpp only
@@ -120,6 +132,47 @@ nonisolated final class WordLanguageModelCore {
         memory = pieces
         memoryKey = key
         return result
+    }
+
+    /// Runs the model once for nothing, so the GPU has its weights at hand and its clock up when the
+    /// next answer is asked for. What it has read stays.
+    func wake() {
+        if memory.isEmpty {
+            _ = model.appendForNextPieceScores([model.startToken]) { _, _ in }
+            model.reset()
+        } else if canBranch {
+            _ = model.scoresAfterEach(of: [model.startToken]) { _, _, _ in }
+        }
+    }
+
+    /// The answer for `key` when it has been worked out and the model's memory can be put on its text
+    /// without reading anything: a text read ahead, or one the writer has deleted back to.
+    ///
+    /// Two recorded days had 3,600 passes that did nothing but this. Their answer was on the strip
+    /// already, and the next letter's work waited 29 ms behind each of them.
+    private func moveMemory(to pieces: [Int32], for key: LanguageModelContext.Key) -> LanguageModelScores? {
+        guard canRollBack, let known = recentAnswers.last(where: { $0.key == key }) else { return nil }
+        if let next = ahead.first(where: { $0.key == key }), memory + next.pieces == pieces {
+            model.goOn(toKept: next.place, adding: next.pieces.count)
+            letGoOfTextsAhead()
+        } else if !pieces.isEmpty, pieces.count <= memory.count, memory.starts(with: pieces) {
+            letGoOfTextsAhead()
+            guard model.rollBack(last: memory.count - pieces.count) else {
+                forgetEverything()
+                return nil
+            }
+        } else {
+            return nil
+        }
+        (model.work.text, model.work.reused) = (pieces.count, pieces.count)
+        memory = pieces
+        memoryKey = key
+        return known
+    }
+
+    private func letGoOfTextsAhead() {
+        ahead.forEach { model.dropKept($0.place) }
+        ahead = []
     }
 
     /// One pass's scores turned into an answer: every dictionary word, and the writer's own words
@@ -159,12 +212,12 @@ nonisolated final class WordLanguageModelCore {
         let listed = MyWords.listedWords(inTextRead: key.text)
         return TextVocabulary.read(key.text, isKnown: { lexicon.index(of: $0) != nil }, listed: listed).map { word in
             guard word.isNew else { return .init(display: word.display, lowercased: word.lowercased) }
-            let pieces = model.tokens(for: lead + word.display, parsingSpecial: false)
+            let pieces = self.pieces(ofWord: lead + word.display)
             let written = estimate(pieces)
             var logProbability = written.word
             let capitalized = LanguageModelLexicon.capitalized(word.display)
             if capitalized != word.display {
-                let other = estimate(model.tokens(for: lead + capitalized, parsingSpecial: false)).word
+                let other = estimate(self.pieces(ofWord: lead + capitalized)).word
                 let high = max(logProbability, other)
                 if high > -.infinity { logProbability = high + log1p(exp(min(logProbability, other) - high)) }
             }
@@ -175,96 +228,176 @@ nonisolated final class WordLanguageModelCore {
         }
     }
 
+    /// The writer's own words are cut into pieces for every answer, and they are the same few words all day.
+    private func pieces(ofWord word: String) -> [Int32] {
+        if let known = piecesOfWords[word] { return known }
+        let pieces = model.tokens(for: word, parsingSpecial: false)
+        if piecesOfWords.count >= Self.wordsRemembered { piecesOfWords.removeAll(keepingCapacity: true) }
+        piecesOfWords[word] = pieces
+        return pieces
+    }
+
+    private var piecesOfWords: [String: [Int32]] = [:]
+    private static let wordsRemembered = 1_000
+
     /// log of what the pieces after the first are taken to be worth before an exact pass.
     private static let unreadPiecesLogProbability = Float(log(0.5))
 
+    /// What can be got ready between two keys: exact numbers for the words that matter now that some
+    /// letters have been typed, and the answers for texts the writer may be about to reach.
+    struct Preparation {
+        var refined: LanguageModelScores?
+        var ahead: [LanguageModelScores] = []
+    }
+
     /// The answer for a text the writer has not reached yet: the current text plus the word they
     /// are about to finish. Worked out while they type that word's last letters, so the next
-    /// word's list is there the moment the space is pressed instead of one pass later.
-    ///
-    /// The model's memory is left exactly as it was (the extra pieces are read and taken out
-    /// again), because the refinements for the word still being typed need it where it is. Nil
+    /// word's list is there the moment the space is pressed instead of one pass later. Nil
     /// when `key` does not continue the text in memory, or the model cannot take pieces back out.
     func lookAhead(to key: LanguageModelContext.Key) -> LanguageModelScores? {
-        guard canRollBack, memoryKey != nil, memoryKey != key else { return nil }
-        let pieces = [model.startToken] + model.tokens(for: key.text, parsingSpecial: false)
-        guard pieces.count > memory.count, pieces.count < Int(LlamaTokenModel.contextSize) - 8,
-              pieces.starts(with: memory) else { return nil }
-        let added = Array(pieces[memory.count...])
-        (model.work.text, model.work.reused) = (pieces.count, memory.count)
-        let result = model.appendForNextPieceScores(added) { scores, normalizer in
-            answer(for: key, scores: scores, normalizer: normalizer)
-        }
-        guard let result else {
-            forgetEverything()
-            return nil
-        }
-        guard model.rollBack(last: added.count) else {
-            canRollBack = false
-            memory = []
-            memoryKey = nil
-            return nil
-        }
-        return result
+        prepare(refining: nil, ahead: [key]).ahead.first
     }
 
     /// `scores` with the model's exact numbers for the words that matter now that `prefix` has
     /// been typed (see `LanguageModelLexicon`), or nil when there is nothing to gain or the model
     /// has moved on to another text.
-    ///
-    /// All the pieces are read in one pass (`LlamaTokenModel.scoresAfterEach`), which costs about
-    /// what one of them used to. A model that cannot branch reads them one at a time instead: each
-    /// is added to the text, read, and taken out of the memory again.
     func refine(_ scores: LanguageModelScores, forPrefix prefix: String, among candidates: Int = 8) -> LanguageModelScores? {
-        guard canBranch || canRollBack, memoryKey == scores.key else { return nil }
-        let pieces = scores.piecesWorthRefining(prefix: prefix, among: candidates, limit: canBranch ? LlamaTokenModel.branchCapacity : 3)
-        guard !pieces.isEmpty else { return nil }
-        var probabilities = scores.probabilities
-        var refined = scores.refinedPieces
-        var textWords = scores.textWords
-        func take(_ piece: Int32, _ continuation: UnsafeBufferPointer<Float>, _ normalizer: Float) {
-            let logEnd = logEndProbability(continuation, normalizer: normalizer)
-            // The writer's own words starting with this piece get the model's number too.
-            for index in textWords.indices where textWords[index].pieces.first == piece && textWords[index].logProbability != nil {
-                let word = textWords[index]
-                if word.pieces.count == 1 {
-                    textWords[index].logProbability = word.firstPieceLogProbability + logEnd
-                } else if Int(word.pieces[1]) < continuation.count {
-                    textWords[index].logProbability = word.firstPieceLogProbability
-                        + continuation[Int(word.pieces[1])] - normalizer
-                        + (word.pieces.count > 2 ? Self.unreadPiecesLogProbability : 0)
-                }
-            }
-            lexicon.refine(
-                &probabilities, piece: piece, isSpaced: scores.key.isSpaced,
-                after: .init(scores: continuation, normalizer: normalizer, logEnd: logEnd)
+        prepare(refining: (scores, prefix), ahead: [], among: candidates).refined
+    }
+
+    /// Both of the above in one pass, which costs little more than either (`LlamaTokenModel.scoresAfterEach`).
+    /// The model's memory is left on the text it is on. A model that cannot branch reads the pieces
+    /// one at a time instead: each is added to the text, read, and taken out of the memory again.
+    func prepare(
+        refining wanted: (scores: LanguageModelScores, prefix: String)?, ahead keys: [LanguageModelContext.Key], among candidates: Int = 8
+    ) -> Preparation {
+        var refinement: Refinement?
+        if let wanted, canBranch || canRollBack, memoryKey == wanted.scores.key {
+            let pieces = wanted.scores.piecesWorthRefining(
+                prefix: wanted.prefix, among: candidates, limit: canBranch ? LlamaTokenModel.branchCapacity : 3
             )
+            if !pieces.isEmpty { refinement = Refinement(of: wanted.scores, pieces: pieces) }
+        }
+        let texts = continuations(for: keys)
+        guard refinement != nil || !texts.isEmpty else { return Preparation() }
+        guard canBranch else { return prepareOneAtATime(refinement, texts) }
+
+        let refining = refinement?.pieces ?? []
+        var built = [LanguageModelScores?](repeating: nil, count: texts.count)
+        makeRoomAhead(for: texts.count)
+        let free = (0..<LlamaTokenModel.keptBranches).filter { place in !ahead.contains { $0.place == place } }
+        let branches = refining.map { LlamaTokenModel.Branch(pieces: [$0]) }
+            + zip(texts, free).map { LlamaTokenModel.Branch(pieces: $0.pieces, kept: $1) }
+        if let first = texts.first { (model.work.text, model.work.reused) = (memory.count + first.pieces.count, memory.count) }
+        let ran = model.scoresAfterEach(of: branches) { index, scores, normalizer in
+            if index < refining.count {
+                take(refining[index], scores, normalizer, into: &refinement)
+            } else {
+                built[index - refining.count] = answer(for: texts[index - refining.count].key, scores: scores, normalizer: normalizer)
+            }
+        }
+        guard ran else {
+            forgetEverything()
+            return Preparation()
+        }
+        ahead += zip(texts, free).map { Ahead(key: $0.key, pieces: $0.pieces, place: $1) }
+        return Preparation(refined: refinement.map(finished), ahead: built.compactMap { $0 })
+    }
+
+    /// An exact pass being put together.
+    private struct Refinement {
+        let earlier: LanguageModelScores
+        let pieces: [Int32]
+        var probabilities: LanguageModelLexicon.Probabilities
+        var textWords: [LanguageModelScores.TextWord]
+        var refined: Set<Int32>
+
+        init(of scores: LanguageModelScores, pieces: [Int32]) {
+            earlier = scores
+            self.pieces = pieces
+            (probabilities, textWords, refined) = (scores.probabilities, scores.textWords, scores.refinedPieces)
+        }
+
+        /// In here, so the numbers are changed where they stand and not in a copy.
+        mutating func refine(with lexicon: LanguageModelLexicon, piece: Int32, after: LanguageModelLexicon.PieceContinuation) {
+            lexicon.refine(&probabilities, piece: piece, isSpaced: earlier.key.isSpaced, after: after)
             refined.insert(piece)
         }
-        if canBranch {
-            guard model.scoresAfterEach(of: pieces, { take(pieces[$0], $1, $2) }) else {
-                forgetEverything()
-                return nil
-            }
-        } else {
-            for piece in pieces {
-                guard model.appendForNextPieceScores([piece], { take(piece, $0, $1) }) != nil else {
-                    forgetEverything()
-                    return nil
-                }
-                // The piece has to come out again. A model that cannot do that has lost its memory
-                // of the text (the next answer re-reads it) and is not asked again.
-                guard model.rollBack(last: 1) else {
-                    canRollBack = false
-                    memory = []
-                    memoryKey = nil
-                    break
-                }
+    }
+
+    private func finished(_ refinement: Refinement) -> LanguageModelScores {
+        LanguageModelScores(
+            key: refinement.earlier.key, lexicon: lexicon, probabilities: refinement.probabilities,
+            refinedPieces: refinement.refined, textWords: refinement.textWords
+        )
+    }
+
+    private func take(
+        _ piece: Int32, _ continuation: UnsafeBufferPointer<Float>, _ normalizer: Float, into refinement: inout Refinement?
+    ) {
+        guard refinement != nil else { return }
+        let logEnd = logEndProbability(continuation, normalizer: normalizer)
+        // The writer's own words starting with this piece get the model's number too.
+        for index in refinement?.textWords.indices ?? 0..<0 {
+            guard let word = refinement?.textWords[index], word.pieces.first == piece, word.logProbability != nil else { continue }
+            if word.pieces.count == 1 {
+                refinement?.textWords[index].logProbability = word.firstPieceLogProbability + logEnd
+            } else if Int(word.pieces[1]) < continuation.count {
+                refinement?.textWords[index].logProbability = word.firstPieceLogProbability
+                    + continuation[Int(word.pieces[1])] - normalizer
+                    + (word.pieces.count > 2 ? Self.unreadPiecesLogProbability : 0)
             }
         }
-        return LanguageModelScores(
-            key: scores.key, lexicon: lexicon, probabilities: probabilities, refinedPieces: refined, textWords: textWords
-        )
+        refinement?.refine(with: lexicon, piece: piece, after: .init(scores: continuation, normalizer: normalizer, logEnd: logEnd))
+    }
+
+    /// The texts of `keys` that go on from the one in memory and are not read yet, with the pieces each adds.
+    private func continuations(for keys: [LanguageModelContext.Key]) -> [(key: LanguageModelContext.Key, pieces: [Int32])] {
+        guard canRollBack, memoryKey != nil else { return [] }
+        var texts: [(key: LanguageModelContext.Key, pieces: [Int32])] = []
+        for key in keys.prefix(LlamaTokenModel.keptBranches)
+        where key != memoryKey && !ahead.contains(where: { $0.key == key }) && !texts.contains(where: { $0.key == key }) {
+            let pieces = [model.startToken] + model.tokens(for: key.text, parsingSpecial: false)
+            guard pieces.count > memory.count, pieces.count < Int(LlamaTokenModel.contextSize) - 128,
+                  pieces.starts(with: memory) else { continue }
+            texts.append((key, Array(pieces[memory.count...])))
+        }
+        return texts
+    }
+
+    private func makeRoomAhead(for count: Int) {
+        while ahead.count + count > LlamaTokenModel.keptBranches, !ahead.isEmpty { model.dropKept(ahead.removeFirst().place) }
+    }
+
+    private func prepareOneAtATime(
+        _ wanted: Refinement?, _ texts: [(key: LanguageModelContext.Key, pieces: [Int32])]
+    ) -> Preparation {
+        var refinement = wanted, preparation = Preparation()
+        /// Reads `pieces` and takes them out of the memory again. A model that cannot do that has lost its
+        /// memory of the text (the next answer re-reads it) and is not asked again.
+        func read(_ pieces: [Int32], _ use: (UnsafeBufferPointer<Float>, Float) -> Void) -> Bool {
+            guard model.appendForNextPieceScores(pieces, use) != nil else {
+                forgetEverything()
+                return false
+            }
+            guard model.rollBack(last: pieces.count) else {
+                canRollBack = false
+                forgetEverything()
+                return false
+            }
+            return true
+        }
+        for text in texts {
+            (model.work.text, model.work.reused) = (memory.count + text.pieces.count, memory.count)
+            var built: LanguageModelScores?
+            guard read(text.pieces, { built = answer(for: text.key, scores: $0, normalizer: $1) }) else { return preparation }
+            if let built { preparation.ahead.append(built) }
+        }
+        for piece in refinement?.pieces ?? [] {
+            guard read([piece], { take(piece, $0, $1, into: &refinement) }) else { return preparation }
+        }
+        preparation.refined = refinement.map(finished)
+        return preparation
     }
 
     /// log of the summed probability of the pieces that end a word.
@@ -280,6 +413,7 @@ nonisolated final class WordLanguageModelCore {
     }
 
     private func forgetEverything() {
+        ahead = []
         model.reset()
         memory = []
         memoryKey = nil

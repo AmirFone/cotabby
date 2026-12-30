@@ -33,6 +33,7 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
     private var work = ModelWork()
 
     init(profiler: InferenceProfiler? = nil) {
+        GPUMemoryRest.lengthen()
         self.profiler = profiler
     }
 

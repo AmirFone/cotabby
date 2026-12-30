@@ -36,9 +36,13 @@ final class SimulatedField: SuggestionFocusProviding, SuggestionInserting {
     /// What happened lately, with the time of each: keys, reads the app answered, edits. A failure
     /// that depends on which came first is only understood from this.
     private(set) var trail: [String] = []
+    /// All of it, only when asked for: a whole document is typed before its text is compared.
+    private(set) var wholeTrail: [String] = []
+    private static let keepsTheWholeTrail = ProcessInfo.processInfo.environment["COTABBY_TRAIL"] != nil
     func note(_ what: String) {
         let milliseconds = Int(ProcessInfo.processInfo.systemUptime * 1_000) % 100_000
         trail = trail.suffix(60) + ["\(milliseconds) \(what)"]
+        if Self.keepsTheWholeTrail { wholeTrail.append("\(milliseconds) \(what)") }
     }
     /// True while the writer's own key is applied, which is not an edit by Cotabby.
     var isWriterTyping = false
@@ -81,7 +85,34 @@ final class SimulatedField: SuggestionFocusProviding, SuggestionInserting {
         case isShared
         /// Draws a line begun with `> ` as a quote and takes the `>` out of the text, as Teams does.
         case drawsQuotes
+        /// Stops telling about its text for a second or two now and then, answering every read with
+        /// the same old one, and then shows everything at once.
+        case freezes
+        /// Has a quoted message above the text, as a reply in Teams does. The caret is told as Teams
+        /// tells it, without the breaks between the blocks, and now and then from before the last key. A
+        /// blank line is told as one break.
+        case quotesAMessage
+        /// Loses what is typed in the moment it needs to send a message and empty its box, as Teams does:
+        /// those letters show behind the sent message and go with it.
+        case losesKeysWhileSending
     }
+    /// When the sent message leaves the box, with everything typed behind it by then.
+    private var emptyAt: TimeInterval?
+
+    /// Return in a chat box: the message goes and the box is empty, at once or a moment later.
+    func send() {
+        guard habits.contains(.losesKeysWhileSending) else { return set(before: "", after: "") }
+        emptyAt = ProcessInfo.processInfo.systemUptime + 0.3
+    }
+
+    /// A quoted message as Teams tells it: the text shown, and the text its caret is counted in. A box that
+    /// was emptied once has no joiner behind the quote any more.
+    private static let quotes: [(shown: String, counted: String)] = [
+        ("SAM RIVERA\n12/29/26 8:40 PM\n\nsee you there\n\u{2060}", "SAM RIVERA12/29/26 8:40 PM\u{FFFC}see you there\u{2060}"),
+        ("SAM RIVERA\n12/29/26 8:40 PM\n\nsee you there\n", "SAM RIVERA12/29/26 8:40 PM\u{FFFC}see you there")
+    ]
+    private var timesEmptied = 0
+    private var frozenUntil: TimeInterval = 0
     /// The last edit by Cotabby arrived without one of its Backspaces.
     private(set) var hasLostABackspace = false
 
@@ -98,6 +129,7 @@ final class SimulatedField: SuggestionFocusProviding, SuggestionInserting {
     }
 
     func refreshNow() {
+        guard ProcessInfo.processInfo.systemUptime >= frozenUntil else { return }
         shownUntil = max(shownUntil, ProcessInfo.processInfo.systemUptime - lagNow)
         let asOf = shownUntil
         while history.count > 1, history[1].since <= asOf { history.removeFirst() }
@@ -153,6 +185,11 @@ final class SimulatedField: SuggestionFocusProviding, SuggestionInserting {
 
     /// What the app makes of one typed character.
     func typeKey(_ character: Character) -> Bool {
+        // The box is told of again with the first letter that stays in it, so nobody ever reads it empty.
+        if let emptyAt, ProcessInfo.processInfo.systemUptime >= emptyAt {
+            self.emptyAt = nil
+            (before, after) = ("", "")
+        }
         if habits.contains(.smartPunctuation) {
             if character == "\"" { return insert(before.last?.isWhitespace ?? true ? "“" : "”") }
             if character == "'" { return insert("’") }
@@ -187,6 +224,12 @@ final class SimulatedField: SuggestionFocusProviding, SuggestionInserting {
 
     private static let correctedByTheApp = ["becuase": "because", "recieve": "receive", "untill": "until", "thier": "their", "alot": "a lot"]
 
+    /// The app corrects a word some letters back, while the writer is already typing on.
+    func correct(_ word: String, to right: String) {
+        guard let range = before.range(of: word, options: .backwards) else { return }
+        set(before: before.replacingCharacters(in: range, with: right), after: after)
+    }
+
     /// Text that arrives without a key: dictated, or picked from the emoji viewer.
     func appear(_ text: String) { set(before: before + text, after: after) }
 
@@ -216,12 +259,19 @@ final class SimulatedField: SuggestionFocusProviding, SuggestionInserting {
     private var undoable: [(before: String, after: String)] = []
 
     func set(before: String, after: String, selected: String = "") {
+        if before.isEmpty, after.isEmpty, !self.before.isEmpty { timesEmptied += 1 }
         undoable = undoable.suffix(200) + [(self.before, self.selected + self.after)]
         (self.before, self.selected, self.after) = (before, selected, after)
         changes += 1
         history.append((ProcessInfo.processInfo.systemUptime, State(before: before, selected: selected, after: after)))
         // An app that tells nothing is found out by the tracker's own look at the field, every 80 ms.
         let untilLookedAt = habits.contains(.tellsNothing) ? Double(changes % 5) * 0.02 : 0
+        if habits.contains(.freezes), changes % 90 == 45 {
+            let seconds = changes % 180 == 45 ? 0.9 : 1.8
+            frozenUntil = ProcessInfo.processInfo.systemUptime + seconds
+            // The tracker's own look finds the text again once the app reports.
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.02) { [weak self] in self?.refreshNow() }
+        }
         // The app tells Accessibility about the change when it gets to it, and Cotabby's focus
         // tracker reads the field then, whether or not a key is being waited for. A Tab no panel took
         // is such a change: nothing waits for it, and without this look it was never seen.
@@ -237,7 +287,29 @@ final class SimulatedField: SuggestionFocusProviding, SuggestionInserting {
         var (before, after) = (state.before, state.after)
         if habits.contains(.shortWindow) { before = String(before.suffix(300)) }
         if habits.contains(.trailingLineBreak), !before.isEmpty { after += "\n" }
+        if habits.contains(.quotesAMessage) { (before, after) = underAQuote(before: before, selected: state.selected, after: after) }
         return Self.snapshot(before: before, after: after, element: element, selected: state.selected)
+    }
+
+    /// The text around the caret as Cotabby makes it out from what the app tells.
+    private func underAQuote(before: String, selected: String, after: String) -> (before: String, after: String) {
+        let quote = Self.quotes[timesEmptied % 2]
+        // It tells one break for a blank line in the reply.
+        let (before, after) = (Self.withSingleBreaks(before), Self.withSingleBreaks(after))
+        let shown = quote.shown + before + selected + after
+        guard selected.isEmpty else { return (quote.shown + before, after) }
+        // The breaks typed into the reply are counted, those between the blocks of the quote are not.
+        let countedBefore = quote.counted.filter { $0 != "\u{FFFC}" } + before
+        let isBehind = reads % 15 == 14 && !before.isEmpty
+        let told = (countedBefore as NSString).length - (isBehind ? 1 : 0)
+        let counted = quote.counted + before + after
+        let caret = min(CaretAmongBlocks.offset(told, in: counted, shownAs: shown) ?? told, (shown as NSString).length)
+        let read = InvisibleTextBreaks.readable(shown, joinersEndLines: true) as NSString
+        return (read.substring(to: caret), read.substring(from: caret))
+    }
+
+    private static func withSingleBreaks(_ text: String) -> String {
+        text.replacingOccurrences(of: "\n{2,}", with: "\n", options: .regularExpression)
     }
 
     private static func snapshot(before: String, after: String, element: UInt64, selected: String = "") -> FocusSnapshot {
@@ -614,7 +686,7 @@ final class SimulatedWriter {
     func sendAtOnce() async {
         await press(Self.event(for: "\n")) { field in
             self.sent.append(field.text)
-            field.set(before: "", after: "")
+            field.send()
             return true
         }
     }

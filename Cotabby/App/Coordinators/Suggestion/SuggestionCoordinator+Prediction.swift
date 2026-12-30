@@ -611,8 +611,10 @@ extension SuggestionCoordinator {
 
     /// Every decision of the spelling engine is made through here, so the inference profile knows how
     /// long the slowest one of each word held the main thread.
-    private func timedDecision(_ decide: () -> TypoGateDecision) -> TypoGateDecision {
-        profiler?.timed(.spelling, decide) ?? decide()
+    ///
+    /// `ahead`: made in the pause before the Space it is for, where it holds up nothing but a quick next key.
+    private func timedDecision(ahead: Bool = false, _ decide: () -> TypoGateDecision) -> TypoGateDecision {
+        profiler?.timed(ahead ? .spellingAhead : .spelling, decide) ?? decide()
     }
 
     /// Does the spelling work for the word at the caret the moment a character is typed, instead of
@@ -624,7 +626,10 @@ extension SuggestionCoordinator {
     @discardableResult
     func prepareTypoGate(precedingText: String, textAfter: String) -> TypoGateDecision? {
         guard settingsSnapshot.suppressCompletionsOnTypo else { return nil }
-        let inputs = TypoGateInputs(dependencies: spellingEngineDependencies, precedingText: precedingText, textAfter: textAfter)
+        let ready = typoGateAfterTheSpace.flatMap { $0.precedingText == precedingText && $0.textAfter == textAfter ? $0.inputs : nil }
+        typoGateAfterTheSpace = nil
+        let inputs = ready
+            ?? TypoGateInputs(dependencies: spellingEngineDependencies, precedingText: precedingText, textAfter: textAfter)
         // A bar that is held back takes nothing from the strip, so the strip draws for this key.
         let decision = timedDecision { inputs.decide(settings: typoGateSettings(before: precedingText)) }
         isSpellingPendingForLastKey = decision != .proceed && !holdsBack(decision, precedingText: precedingText)
@@ -633,6 +638,39 @@ extension SuggestionCoordinator {
         traceTyping("prepared")
         return decision
     }
+
+    /// Works out the fix for the word being typed before its Space is, once these letters can no longer
+    /// become a word.
+    ///
+    /// Finding a slip's fix asks the system checker for its guesses and the dictionary for every word a
+    /// slip away: 5 ms at best, 15 to 45 ms at one Space in ten on the writer's Mac, on the main thread,
+    /// with the fix and the next strip waiting behind it. In the pause after the last letter nobody
+    /// waits. What is kept is what the decision is made from, not the decision: at the Space it is made
+    /// as always, with the settings and the habits of that moment.
+    func getReadyForTheSpace(after text: String, textAfter: String) {
+        pauseBeforeTheSpace?.cancel()
+        typoGateAfterTheSpace = nil
+        guard settingsSnapshot.suppressCompletionsOnTypo, text.last?.isLetter == true else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pauseBeforeTheSpace = nil
+            guard let word = CurrentWordExtractor.extractTrailingWord(from: text)?.result.word, word.count > 1 else { return }
+            let finished = text + " "
+            let inputs = TypoGateInputs(dependencies: self.spellingEngineDependencies, precedingText: finished, textAfter: textAfter)
+            // Letters on their way to a word are left alone. Nearly every beginning of a word is a
+            // misspelling to the checker, and this would run at each of them.
+            guard inputs.isTypo(word), KnownMisspellings.fix(for: word) != nil || !inputs.isWordInProgress(word) else { return }
+            let decision = self.timedDecision(ahead: true) { inputs.decide(settings: self.typoGateSettings(before: finished)) }
+            self.typoGateAfterTheSpace = PreparedTypoGate(precedingText: finished, textAfter: textAfter, inputs: inputs)
+            guard case let .applyCorrection(typed, fix) = decision, text.hasSuffix(typed) else { return }
+            self.onFixForeseen?(text.dropLast(typed.count) + fix + " ")
+        }
+        pauseBeforeTheSpace = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pauseBeforeWorkingAhead, execute: work)
+    }
+
+    /// Longer than the strip takes to be drawn for a letter, shorter than the gap to the next key.
+    private static let pauseBeforeWorkingAhead: TimeInterval = 0.045
 
     /// Screen text is only kept fresh while typing for the cloud endpoint outside fast mode, and
     /// only with Screen Recording granted. Its own function so `generateFromCurrentFocus` stays
@@ -1247,7 +1285,10 @@ extension SuggestionCoordinator {
             isCaretInDrawnCode: { [focusModel] in
                 // A native text view draws no code blocks, and asking one is a wasted round trip.
                 guard let context = focusModel.snapshot.context, context.isWebContentField else { return false }
-                return AXHelper.isDrawnAsCode(beforeCaret: context.caretRect, processIdentifier: context.processIdentifier)
+                let word = context.precedingText.split(whereSeparator: \.isWhitespace).last.map(String.init) ?? ""
+                return AXHelper.isDrawnAsCode(
+                    beforeCaret: context.caretRect, word: word, processIdentifier: context.processIdentifier
+                )
             },
             personalPairCount: personalPhraseModel.map { phrases in
                 { phrases.pairCount(first: $0, second: $1) }
@@ -2114,6 +2155,8 @@ extension SuggestionCoordinator {
 
     /// Cancels debounce/generation tasks and advances the work id so late completions are ignored.
     func cancelPredictionWork() {
+        pauseBeforeTheSpace?.cancel()
+        pauseBeforeTheSpace = nil
         heldSpellingBar?.cancel()
         heldSpellingBar = nil
         pendingSpeculativeSignature = nil

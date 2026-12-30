@@ -200,4 +200,32 @@ final class SpellingGateSpeedTests: XCTestCase {
         }
         print("SPEED mywords-contains-and-hasWord-200: \(listed / 200) ms")
     }
+
+    /// Where a finished slip's time goes: the letters on the way to it, the system checker's two
+    /// questions, and the rest of the decision.
+    func test_speed_partsOfAFinishedSlip() throws {
+        let dependencies = try Self.dependencies()
+        let slips = [
+            "wiht", "jsut", "knwo", "waht", "soemthing", "realy", "langauge", "diffrent", "peopel", "sentance", "probaly", "intresting",
+            "buisness", "comming", "dissapear", "embarass", "familar", "finaly", "gaurd", "happend", "immediatly", "knowlege"
+        ]
+        var letters: [Double] = [], check: [Double] = [], guesses: [Double] = [], rest: [Double] = []
+        for slip in slips {
+            for count in 1..<slip.count {
+                let text = Self.field + slip.prefix(count)
+                letters.append(milliseconds {
+                    _ = TypoGateInputs(dependencies: dependencies, precedingText: text, textAfter: "").decide(settings: Self.settings)
+                })
+            }
+            check.append(milliseconds { _ = dependencies.spellChecker.isTypo(slip, language: "en") })
+            guesses.append(milliseconds { _ = dependencies.spellChecker.nativeCorrections(for: slip, language: "en") })
+            rest.append(milliseconds {
+                _ = TypoGateInputs(dependencies: dependencies, precedingText: Self.field + slip + " ", textAfter: "").decide(settings: Self.settings)
+            })
+        }
+        for (name, times) in [("a letter of it", letters), ("system check", check), ("system guesses", guesses), ("the rest", rest)] {
+            let sorted = times.sorted()
+            print("SPEED slip, \(name): median \(sorted[sorted.count / 2]) ms, nine in ten \(sorted[sorted.count * 9 / 10]) ms")
+        }
+    }
 }

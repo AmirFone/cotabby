@@ -130,13 +130,13 @@ def print_runs(passes):
 
 
 def print_waste(passes):
-    strip = [row for row in passes if row["feature"] == "strip" and row["kind"] in ("answer", "lookAhead", "refinement")]
+    strip = [row for row in passes if row["feature"] == "strip" and row["kind"] in ("answer", "lookAhead", "refinement", "refineAndLookAhead")]
     if not strip:
         return
     spent = sum(row["total"] for row in strip)
     late = [row for row in strip if row.get("fate") == "late"]
     answers = [row for row in strip if row["kind"] == "answer" and row.get("fate") != "warmUp"]
-    ahead = [row for row in strip if row["kind"] == "lookAhead" and row["outcome"] == "ok"]
+    ahead = [row for row in strip if row["kind"].lower().endswith("lookahead") and row["outcome"] == "ok"]
     known = sum(row.get("fate") == "known" for row in answers)
     dropped = collections.Counter()
     for row in strip:
@@ -146,6 +146,9 @@ def print_waste(passes):
           f"{percent(sum(row['total'] for row in late), spent)} of its time")
     print(f"  words whose answer was ready before you got there: {known} of {len(answers)} ({percent(known, len(answers))})")
     print(f"  looked ahead {len(ahead)} times for that ({len(ahead) / max(known, 1):.1f} per word it helped)")
+    unread = sum(row["outcome"] == "known" for row in answers)
+    if unread:
+        print(f"  finished words that needed no run of the model at all: {unread}")
     print(f"  asked for and replaced before it ran: {dict(dropped) or 'none'}")
 
 
@@ -193,7 +196,8 @@ def print_words(words):
         return
     print(f"\nWords finished with the strip on: {len(words)}")
     for key, name in (("strip", "strip appeared after its key"), ("key", "key waited to be heard"), ("read", "one read of the field"),
-                      ("model", "one pass of the strip's model"), ("spelling", "one spelling decision"), ("choosing", "choosing the words")):
+                      ("model", "one pass of the strip's model"), ("spelling", "one spelling decision"), ("spellingAhead", "a fix made ready in a pause"),
+                      ("choosing", "choosing the words")):
         values = [row[key] for row in words if key in row]
         if values:
             print(f"  {name:32} median {median(values):6.1f}   9 in 10 {at_share(values, 0.9):6.1f}   slowest {max(values):7.1f} ms")
@@ -203,6 +207,10 @@ def print_words(words):
     def helped(rows):
         return percent(sum("picked" in row for row in rows), len(rows))
     print(f"  picked from the strip: {helped(slow)} of the slow words, {helped([row for row in words if not row.get('slow')])} of the others")
+    frozen = [row["frozen"] for row in words if "frozen" in row]
+    if frozen:
+        print(f"  typed while the app in front showed nothing new: {len(frozen)} ({percent(len(frozen), len(words))}), "
+              f"longest {max(frozen) / 1000:.1f} s")
     never = [row for row in words if "listedAt" not in row and "picked" not in row and row["length"] >= 5]
     print(f"  words of five letters or more that never stood in the strip: {len(never)}")
 

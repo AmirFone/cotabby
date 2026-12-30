@@ -37,6 +37,7 @@ import Foundation
 ///
 /// Pure and tiny: called once per field read by `FocusSnapshotResolver`.
 nonisolated enum InvisibleTextBreaks {
+    private static let filler = String(repeating: "\u{2060}", count: 7)
     private static let joiners: Set<Unicode.Scalar> = ["\u{2060}", "\u{FEFF}"]
     ///
     /// U+FFFC, which stands in for a mention chip or an inline picture, is not among them: see
@@ -61,6 +62,10 @@ nonisolated enum InvisibleTextBreaks {
     /// case, checked first so a field without them costs one scan and no copy).
     static func readable(_ text: String, joinersEndLines: Bool) -> String {
         guard text.unicodeScalars.contains(where: { joiners.contains($0) || spaces.contains($0) }) else { return text }
+        // Seven in a row are the editor's own (CKEditor's inline filler): they hold the place of the caret
+        // where there is no text yet, as behind inline code, and are gone a moment later. Read as breaks,
+        // the word typed there began a sentence and got a capital.
+        let text = text.contains(filler) ? text.replacingOccurrences(of: filler, with: String(repeating: " ", count: filler.count)) : text
         let joiner: Unicode.Scalar = joinersEndLines ? "\n" : " "
         var scalars = String.UnicodeScalarView()
         scalars.reserveCapacity(text.unicodeScalars.count)

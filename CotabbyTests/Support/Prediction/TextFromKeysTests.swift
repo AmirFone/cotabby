@@ -4,6 +4,61 @@ import XCTest
 /// Locks down how a read of the field is placed against the keys typed since the last read: the
 /// text now, an earlier state of it (a host that is behind), or other text.
 final class TextFromKeysTests: XCTestCase {
+    /// `line` sent with Return, then `next` typed, which the keys take to stand in an emptied box.
+    private func keysAfterSending(_ line: String, typing next: String) -> TextFromKeys {
+        var keys = TextFromKeys()
+        keys.settle(on: line)
+        keys.apply { _ in "" }
+        for letter in next { keys.apply { $0 + String(letter) } }
+        return keys
+    }
+
+    func test_afterSending_aReadWithoutTheFirstLetters_isTheText_andTheLaterKeysGoOnFromIt() {
+        // #given a chat app that was still emptying its box when `yes` was typed, and lost it
+        var keys = keysAfterSending("see you tomorrow ", typing: "yes adn i will")
+
+        // #when a read shows the rest, one letter behind the keys
+        XCTAssertTrue(keys.loseTheStart(shownIn: " adn i wil"))
+
+        // #then the text is what the field will hold, and the read is one the keys passed through
+        XCTAssertEqual(keys.text, " adn i will")
+        XCTAssertTrue(keys.isEarlierState(" adn i wil"))
+    }
+
+    func test_afterSending_aReadThatIsOnlyLate_losesNothing() {
+        // #given the next message typed at once, starting as the sent one ends
+        var keys = keysAfterSending("ok yes", typing: "yes ok yes")
+
+        // #then neither the start of the new message, nor the sent line still shown, is a loss
+        for read in ["", "yes", "yes ok", "ok yes", "es"] { XCTAssertFalse(keys.loseTheStart(shownIn: read), read) }
+        XCTAssertEqual(keys.text, "yes ok yes")
+    }
+
+    func test_afterSendingALineNobodyKnew_twoReadsWithoutTheFirstLetters_areTheText() {
+        // #given Return in a box whose text was not known, and `yes` lost while it was emptied
+        var keys = TextFromKeys()
+        keys.settle(on: nil)
+        keys.noteReturnIntoTheUnknown()
+        for letter in "yes adn i will" { keys.apply { $0 + String(letter) } }
+
+        // #then one read could be the old line, and the next, grown by what was typed, is not
+        XCTAssertFalse(keys.loseTheStart(shownIn: " adn i"))
+        _ = keys.catchUp(with: " adn i")
+        XCTAssertTrue(keys.loseTheStart(shownIn: " adn i wi"))
+        XCTAssertEqual(keys.text, " adn i will")
+    }
+
+    func test_withNothingSent_aReadThatIsTheEndOfTheText_losesNothing() {
+        // #given a line typed on from what the field held, not from an emptied box
+        var keys = TextFromKeys()
+        keys.settle(on: "we can ")
+        for letter in "talk" { keys.apply { $0 + String(letter) } }
+
+        // #then the end of it alone says nothing
+        XCTAssertFalse(keys.loseTheStart(shownIn: "can talk"))
+        XCTAssertEqual(keys.text, "we can talk")
+    }
+
     func test_aDeleteThatTellsNothing_keepsTheTextBeforeItAsAStateToWaitOut() {
         // #given a line typed a key at a time, and Command+Delete, whose effect the keys cannot tell
         var keys = TextFromKeys()
@@ -737,11 +792,13 @@ final class TextFromKeysTests: XCTestCase {
 
     func test_onlySoManyStatesAreKept() {
         // #given more keys than states are kept for
-        let keys = typed(String(repeating: "a", count: TextFromKeys.mostEarlierStates + 10), after: "b")
+        let count = TextFromKeys.mostEarlierStates + 10
+        let text = String((0..<count).map { "\($0) " }.joined().prefix(count))
+        let keys = typed(text, after: "b")
 
         // #then the oldest are forgotten and the newest kept
         XCTAssertFalse(keys.isEarlierState("b"))
-        XCTAssertTrue(keys.isEarlierState("b" + String(repeating: "a", count: TextFromKeys.mostEarlierStates + 9)))
+        XCTAssertTrue(keys.isEarlierState("b" + text.dropLast()))
     }
 
     func test_theFieldGoneForAMoment_aReadFromBeforeTheLastKeys_isStillShortOfThem() {
@@ -1218,5 +1275,202 @@ final class TextFromKeysTests: XCTestCase {
 
         // #then the word is no state of that text
         XCTAssertFalse(keys.isEarlierState("begining "))
+    }
+
+    /// Found by typing at random into an app 400 ms late (session 15): `for` became `Other`.
+    func test_readsFromBeforeAnArrow_thatGrowByALetterTypedSince_areNotTheAppCatchingUp() {
+        // #given `other` typed, an arrow, and `for, ` typed, in an app still showing the first word
+        var keys = typed("other", after: "See ")
+        keys.settle(on: nil)
+        for character in "for, " { keys.apply { $0 + String(character) } }
+
+        // #when it shows that word's last two states, the second one letter longer, and that letter is in `for`
+        XCTAssertFalse(keys.catchUp(with: "See othe", isAtTheEnd: true))
+        XCTAssertFalse(keys.catchUp(with: "See other", isAtTheEnd: true))
+
+        // #then the text is not made up from them
+        XCTAssertNil(keys.text)
+
+        // #when it gets to the letters typed since: the whole first word was the text at the arrow
+        XCTAssertTrue(keys.catchUp(with: "See otherfo", isAtTheEnd: true))
+
+        // #then it is
+        XCTAssertEqual(keys.text, "See otherfor, ")
+    }
+
+    /// The same session, where the first word was typed into a text that was unknown already.
+    func test_readsOfAWordTypedIntoAnUnknownText_andLostAgainWithAnArrow_areNotTheAppCatchingUp() {
+        // #given `other. ` typed after a click, an arrow, and `for, ` typed
+        var keys = TextFromKeys()
+        keys.settle(on: nil)
+        for character in "other. " { keys.apply { $0 + String(character) } }
+        keys.apply { _ in nil }
+        for character in "for, " { keys.apply { $0 + String(character) } }
+
+        // #when the app shows the first word growing by a letter that `for` has too
+        for read in ["\noth", "\nothe", "\nother", "\nother."] { XCTAssertFalse(keys.catchUp(with: read, isAtTheEnd: true), read) }
+
+        // #then the text is still unknown
+        XCTAssertNil(keys.text)
+    }
+
+    // MARK: - A doubt that was wrong
+
+    func test_oneOddRead_thenAReadOfWhatTheKeysLeft_bringsTheTextBack_withTheKeysSince() {
+        // #given a text in doubt after a read it never was, and a letter typed since
+        var keys = typed("tomo", after: "See you ")
+        keys.doubt(with: "See tom")
+        XCTAssertNil(keys.text)
+        keys.apply { $0 + "r" }
+
+        // #when a read shows the text a letter ago
+        XCTAssertTrue(keys.catchUp(with: "See you tom"))
+
+        // #then the odd read was the wrong one
+        XCTAssertEqual(keys.text, "See you tomor")
+        XCTAssertTrue(keys.isEarlierState("See you tomo"))
+    }
+
+    func test_aTextStartedFromAnOldRead_doesNotComeBackWhenThatReadDoes() {
+        // #given a text begun from the line before a click, letters typed, and a read that contradicts it
+        var keys = typed("ad", after: "old line ")
+        keys.doubt(with: "the new place a")
+        XCTAssertNil(keys.text)
+
+        // #when the old line is read once more, as it stood
+        _ = keys.catchUp(with: "old line ")
+
+        // #then that says nothing for it
+        XCTAssertNotEqual(keys.text, "old line ad")
+    }
+
+    // MARK: - Blank lines
+
+    /// The writer's chat app tells of one line break where two were typed.
+    func test_aBlankLineToldAsOneLineBreak_isTheSameText() {
+        // #given a word typed under a blank line
+        var keys = typed("\n\nafter", after: "Second line too ")
+
+        // #when a read shows some of its letters under a single break
+        XCTAssertTrue(keys.followTheApp(shownBy: "Second line too \naft"))
+
+        // #then the app tells blank lines so, and the text is told its way from here on
+        XCTAssertEqual(keys.text, "Second line too \nafter")
+        XCTAssertTrue(keys.isEarlierState("Second line too \naft"))
+        for next in ["\n", "\n", "x"] { keys.jump(to: (keys.text ?? "") + next) }
+        XCTAssertEqual(keys.text, "Second line too \nafter\nx")
+    }
+
+    func test_aBlankLineUnderAQuote_leavesTheQuotesOwnBreaksAlone() {
+        // #given a reply under a quoted message, whose blocks the app does tell two breaks between
+        let quote = "SAM RIVERA\n12/29/26 8:40 PM\n\nsee you there\n\n"
+        var keys = typed("\n\ntehn", after: quote + "The first part ")
+        XCTAssertTrue(keys.followTheApp(shownBy: quote + "The first part \nteh"))
+
+        // #when the writer types on
+        keys.apply { $0 + " " }
+
+        // #then the next reads are the text and the states on the way to it
+        XCTAssertTrue(keys.isEarlierState(quote + "The first part \ntehn"))
+        XCTAssertTrue(keys.holds(quote + "The first part \ntehn "))
+    }
+
+    func test_blankLinesInALongText_doNotShiftWhatIsCompared() {
+        // #given a text longer than what is compared, with blank lines in it
+        let body = (0..<30).map { "Paragraph \($0) ends here.\n\n" }.joined()
+        var keys = typed("so", after: body)
+        var others = keys
+
+        // #then the same text with single breaks is the same, and one with other lines is not
+        XCTAssertFalse(others.followTheApp(shownBy: String(repeating: "Another line.\n", count: 30) + "so"))
+        XCTAssertTrue(keys.followTheApp(shownBy: body.replacingOccurrences(of: "\n\n", with: "\n") + "so"))
+    }
+
+    func test_twoReturnsInALateApp_areTwoStates() {
+        // #given a blank line typed in an app that tells every break, but late
+        var keys = typed("\n\n1", after: "Steps:")
+
+        // #then the read with one break is the app being behind, not the text and not another way to tell it
+        XCTAssertFalse(keys.holds("Steps:\n"))
+        XCTAssertTrue(keys.isEarlierState("Steps:\n"))
+        XCTAssertFalse(keys.followTheApp(shownBy: "Steps:\n"))
+    }
+
+    // MARK: - The caret moving through the text
+
+    func test_readsThatGrowByLettersTheCaretPassed_areNotTheAppCatchingUp() {
+        // #given Right pressed in `however |n `, and `freind until` typed since, in an app far behind
+        func keysAfterTheArrows() -> TextFromKeys {
+            var keys = TextFromKeys()
+            keys.settle(on: "we would however ")
+            keys.settle(on: nil)
+            for letter in "freind until" { keys.apply { $0 + String(letter) } }
+            return keys
+        }
+
+        // #then its reads of the caret moving tell nothing, though `n` and a space were typed as well
+        var keys = keysAfterTheArrows()
+        XCTAssertFalse(keys.catchUp(with: "we would however n", hasOnlyMoved: true))
+        XCTAssertFalse(keys.catchUp(with: "we would however n ", hasOnlyMoved: true))
+        XCTAssertNil(keys.text)
+
+        // #and the first one that shows typing does
+        XCTAssertTrue(keys.catchUp(with: "we would however n fre"))
+        XCTAssertEqual(keys.text, "we would however n freind until")
+    }
+
+    func test_oneLetterInCommon_whileOlderReadsAreStillComing_isNotTheAppCatchingUp() {
+        // #given a word typed with the text unknown, an arrow, and `more` typed, in an app 400 ms behind
+        var keys = TextFromKeys()
+        keys.settle(on: nil)
+        for letter in "tomorow was. " { keys.apply { $0 + String(letter) } }
+        keys.settle(on: nil)
+        for letter in "more" { keys.apply { $0 + String(letter) } }
+
+        // #then the first word still on its way, which grows by an `m` too, tells nothing
+        XCTAssertFalse(keys.catchUp(with: "we will to"))
+        XCTAssertFalse(keys.catchUp(with: "we will tom"))
+        XCTAssertNil(keys.text)
+
+        // #and three letters of the new one do
+        _ = keys.catchUp(with: "we will tomorow was. ")
+        XCTAssertTrue(keys.catchUp(with: "we will tomorow was. mor"))
+        XCTAssertEqual(keys.text, "we will tomorow was. more")
+    }
+
+    func test_aSpaceAlone_whileOlderReadsAreStillComing_isNotTheAppCaughtUp() {
+        // #given a word and its space typed with the text unknown, an arrow, and one more space
+        var keys = TextFromKeys()
+        keys.settle(on: nil)
+        for letter in "would " { keys.apply { $0 + String(letter) } }
+        keys.settle(on: nil)
+        keys.apply { $0 + " " }
+
+        // #then the first space, shown late, is not taken for the second, and a letter behind it settles it
+        XCTAssertTrue(keys.isShortOfTheKeys("would "))
+        keys.apply { $0 + "x" }
+        XCTAssertFalse(keys.isShortOfTheKeys("would  x"))
+    }
+
+    // MARK: - The app's own autocorrect
+
+    func test_anEarlierWordCorrectedByTheAppWhileTheWriterTypesOn_isTheText() {
+        // #given a chat app with a spell check of its own, and a slip with more typed behind it
+        var keys = typed("tehn we relea", after: "first test it\n")
+
+        // #when a read shows the word corrected, one letter behind the keys
+        XCTAssertTrue(keys.followTheApp(shownBy: "first test it\nthen we rele"))
+
+        // #then the text has the app's word, and the last letter is still to come
+        XCTAssertEqual(keys.text, "first test it\nthen we relea")
+        XCTAssertTrue(keys.isEarlierState("first test it\nthen we rele"))
+    }
+
+    func test_aReadThatDiffersInMoreThanAWord_isNotTheAppsCorrection() {
+        var keys = typed("tehn we relea", after: "first test it\n")
+        for read in ["then they relea", "first try it\nthen we relea", "first test it\nwe relea", "first test it\ntehn we rela"] {
+            XCTAssertFalse(keys.followTheApp(shownBy: read), read)
+        }
+        XCTAssertEqual(keys.text, "first test it\ntehn we relea")
     }
 }

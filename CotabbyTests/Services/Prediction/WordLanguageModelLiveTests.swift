@@ -286,4 +286,50 @@ final class WordLanguageModelLiveTests: XCTestCase {
         // #then the exact pass still happened: the look-ahead put the model's memory back
         XCTAssertGreaterThan(latest.refinedPieces.count, refinedBefore.count)
     }
+
+    /// A real model keeps its memory in more than one part (Gemma has a sliding window beside the whole
+    /// text), which the made-up one of `WordLanguageModelCoreTests` does not.
+    func test_goingOnToTextsReadAhead_forAWholeParagraph_givesWhatReadingItAfreshGives() throws {
+        // #given a model that gets through a paragraph on texts read ahead alone, passing and refining as it goes
+        guard let path = ProcessInfo.processInfo.environment["WORD_LM_FILE"] else {
+            throw XCTSkip("Set TEST_RUNNER_WORD_LM_FILE to run against a real model")
+        }
+        func makeCore() throws -> WordLanguageModelCore {
+            try XCTUnwrap(WordLanguageModelCore(
+                modelURL: URL(fileURLWithPath: path), wordListURLs: WordLanguageModelService.bundledWordListURLs()
+            ))
+        }
+        let core = try makeCore()
+        try XCTSkipUnless(core.canRollBack && core.canBranch, "this model has no look-ahead")
+        let paragraph = "We moved the import to the new server last week and it has been quicker since then. The report is still late on "
+            + "some days because two of the tables are filled by hand and nobody was told that they had to be ready before noon"
+        let words = paragraph.split(separator: " ").map(String.init)
+        var text = words[0]
+        XCTAssertNotNil(core.scores(for: .init(text: text, isSpaced: true)))
+        var worst: Float = 0, passes = 0
+        for (index, word) in words.dropFirst().enumerated() {
+            let here = try XCTUnwrap(core.scores(for: .init(text: text, isSpaced: true)))
+            let other = LanguageModelContext.Key(text: text + " something", isSpaced: true)
+            let next = LanguageModelContext.Key(text: text + " " + word, isSpaced: true)
+            _ = core.prepare(refining: (here, String(word.lowercased().prefix(2))), ahead: [other, next])
+            _ = core.takeWork()
+
+            // #when the writer finishes the word
+            let kept = try XCTUnwrap(core.scores(for: next))
+            passes += core.takeWork().decodes
+            text = next.text
+
+            // #then now and then a model that reads the text in one go is asked the same
+            guard index % 9 == 8 else { continue }
+            let read = try XCTUnwrap(try makeCore().scores(for: next))
+            XCTAssertEqual(kept.best(prefix: "", limit: 3).map(\.word), read.best(prefix: "", limit: 3).map(\.word), text)
+            for item in read.best(prefix: "", limit: 20) {
+                worst = max(worst, abs(item.logProbability - (kept.logProbability(of: item.word) ?? -99)))
+            }
+        }
+        XCTAssertEqual(passes, 0)
+        // Reading a piece at a time and all at once differ a little on the GPU, as they always have.
+        print("SPEED paragraph read ahead, largest difference among the twenty best words: \(worst)")
+        XCTAssertLessThan(worst, 0.6)
+    }
 }

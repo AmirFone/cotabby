@@ -825,10 +825,18 @@ struct FocusSnapshotResolver {
         )
         let isKnownReadOnlyRole = AXHelper.isKnownReadOnlyRole(role)
         let canBeEditableTarget = hasStrongEditabilitySignal && !isKnownReadOnlyRole
-        let nativeSelection =
+        let toldSelection =
             canBeEditableTarget && supportedAttributes.contains(kAXSelectedTextRangeAttribute as String)
             ? AXHelper.rangeValue(for: kAXSelectedTextRangeAttribute as CFString, on: element)
             : nil
+        // With a quoted message in the box, a web chat app tells the caret some characters too early.
+        // A selection is left as told: nothing is typed or drawn from one.
+        let nativeSelection = toldSelection.map { told in
+            guard told.length == 0, let caret = AXHelper.caretAmongBlocks(
+                told.location, on: element, parameterizedAttributes: supportedParameterizedAttributes
+            ) else { return told }
+            return NSRange(location: caret, length: 0)
+        }
 
         // Chromium/WebKit contenteditables (Gmail body, Slack/Notion/Discord web, ClickUp chat)
         // expose selection only through the opaque AXTextMarker API, never kAXSelectedTextRange,

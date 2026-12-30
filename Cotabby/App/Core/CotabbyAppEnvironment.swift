@@ -61,6 +61,23 @@ final class CotabbyAppEnvironment {
         ))
     }
 
+    /// Tells the strip's model what is about to be needed: that the writer is back, where the caret came to
+    /// rest, and what a word will be once its Space is typed.
+    private static func keepTheModelReady(
+        _ model: WordLanguageModelService, strip: WordPredictionController, spelling: SuggestionCoordinator,
+        settings: SuggestionSettingsModel, memory: PersonalCorrectionMemory
+    ) {
+        strip.onWriterReturned = { model.wake() }
+        strip.onCaretAtRest = { model.getReady(forTextBefore: $0) }
+        spelling.onFixForeseen = { model.getReady(forTextAfterFix: $0) }
+        // Two look-ups in tables, asked for each letter; the engine's own fixes come by `onFixForeseen`.
+        model.wordAfterItsSpace = { [weak settings] typed, textBefore in
+            guard settings?.automaticallyFixTypos == true else { return nil }
+            let fix = KnownMisspellings.fix(for: typed) ?? memory.settledFix(for: typed)
+            return SentenceCapitalization.capitalized(fix ?? typed, textBefore: textBefore) ?? fix
+        }
+    }
+
     /// The sentence model stage of the sentence pass, or nil when its file is not installed (the
     /// pass then runs its local stage only). Loading the model (about 640 MB) starts here, in the
     /// background, so the first finished sentence does not wait for it. The service is kept alive by
@@ -679,7 +696,11 @@ final class CotabbyAppEnvironment {
             focusModel: focusModel,
             inserter: suggestionInserter,
             predict: { text in
-                inferenceProfiler.timed(.choosing) { stripSources.flatMap { NextWordPredictor.predict(textBefore: text, sources: $0) } }
+                let prediction = inferenceProfiler.timed(.choosing) {
+                    stripSources.flatMap { NextWordPredictor.predict(textBefore: text, sources: $0) }
+                }
+                wordLanguageModel.prepare(forTextBefore: text, shown: prediction?.words ?? [])
+                return prediction
             },
             // Asked several times a key, so the one switch is read and not the whole `snapshot` built.
             isEnabled: {
@@ -697,6 +718,10 @@ final class CotabbyAppEnvironment {
                 suggestionCoordinator?.isInlinePanelOwningKeys ?? false
             },
             idle: inlinePanelIdle
+        )
+        Self.keepTheModelReady(
+            wordLanguageModel, strip: wordPredictionController, spelling: suggestionCoordinator,
+            settings: suggestionSettings, memory: personalCorrectionMemory
         )
         wordPredictionController.onSentenceSettled = { [weak focusModel] sentence, textBefore in
             trainingLog.noteSentence(sentence, textBefore: textBefore, app: focusModel?.snapshot.bundleIdentifier)

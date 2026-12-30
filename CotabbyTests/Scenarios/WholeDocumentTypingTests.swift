@@ -32,10 +32,10 @@ extension SuggestionCoordinatorSpellingModelTests {
     /// test nothing: the app's own waits for the field are 10 to 30 ms, so a key every 5 ms means
     /// the field is never read at all.
     enum Session: String, CaseIterable {
-        case steady, fast, slowApp, unevenApp
+        case steady, fast, slowApp, unevenApp, freezingApp, quotedReply
 
         var pace: Duration { self == .fast ? .milliseconds(35) : .milliseconds(70) }
-        var readLag: TimeInterval { self == .slowApp ? 0.12 : 0 }
+        var readLag: TimeInterval { self == .slowApp || self == .freezingApp ? 0.12 : 0 }
         var unevenLags: [TimeInterval] { self == .unevenApp ? [0.02, 0.18, 0.05, 0.25, 0, 0.09, 0.3] : [] }
     }
 
@@ -74,6 +74,8 @@ extension SuggestionCoordinatorSpellingModelTests {
         )
         writer.pace = session.pace
         writer.field.readLag = session.readLag
+        if session == .freezingApp { writer.field.habits.insert(.freezes) }
+        if session == .quotedReply { writer.field.habits.insert(.quotesAMessage) }
         if !session.unevenLags.isEmpty { writer.field.unevenLags = session.unevenLags }
         return writer
     }
@@ -140,6 +142,8 @@ extension SuggestionCoordinatorSpellingModelTests {
                 let same = max(0, zip(gotLine, wantLine).prefix { $0 == $1 }.count - 25)
                 let (gotPart, wantPart) = (gotLine.dropFirst(same).prefix(90), wantLine.dropFirst(same).prefix(90))
                 XCTFail("\(document.name) [\(session)] line \(index + 1)\n  want: …\(wantPart)\n  got:  …\(gotPart)")
+                // `TEST_RUNNER_COTABBY_TRAIL=1`: the keys, reads and edits around the first wrong edit.
+                if ProcessInfo.processInfo.environment["COTABBY_TRAIL"] != nil { print("TRAIL \(document.name)", writer.field.wholeTrail.joined(separator: "\n")) }
             }
         }
         print("DOC \(document.name) [\(session)] letters \(writer.lettersInsideAWord) with nothing up \(writer.lettersWithNothingUp)")
@@ -159,6 +163,61 @@ extension SuggestionCoordinatorSpellingModelTests {
 
         // #then the slip is fixed like one in any other line
         XCTAssertEqual(writer.field.text, " The numbers look right to me ", writer.field.trail.joined(separator: "\n"))
+    }
+
+    func test_appCorrectsAnEarlierWordWhileTheWriterTypesOn_theNextTabStillTypesItsWord() async throws {
+        for session in [Session.steady, .slowApp] {
+            // #given a chat app with its own autocorrect, and a word begun behind one it is about to change
+            let writer = try makeWriter(session: session)
+            await writer.clickAtTheEnd()
+            await writer.type("It came form them so we shou")
+
+            // #when the app changes that word after the last key, and Tab is pressed a second later
+            writer.field.correct("form", to: "from")
+            try await Task.sleep(for: .seconds(1))
+            let ringed = try XCTUnwrap(writer.strip.words.first, "\(session): no strip")
+            await writer.tab()
+            await writer.settle()
+
+            // #then the ringed word is typed, and the app's correction stands
+            XCTAssertEqual(writer.field.text, "It came from them so we \(ringed) ", "\(session)")
+        }
+    }
+
+    func test_messageTypedWhileTheLastOneIsBeingSent_andItsFirstLettersLost_isHelpedLikeAnyOther() async throws {
+        // Which letters are lost, and whether a read came in between, is a matter of milliseconds.
+        let withLoss = await withTaskGroup(of: Bool.self) { group in
+            for milliseconds in stride(from: 0, to: 80, by: 10) {
+                group.addTask { @MainActor in await self.sendAndTypeOn(after: .milliseconds(milliseconds)) }
+            }
+            return await group.reduce(into: 0) { $0 += $1 ? 1 : 0 }
+        }
+        XCTAssertGreaterThanOrEqual(withLoss, 3, "the app lost nothing, so nothing was tested")
+    }
+
+    /// Whether the app lost the start of the second message.
+    private func sendAndTypeOn(after pause: Duration) async -> Bool {
+        // #given a chat box with a draft in it, so nobody has seen where its caret is when it is empty,
+        // in an app that takes a moment to send
+        guard let writer = try? makeWriter(session: .fast) else {
+            XCTFail("no writer")
+            return false
+        }
+        writer.field.habits = [.losesKeysWhileSending]
+        writer.field.set(before: "see you", after: "")
+        await writer.clickAtTheEnd()
+        await writer.type(" soon")
+        await writer.settle()
+
+        // #when it is sent, and the next one typed without a pause: the app never sees its first letters
+        await writer.sendAtOnce()
+        try? await Task.sleep(for: pause)
+        await writer.type("yes sure and we shoud look at teh rep")
+
+        // #then its slips are fixed, and the strip is up for the word being typed
+        XCTAssertTrue(writer.field.text.hasSuffix(" and we should look at the rep"), "after \(pause): …\(writer.field.text)")
+        XCTAssertTrue(writer.strip.isUp, "after \(pause): no strip in the message after a sent one")
+        return !writer.field.text.lowercased().hasPrefix("yes")
     }
 
     /// Pages of text pasted into a chat box, the way a long log or a whole document goes in.
@@ -317,4 +376,6 @@ extension SuggestionCoordinatorSpellingModelTests {
     func test_documentsTypedFast_endAsMeant() async throws { try await typeAllDocuments(.fast) }
     func test_documentsTypedIntoAnUnevenApp_endAsMeant() async throws { try await typeAllDocuments(.unevenApp) }
     func test_documentsTypedIntoASlowApp_endAsMeant() async throws { try await typeAllDocuments(.slowApp) }
+    func test_documentsTypedAsAReplyWithAQuote_endAsMeant() async throws { try await typeAllDocuments(.quotedReply) }
+    func test_documentsTypedIntoAnAppThatFreezes_endAsMeant() async throws { try await typeAllDocuments(.freezingApp) }
 }

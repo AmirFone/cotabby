@@ -139,6 +139,25 @@ final class PickAndTabScenarioTests: XCTestCase {
         XCTAssertEqual(harness.inserter.replacements.last.map { "\($0.deleteCount)|\($0.text)" }, "1|, ")
     }
 
+    func test_pickThenComma_whenTheCaretIsToldBeforeThePicksSpace_stillPutsTheCommaAgainstTheWord() {
+        // #given `be` picked, and seen in the field
+        let harness = makeHarness(precedingText: "I want to ")
+        harness.note("I want to ")
+        _ = harness.controller.observe(Self.key(Key.optionDigits[1], flags: .maskAlternate))
+        letKeysSettle()
+        harness.focus.setPrecedingText("I want to be ")
+        harness.note("I want to be ")
+
+        // #when a comma is typed, and the app then tells the caret from before the pick's space
+        _ = harness.controller.observe(Self.typed(",", keyCode: Key.comma))
+        harness.focus.setPrecedingText("I want to be")
+        harness.focus.setTrailingText(" ")
+        letKeysSettle()
+
+        // #then the space still moves after the comma, where the field held `be ,`
+        XCTAssertEqual(harness.inserter.replacements.last.map { "\($0.deleteCount)|\($0.text)" }, "1|, ")
+    }
+
     func test_rightRightThenTab_typesTheThirdWord() {
         // #given the strip after `I want to ` at the end of the field
         let harness = makeHarness(precedingText: "I want to ")

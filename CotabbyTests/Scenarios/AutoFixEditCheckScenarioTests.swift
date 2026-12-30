@@ -108,18 +108,36 @@ extension WordPredictionControllerTests {
         XCTAssertEqual(harness.inserter.replacements.last?.text, "the ca" + rest)
     }
 
-    /// No app is believed to be more than `longestHostLagNanoseconds` behind its keys. The text
-    /// from before a fix, read longer than that after the fix was typed, is a field that never
-    /// took the fix, whatever the writer typed since: an app that took it would have said so in
-    /// that time, and the writer's keys landed after the misspelling.
-    func test_scenario_textFromBeforeTheFix_readLongAfterIt_withKeysTypedSince_isAFixTheAppNeverApplied() {
-        // #given `teh ` fixed to `the `, no read for longer than any app is behind, then `cat` typed
+    /// An app that shows neither the fix nor anything typed after it is not reporting, and its old text
+    /// says nothing about the fix. Taken for a fix the app had dropped, that read put the keys back on
+    /// the misspelling while the screen showed the fix.
+    func test_scenario_textFromBeforeTheFix_readLongAfterIt_withKeysTypedSince_isAnAppThatIsNotReporting() {
+        // #given `teh ` fixed to `the `, no read for longer than an app is late, then `cat` typed
         let log = EditNoteLog()
         let harness = scenarioAfterFix(log: log)
         pause(1.3)
         typeKeys("cat", into: harness)
 
         // #when the field reads with the text from before the fix
+        fieldReads("I saw teh ", in: harness)
+
+        // #then nothing is said about the fix yet
+        XCTAssertEqual(log.edits.map(\.how), [])
+
+        // #when the app reports again
+        fieldReads("I saw the cat", in: harness)
+
+        // #then the fix is known to have landed
+        XCTAssertEqual(log.edits.map(\.how), ["landed"])
+    }
+
+    func test_scenario_textFromBeforeTheFix_readLongAfterIt_withNoKeySince_isAFixTheAppNeverApplied() {
+        // #given `teh ` fixed to `the `, and nothing typed for longer than an app is late
+        let log = EditNoteLog()
+        let harness = scenarioAfterFix(log: log)
+        pause(1.3)
+
+        // #when the field still reads with the text from before the fix
         fieldReads("I saw teh ", in: harness)
 
         // #then the record says the app never applied the fix

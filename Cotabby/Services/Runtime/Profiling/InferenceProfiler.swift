@@ -75,8 +75,9 @@ nonisolated final class InferenceProfiler: @unchecked Sendable {
         let time: UInt64
     }
 
-    /// Work on the main thread, between a key and what the writer sees.
-    enum Stage { case spelling, choosing }
+    /// Work on the main thread, between a key and what the writer sees; `spellingAhead` is done in the
+    /// pause after a key, where only the next key can be waiting.
+    enum Stage { case spelling, spellingAhead, choosing }
 
     /// Touched only on `disk`.
     private var waiting = Data()
@@ -212,8 +213,10 @@ nonisolated final class InferenceProfiler: @unchecked Sendable {
         line.strip = use.timing?.strip
         line.read = use.timing?.read
         line.model = use.timing?.model
+        line.frozen = use.timing?.frozen
         line.missed = use.timing.flatMap { $0.missed > 0 ? $0.missed : nil }
         line.spelling = stages[.spelling].map(InferenceTime.milliseconds)
+        line.spellingAhead = stages[.spellingAhead].map(InferenceTime.milliseconds)
         line.choosing = stages[.choosing].map(InferenceTime.milliseconds)
         line.picked = use.pickedSlot
         line.listedAt = listed?.typed.count

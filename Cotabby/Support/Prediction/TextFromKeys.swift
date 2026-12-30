@@ -60,11 +60,21 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         var anyReadCanBeFromBefore = false
         /// Return was pressed, and what was typed since starts a line.
         var startsALine = false
+        /// The text given up for one read that contradicted it (`doubt`), until the reads after that one say
+        /// which of the two was wrong.
+        var doubted: Doubted?
 
         /// A key that tells nothing, or a field that went away, came on top of what is here.
         var andUnknownOnceMore: Unknown {
             Unknown(statesBefore: statesBefore, anyReadCanBeFromBefore: anyReadCanBeFromBefore || !typed.isEmpty || isDeletedInto)
         }
+    }
+
+    private struct Doubted: Equatable, Sendable {
+        let text: String
+        let earlier: [String]
+        /// The letters at its end that the keys typed one after the other.
+        let typed: String
     }
 
     /// As many of `statesBeforeAShortcut` as an app is ever keys behind.
@@ -74,14 +84,18 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// last thing to happen was something else (a Delete past them, an edit by Cotabby, a read
     /// that was believed). What is left to go by when the text turns out to be wrong (`doubt`).
     private var typedTail = ""
+    /// The app reports one break for a blank line, where the keys typed two (`followTheApp`).
+    private var tellsBlankLinesOnce = false
 
     /// Texts are compared by their last characters: the focus reader keeps only the last few
     /// thousand characters before the caret, so in a long document one typed key pushes a
     /// character out at the front and two readings never match as wholes. A shorter text is
     /// compared whole.
     static let comparedTailLength = 200
-    /// More states than a writer types keys in the longest time a host is waited for.
-    static let mostEarlierStates = 128
+    /// More states than a writer types keys in the longest time a host was seen frozen (twenty
+    /// seconds, some 130 keys). An old text that is no longer among them is taken for news, and the
+    /// strip went back a whole sentence.
+    static let mostEarlierStates = 512
     /// Stands for the unknown text in front of the letters typed since when a key is applied to
     /// it. A key that removes it (a Delete with nothing typed since) reached into text nobody
     /// knows, and nothing is known again.
@@ -132,6 +146,7 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// to be forgotten with the text: the first read of the new box was believed however old it was,
     /// and a fix counted on it deleted the wrong letters (`tommtomorrow`).
     mutating func loseTheField() {
+        tellsBlankLinesOnce = false
         guard let current = text else { return }
         let typed = typedTail, passed = statesOfTheBurst(behind: current.dropLast(typed.count))
         let before = earlier.filter { $0 != Self.end(of: current) }
@@ -222,6 +237,25 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         }
     }
 
+    /// The text was given up for one read, and `read` shows it again as the keys had it, with its last letters
+    /// still to come or all there: the odd read was the wrong one. A work chat app gives such a read when it
+    /// draws a line again after a fix. It then stayed a letter behind for as long as nobody typed, so no
+    /// read ever ended with every letter, and the next Tab found a text nobody could vouch for.
+    ///
+    /// The read has to show at least one of the letters typed. A text that was begun from an old read (the line
+    /// from before a click) is found again in that read, and is no less wrong for it.
+    private mutating func takeBackTheDoubt(shownBy read: String) -> Bool {
+        guard let doubted = unknown.doubted, unknown.typed.hasPrefix(doubted.typed),
+              (0..<doubted.typed.count).contains(where: { Self.isSameText(read, String(doubted.text.dropLast($0))) }) else { return false }
+        let since = unknown.typed.dropFirst(doubted.typed.count), typed = unknown.typed
+        text = doubted.text
+        earlier = doubted.earlier
+        unknown = Unknown()
+        for count in 0..<since.count { move(from: doubted.text + since.prefix(count), to: doubted.text + since.prefix(count + 1)) }
+        typedTail = typed
+        return true
+    }
+
     /// `read` is neither the text the keys left nor any state on the way to it: the text was wrong
     /// to begin with, or something else changed the field.
     ///
@@ -238,9 +272,10 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         guard let current = text, !holds(read), !isEarlierState(read), !typedTail.isEmpty else { return }
         // The app showing a key or two that are still on their way here contradicts nothing.
         for count in 1 ... Self.mostKeysDuringOneRead where Self.isSameText(String(read.dropLast(count)), current) { return }
-        let typed = typedTail
+        let typed = typedTail, doubted = Doubted(text: current, earlier: earlier, typed: typedTail)
         settle(on: nil)
         unknown.typed = typed
+        unknown.doubted = doubted
         if isShortOfTheKeys(read) { unknown.lastRead = read } else { settle(on: read) }
     }
 
@@ -259,7 +294,7 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     mutating func jump(to next: String, through steps: [String] = []) {
         if let current = text { remember(current) }
         steps.forEach { remember($0) }
-        text = next
+        text = asTheAppTells(next)
         typedTail = ""
         unknown = Unknown()
     }
@@ -296,20 +331,49 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// since. Those reads were all taken for an app that is behind, so nothing was believed
     /// until the writer paused: a quoted reply had no strip and its slips were not fixed. The
     /// two reads still grew by the keys typed between them, and that is the app publishing.
-    mutating func catchUp(with read: String) -> Bool {
+    ///
+    /// Not from the states the text had left behind before it became unknown (`isAtTheEnd`: nothing
+    /// follows the caret, so an old state is an old state and not the caret put back into the line). An
+    /// app 400 ms late is still working through them after an arrow, and they grow by letters too:
+    /// `othe`, `other`, with `for, ` typed since, read as the `r` of `for`, and the text became
+    /// `other, `. Every later read then disagreed with that and was believed as it stood, and a capital
+    /// was typed into the middle of a word.
+    ///
+    /// Nor from two reads between which the caret only moved (`hasOnlyMoved`). Right through `however |n `
+    /// makes the text before the caret grow by `n` and a space, and with `freind until` typed since, both
+    /// were letters of it: the text became `however n until`, and a fix landed on the word after its own.
+    mutating func catchUp(with read: String, isAtTheEnd: Bool = false, hasOnlyMoved: Bool = false) -> Bool {
+        if takeBackTheDoubt(shownBy: read) { return true }
+        if hasOnlyMoved {
+            // What is typed is measured against the place the caret has come to.
+            if text == nil { unknown.lastRead = read }
+            return false
+        }
+        if isAtTheEnd, wasLeftBehindBeforeTheUnknown(read) {
+            unknown.lastRead = nil
+            return false
+        }
         let before = unknown.lastRead, typed = Array(unknown.typed)
         unknown.lastRead = read
         guard let before else { return false }
         let shownCounts = Self.countsShown(of: typed, in: read, after: before)
         if shownCounts.isEmpty, !Self.ends(read, with: unknown.typed) {
+            // This way asks only that the read grew by letters typed somewhere since. Where reads from
+            // before the text was lost cannot be told from later ones, they grow by such letters too.
+            guard !unknown.anyReadCanBeFromBefore else { return false }
             return catchUp(withTheStartRewritten: typed, read: read, before: before)
         }
         guard shownCounts.count == 1, let shown = shownCounts.first else { return false }
+        // Words typed before the text was lost a second time are still on their way, and grow by letters
+        // of their own: `to`, `tom` with `more` typed since.
+        guard !unknown.anyReadCanBeFromBefore || shown >= Self.fewestLettersAmongOlderReads else { return false }
         statesPassed(from: String(typed[..<shown]), shownBy: read).forEach { remember($0) }
         text = read + String(typed[shown...])
         unknown = Unknown()
         return true
     }
+
+    private static let fewestLettersAmongOlderReads = 3
 
     /// `catchUp` for an app that changed what was typed first: the read before need not end
     /// with the keys it showed, only this one has to be it with the next keys added. The states
@@ -354,6 +418,90 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         let sinceTheFirstVisit = beforeReturn.firstIndex(of: Self.end(of: read)).map { beforeReturn[$0...] } ?? []
         earlier = sinceTheFirstVisit + states[shown...].dropLast().map { Self.end(of: above + $0) }
         text = above + typed
+        return true
+    }
+
+    /// The app shows what was typed in its own way, with the last letters all there or still to come. True when
+    /// `read` says so, and the text is then the app's. Two ways are known, both from a work chat app:
+    ///
+    /// - One break for a blank line. Every read under it contradicted the keys for the rest of the message.
+    ///   Only where a letter stands behind the break: until then one break is what an app that is late
+    ///   shows between the two Returns, and taken for this, a list typed into one lost its fixes.
+    /// - A word its own autocorrect changed, some letters after the writer had gone on. The text was given up
+    ///   for that read, and with no key to follow it nothing looked again: the next Tab typed nothing.
+    mutating func followTheApp(shownBy read: String) -> Bool {
+        guard let current = text, let last = read.last, !last.isNewline, !typedTail.isEmpty, !holds(read), !isEarlierState(read) else {
+            return false
+        }
+        for missing in 0 ..< min(typedTail.count, Self.mostKeysBehindTheAppsOwnWay) {
+            let state = String(current.dropLast(missing))
+            guard state.last == last else { continue }
+            let isOneBreak = !tellsBlankLinesOnce && Self.isSameWithSingleBreaks(read, state)
+            guard isOneBreak || Self.differsInOneEarlierWord(read, state) else { continue }
+            if isOneBreak { tellsBlankLinesOnce = true }
+            let now = read + String(current.suffix(missing))
+            // The states before this one may still be shown by an app that is behind.
+            (0 ..< missing).reversed().forEach { remember(String(now.dropLast($0 + 1))) }
+            text = now
+            return true
+        }
+        return false
+    }
+
+    /// More letters than are typed while an app puts its own correction in.
+    private static let mostKeysBehindTheAppsOwnWay = 32
+
+    private static func isSameWithSingleBreaks(_ read: String, _ state: String) -> Bool {
+        let kept = comparedTailLength + mostBreaksLeftOut
+        let (one, other) = (withSingleBreaks(String(read.suffix(kept))), withSingleBreaks(String(state.suffix(kept))))
+        return end(of: one) == end(of: other)
+    }
+
+    /// Whether the two texts are the same but for one word, with at least a space typed behind it.
+    private static func differsInOneEarlierWord(_ read: String, _ state: String) -> Bool {
+        let one = Array(read.suffix(comparedTailLength)), other = Array(state.suffix(comparedTailLength))
+        let same = zip(one.reversed(), other.reversed()).prefix { $0 == $1 }.count
+        guard let wordEnd = one.suffix(same).firstIndex(where: \.isWhitespace) else { return false }
+        let behind = one.count - wordEnd
+        let (oneHead, otherHead) = (one.dropLast(behind), other.dropLast(behind))
+        let word = oneHead.reversed().prefix { !$0.isWhitespace }, otherWord = otherHead.reversed().prefix { !$0.isWhitespace }
+        guard !word.isEmpty, !otherWord.isEmpty, abs(word.count - otherWord.count) <= 2 else { return false }
+        let before = oneHead.dropLast(word.count), otherBefore = otherHead.dropLast(otherWord.count)
+        // A long text is cut at the front, and not at the same letter where the words differ in length.
+        let isCut = read.count > comparedTailLength || state.count > comparedTailLength
+        let compared = min(before.count, otherBefore.count)
+        return (isCut || before.count == otherBefore.count) && before.suffix(compared).elementsEqual(otherBefore.suffix(compared))
+    }
+
+    /// The first letters typed after a message was sent never reached the box. True when `read` shows it.
+    ///
+    /// Teams needs a fifth of a second to send a message and empty its box, and what is typed into the
+    /// box in that time goes with it. The keys then held `yes adn i will` and the field ` adn i will`,
+    /// and no read was ever the text again or a state on the way to it. For as long as the writer
+    /// typed on, the message had no strip and no fixes, and Tab went to the app.
+    ///
+    /// Only from an emptied box, where the read is the whole text and not the end of one. Neither a
+    /// state of the new message (a late read of `yes ok yes` can be `yes`) nor one of the sent line is a
+    /// loss, and two letters are too few to tell. Where the sent line is not known, a second read has to
+    /// have grown by what was typed: an old line stands still.
+    mutating func loseTheStart(shownIn read: String) -> Bool {
+        let states: [String], before: [String]
+        if let text {
+            guard let emptied = earlier.lastIndex(of: "") else { return false }
+            (states, before) = (earlier[(emptied + 1)...] + [text], Array(earlier[..<emptied]))
+        } else {
+            guard unknown.startsALine, let last = unknown.lastRead, !last.isEmpty, last != read, read.hasPrefix(last) else { return false }
+            (states, before) = (unknown.passed + [unknown.typed], unknown.statesBefore)
+        }
+        guard let typed = states.last, typed.count < Self.mostTypedSinceUnknown, read.count >= 3 else { return false }
+        let shown = Self.plain(Substring(read))
+        guard !(states + before).contains(where: { Self.plain(Substring($0)) == shown }),
+              let state = states.first(where: { $0.count > read.count && Self.plain(Substring($0)).hasSuffix(shown) }) else { return false }
+        let lost = state.count - read.count
+        earlier = states.dropLast().filter { $0.count >= state.count }.map { String($0.dropFirst(lost)) }
+        text = String(typed.dropFirst(lost))
+        typedTail = String(typedTail.suffix(typed.count - lost))
+        unknown = Unknown()
         return true
     }
 
@@ -433,7 +581,8 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         // After an arrow and a Space the line from before both can end in a space too. It was believed
         // in an app 400 ms behind, and the Tab on the next word then found another text. Asked of a
         // Space only: a word cut and typed again ends in the same letters, and is then the text now.
-        if unknown.typed == " ", unknown.statesBefore.contains(Self.end(of: read)) { return true }
+        // Where the text was not known before that either, any space at the end may be the older one.
+        if unknown.typed == " ", unknown.anyReadCanBeFromBefore || unknown.statesBefore.contains(Self.end(of: read)) { return true }
         if unknown.startsALine, !Self.startsALine(in: read, with: unknown.typed) { return true }
         return !Self.ends(read, with: unknown.typed)
     }
@@ -484,6 +633,14 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
             || unknown.passed.contains { !$0.isEmpty && Self.ends(read, with: $0) }
     }
 
+    /// True when `read` is a state the text had left behind even before it became unknown: an app that was
+    /// several keys late then, and has not moved since.
+    func wasLeftBehindBeforeTheUnknown(_ read: String) -> Bool {
+        let end = Self.end(of: read)
+        guard text == nil, unknown.statesBefore.last != end else { return false }
+        return unknown.statesBefore.dropLast().contains(end)
+    }
+
     private static func plain(_ text: Substring) -> String {
         String(text.lowercased().map { character -> Character in
             switch character {
@@ -508,6 +665,15 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         if earlier.contains(end) { return true }
         // The text now with a capital of the app's own is news. Any state before it is not.
         return !Self.isSpelledAlike(Self.end(of: text), end) && Self.holds(end, among: earlier)
+    }
+
+    /// How many times the text has changed since it was `read`; nil when it never was that, and when it is
+    /// that now, though it may have been before as well (two messages in a row that start with the same
+    /// word). One or two is what an app that took a key for itself leaves missing, more is an app that has
+    /// stopped publishing.
+    func changesSince(_ read: String) -> Int? {
+        guard text != nil, !holds(read) else { return nil }
+        return earlier.lastIndex(of: Self.end(of: read)).map { earlier.count - $0 }
     }
 
     /// True when `read` is the text the keys left without the spaces at its end, and nothing
@@ -545,8 +711,13 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     /// The last characters are compared first: nearly every two states differ there, and the rest is
     /// two hundred characters to go through, for each state at each read.
     private static func holds(_ end: String, among states: [String]) -> Bool {
-        let last = plain(end.suffix(1))
-        return states.contains { $0 == end || plain($0.suffix(1)) == last && isSpelledAlike($0, end) }
+        let ending = end.last, last = plain(end.suffix(1))
+        return states.contains { state in
+            // Most states end in another plain letter, which is told without building a string.
+            if let own = state.last, let ending, own != ending, own.isASCII, ending.isASCII,
+               own.asciiValue.map({ $0 | 0x20 }) != ending.asciiValue.map({ $0 | 0x20 }) { return false }
+            return state == end || plain(state.suffix(1)) == last && isSpelledAlike(state, end)
+        }
     }
 
     private static func isSpelledAlike(_ one: String, _ other: String) -> Bool {
@@ -613,7 +784,7 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
 
     private mutating func move(from current: String, to next: String) {
         remember(current)
-        text = next
+        text = asTheAppTells(next)
     }
 
     /// `read` ends with everything typed since the text became unknown. Where a Delete brought that
@@ -665,7 +836,24 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         if earlier.count > Self.mostEarlierStates { earlier.removeFirst(earlier.count - Self.mostEarlierStates) }
     }
 
+    /// The end of `text` as it is compared: its last characters.
     private static func end(of text: String) -> String {
         String(text.suffix(comparedTailLength))
     }
+
+    /// `next` without a break just typed behind another, in an app that tells the two as one. Only that one: the
+    /// blocks of a quoted message further up do have two breaks between them.
+    private func asTheAppTells(_ next: String) -> String {
+        tellsBlankLinesOnce && next.last?.isNewline == true && next.dropLast().last?.isNewline == true ? String(next.dropLast()) : next
+    }
+
+    /// `text` with line breaks in a row told as one.
+    private static func withSingleBreaks(_ text: String) -> String {
+        var told: [Character] = []
+        for character in text where !(character.isNewline && told.last?.isNewline == true) { told.append(character) }
+        return String(told)
+    }
+
+    /// More breaks than a text as long as what is compared has blank lines.
+    private static let mostBreaksLeftOut = 40
 }

@@ -102,6 +102,14 @@ nonisolated enum PickLeftover {
         return .other
     }
 
+    /// Whether `read` shows the edit exactly as it was meant, with any number of the characters typed
+    /// since (`tail`) after it: enough to know that it landed, though not what the field holds now.
+    static func shows(_ pick: Pick, in read: String, followedBy tail: String) -> Bool {
+        // See `landing`: the text from before the edit can end just like the text after it.
+        guard pick.prefix == pick.typed || !TextFromKeys.isSameText(read, pick.stem + pick.prefix) else { return false }
+        return (0...min(tail.count, longestTail)).contains { TextFromKeys.isSameText(read, pick.expected + tail.prefix($0)) }
+    }
+
     /// How many of the replaced characters still stand in front of the typed word in `read`, or
     /// nil when the field does not read as an edit that lost Backspaces: it holds what the edit
     /// meant to leave, or something else altogether.

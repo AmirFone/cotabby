@@ -344,6 +344,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// at the new place a while later was swallowed as the habit Space after the pick.
     private var pickedAtUptime: UInt64 = 0
     private let longestPickFollowNanoseconds: UInt64
+    /// How long after the last key an app that has stopped telling about its text is waited for
+    /// (`isFrozen`).
+    private let longestFreezeNanoseconds: UInt64
     /// Counts the keys seen. A pick that is waiting for its second try (`retryPick`) belongs to
     /// the key that asked for it and is dropped when another key follows.
     private var keysSeen: UInt64 = 0
@@ -389,6 +392,10 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     private var cancellables = Set<AnyCancellable>()
 
     var onCaptureStateChanged: (() -> Void)?
+    /// The writer clicked or moved to another field: they are back, and may type in a moment.
+    var onWriterReturned: (() -> Void)?
+    /// The caret came to rest somewhere with nothing typed there yet, with this text before it.
+    var onCaretAtRest: ((_ textBefore: String) -> Void)?
     /// Invoked after a picked word has been typed, so the suggestion pipeline re-reads the field.
     var onCommitted: (() -> Void)?
     /// Invoked when a held key has been let go, so the field is read once and the strip drawn
@@ -440,8 +447,10 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         isAnotherPanelUp: @escaping () -> Bool = { false },
         idle: InlinePanelIdleTimer? = nil,
         heldKeyQuiet: TimeInterval = 0.15,
-        pickFollow: TimeInterval = 5
+        pickFollow: TimeInterval = 5,
+        longestFreeze: TimeInterval = 5
     ) {
+        longestFreezeNanoseconds = UInt64(longestFreeze * 1_000_000_000)
         self.heldKeyQuiet = heldKeyQuiet
         longestPickFollowNanoseconds = UInt64(pickFollow * 1_000_000_000)
         self.isAnotherPanelUp = isAnotherPanelUp
@@ -547,9 +556,72 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // Only for a moment after the key. A host that still has not shown a key after this long
         // is not going to (the app took the key for something else), and the field is then right
         // and the keys are wrong.
-        return isWithinTheLongestLag
-            && (keys.isEarlierState(precedingText) || keys.isShortOfTheKeys(precedingText) || isFromBeforeTheNewLine(precedingText)
-                || showsNothingTypedYet(precedingText))
+        if isWithinTheLongestLag, keys.isEarlierState(precedingText) || keys.isShortOfTheKeys(precedingText)
+            || isFromBeforeTheNewLine(precedingText) || showsNothingTypedYet(precedingText) { return true }
+        // Within that moment an old state is waited out as it is, so a freeze only has to be looked for after it.
+        return !isWithinTheLongestLag && isFrozen(at: precedingText)
+            || isStillAsBeforeTheMove(precedingText) || hasShownNothingSinceTheLastEdit
+    }
+
+    /// Whether the app has stopped telling about its text: `read` is a state the keys passed several
+    /// changes ago, and the last key is still recent.
+    ///
+    /// A work chat app does this for seconds at a time and then shows everything at once. The rule for
+    /// one missing key ("after this long the app took it for something else") was applied to it as
+    /// well: 1.2 s into a pause the old text was believed, the strip went back to a word written
+    /// long ago, and the next Tab was counted on that text. One key can go to the app's own menu.
+    /// Three in a row, with every one before them shown, is an app that is not reporting.
+    private func isFrozen(at read: String) -> Bool {
+        guard isWithinTheLongestFreeze, let changes = keys.changesSince(read) else { return false }
+        return changes >= Self.fewestChangesOfAFreeze
+    }
+
+    private static let fewestChangesOfAFreeze = 3
+
+    /// Whether the app was frozen when the writer clicked or pressed an arrow, and still shows that same
+    /// old text. Half a second after a click a read is taken to be from after it, and in a frozen app it
+    /// is not: a pick made then took out the letters the old text ended in, of a line that had long
+    /// gone on.
+    ///
+    /// Only for a move that changes no text. After an undo or a cut an old state can be the text now.
+    /// And only with the same text behind the caret as before the move, or none: an old state followed by
+    /// other text is the caret put back into the line by that very click.
+    private func isStillAsBeforeTheMove(_ read: String) -> Bool {
+        guard hasOnlyMovedTheCaret, keys.wasLeftBehindBeforeTheUnknown(read),
+              let context = focusModel.snapshot.context, context.precedingText == read,
+              isFromBeforeTheMoveIfOld(context),
+              let last = [lastKeyUptimeForLag, lastPointerDownUptime].compactMap({ $0 }).max() else { return false }
+        return DispatchTime.now().uptimeNanoseconds &- last < longestFreezeNanoseconds
+    }
+
+    /// The text is not known, and the app has shown nothing new since the last key that changed it. Which old
+    /// text that is cannot be told from the states here (Return and a Delete, then a click), only that a
+    /// key went into it afterwards.
+    private var hasShownNothingSinceTheLastEdit: Bool {
+        guard keys.text == nil, let edit = lastEditKeyUptime, let shown = frozenCaret.changedAt, shown < edit else { return false }
+        return DispatchTime.now().uptimeNanoseconds &- edit < longestFreezeNanoseconds
+    }
+
+    private var lastEditKeyUptime: UInt64?
+
+    /// The text became unknown by a click or an arrow, which leave it as it was.
+    private var hasOnlyMovedTheCaret = false {
+        didSet { textBehindTheCaretBeforeTheMove = hasOnlyMovedTheCaret ? focusModel.snapshot.context?.trailingText : nil }
+    }
+
+    /// What stood behind the caret when an arrow or a click moved it. Typing leaves it as it was and the move
+    /// does not, so a read that still has it is from before the move, wherever in the text the caret was.
+    private var textBehindTheCaretBeforeTheMove: String?
+
+    /// Whether an old text before the caret in `context` can only be an old read, and not the caret put
+    /// back into the line: nothing follows it, or what followed it before the move.
+    private func isFromBeforeTheMoveIfOld(_ context: FocusedInputSnapshot) -> Bool {
+        context.trailingText.allSatisfy(\.isNewline) || context.trailingText == textBehindTheCaretBeforeTheMove
+    }
+
+    private var isWithinTheLongestFreeze: Bool {
+        guard let lastKey = lastKeyUptimeForLag else { return false }
+        return DispatchTime.now().uptimeNanoseconds &- lastKey < longestFreezeNanoseconds
     }
 
     func alreadyShows(typed: String, in precedingText: String) -> Bool? {
@@ -603,6 +675,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// drawn a moment after the click it would take the next Tab there.
     func notePointerDown() {
         pointerDowns &+= 1
+        if field != nil, isEnabled() { onWriterReturned?() }
+        if keys.text != nil { hasOnlyMovedTheCaret = true }
         lastPointerDownUptime = DispatchTime.now().uptimeNanoseconds
         shownBeforeHeard = ""
         endGrace()
@@ -676,7 +750,10 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             // the keys would start again from text the key has already changed (an arrow to
             // the end of the line, everything selected and deleted). The wait starts over,
             // and ends with the first read that is believed.
-            guard !self.focusModel.lastReadWasNotBelieved else {
+            if let context = self.focusModel.snapshot.context { self.noteCaret(in: context) }
+            let isStillOld = self.hasShownNothingSinceTheLastEdit
+                || self.focusModel.snapshot.context.map { self.isStillAsBeforeTheMove($0.precedingText) } ?? false
+            guard !self.focusModel.lastReadWasNotBelieved, !isStillOld else {
                 self.settleOnTheFieldOnceQuiet()
                 return
             }
@@ -703,6 +780,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
               context.selection.length == 0, editToCheck == nil, awaited == nil else { return }
         keys.settle(on: context.precedingText)
         lastCaretRect = context.caretRect
+        if isEnabled() { onCaretAtRest?(context.precedingText) }
         if context.precedingText.allSatisfy(\.isWhitespace) { forgetTheTextThatWasHere() }
     }
 
@@ -772,6 +850,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
               !isCaretInsideAWord(givenTextNow: text), let prediction = predict(text) else { return }
         showOrAwait(Showing(prediction: prediction, caretRect: caretRect, focusChangeSequence: sequence, isStale: true), for: text)
     }
+
+    private var frozenCaret = FrozenCaret()
 
     /// The slowest a host is believed to be about a key. Publishing has been measured at up to
     /// 400 ms; three times that leaves room for a busy moment.
@@ -984,6 +1064,24 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
     }
 
+    private func noteCaret(in context: FocusedInputSnapshot) {
+        frozenCaret.noteRead(
+            context.precedingText, caretRect: context.caretRect, frame: context.inputFrameRect, at: DispatchTime.now().uptimeNanoseconds
+        )
+    }
+
+    /// Ends the check of an edit the moment a read shows it whole, with as many of the keys typed since
+    /// as the app has got to. Asked of every read, not only of one that has caught up with the keys
+    /// (`checksLastEdit`): in an app that is late, or frozen, a writer who types on never gives one,
+    /// and the check ran its full time and ended unverified though the field had shown the word.
+    private func confirmTheEditShown(by context: FocusedInputSnapshot?) {
+        guard let edit = editToCheck, let context, context.focusChangeSequence == field?.sequence, let now = keys.text,
+              now.hasPrefix(edit.pick.expected), PickLeftover.shows(
+                edit.pick, in: context.precedingText, followedBy: String(now.dropFirst(edit.pick.expected.count))
+              ) else { return }
+        finishCheck(of: edit, as: "landed", keys: now.count - edit.pick.expected.count)
+    }
+
     /// Deletes what an edit that lost Backspaces left (`kept` characters, the word, the writer's
     /// keys since) and types the word and those keys again. False when nothing was typed.
     private func repairs(_ edit: EditToCheck, leaving kept: Int, followedBy tail: String) -> Bool {
@@ -1064,6 +1162,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         guard SyntheticEventPoster.secondsUntilSettled == 0,
               DispatchTime.now().uptimeNanoseconds &- edit.typedAt >= Self.longestHostLagNanoseconds,
               !edit.pick.prefix.isEmpty else { return false }
+        // An app that dropped the edit still shows what was typed after it. One that shows none of
+        // that either is not reporting (`isFrozen`), and its old text says nothing about the edit.
+        if let now = keys.text, !TextFromKeys.isSameText(now, edit.pick.expected), isWithinTheLongestFreeze { return false }
         let before = edit.pick.stem + edit.pick.prefix
         if TextFromKeys.isSameText(read, before) { return true }
         return edit.what == "fix" && before.last == " " && TextFromKeys.isSameText(read, String(before.dropLast()))
@@ -1130,11 +1231,15 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         lastNotedText = ""
         keys.loseTheField()
         lastCaretRect = nil
+        frozenCaret = FrozenCaret()
         caretRectInTheEmptyField = nil
         textHeldTooLong = nil
         textBeforeUnconfirmedReturn = nil
         hide(because: "focus moved")
-        if field != nil { settleOnTheFieldOnceQuiet() }
+        if field != nil {
+            if isEnabled() { onWriterReturned?() }
+            settleOnTheFieldOnceQuiet()
+        }
     }
 
     /// Shows the strip now, or holds it for a moment when the language model is about to say which
@@ -1541,6 +1646,11 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// while an input method is composing, where Return only accepts its letters.
     private func noteInTheKeys(_ event: CapturedInputEvent) {
         guard !isKeyAlreadyInTheText else { return }
+        if event.kind == .textMutation {
+            let now = DispatchTime.now().uptimeNanoseconds
+            lastEditKeyUptime = now
+            frozenCaret.noteKey(at: now)
+        }
         if keys.isWaitingForAnyRead {
             wholeTextAtTheFirstKey = focusModel.snapshot.context.flatMap {
                 $0.selection.length == 0 ? $0.precedingText + $0.trailingText : nil
@@ -1552,6 +1662,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
         guard let old = keys.text, !old.isEmpty, let next = Self.text(old, afterReturn: event),
               !isComposingIME(), !isInSingleLineField else {
+            if keys.text != nil { hasOnlyMovedTheCaret = event.kind == .navigation }
             keys.apply(keepingStatesWhenUnknown: event.keyCode == KeyCode.delete) { Self.text($0, afterTyping: event) }
             if Self.text("", afterReturn: event) != nil, !isInSingleLineField, !isComposingIME() { keys.noteReturnIntoTheUnknown() }
             return
@@ -2329,8 +2440,11 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// goes in after that space, which the app has, and deletes nothing.
     private var appMayStillPublishTheLastKeys: Bool {
         if let read = focusModel.snapshot.context?.precedingText, keys.isMissingOnlyTheSpaceAtTheEnd(read) { return true }
+        // Longer than an app is ever late with a key: the writer who presses Tab has their own text
+        // and the strip in front of them, and the two agree. In an app that had stopped reporting,
+        // the ones who had read the strip for a second first were the ones whose Tab did nothing.
         guard let typed = lastTypingKeyUptime else { return false }
-        return DispatchTime.now().uptimeNanoseconds &- typed < Self.longestHostLagNanoseconds
+        return DispatchTime.now().uptimeNanoseconds &- typed < longestFreezeNanoseconds
     }
 
     /// Makes the strip the one for the text the keys left, when it is still the one from a key
@@ -2785,6 +2899,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     /// the word's space too, the next key is treated like one after a strip pick.
     func notePickTyped(expectedText: String, addedSpace: Bool, edit: PickLeftover.Pick? = nil) {
         guard !expectedText.isEmpty else { return }
+        // The strip for the next word is timed from this pick. Timed from the last key heard here, the
+        // record gave it the second or two the writer had spent choosing on the bar.
+        lastKeyUptimeNanoseconds = DispatchTime.now().uptimeNanoseconds
         if addedSpace { pickedText = expectedText }
         // That panel took the key that picked, so `observe` never saw it; the field has moved on
         // from the last settled read all the same.
@@ -2909,10 +3026,15 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
                 return
             }
             let text = self.focusModel.snapshot.context?.precedingText ?? ""
-            let end = String(text.suffix(min(text.count, 24)))
-            let endsAsPicked = text.hasSuffix(" ")
-                && (move.expected.hasSuffix(end) || move.earlier?.hasSuffix(end) == true)
             let keysNow = self.keysPastThePick
+            // A chat app tells its text and its caret one after the other, and the caret can be from
+            // before the pick's space while the space is there: then it stands right behind the caret.
+            let isCaretBeforeTheSpace = keysNow == move.keysSeen && !text.hasSuffix(" ")
+                && self.focusModel.snapshot.context?.trailingText.first == " "
+            let toTheSpace = isCaretBeforeTheSpace ? text + " " : text
+            let end = String(toTheSpace.suffix(min(toTheSpace.count, 24)))
+            let endsAsPicked = toTheSpace.hasSuffix(" ")
+                && (move.expected.hasSuffix(end) || move.earlier?.hasSuffix(end) == true)
             let isBehindThePick = keysNow == move.keysSeen && (edit.map { Self.isOnTheWay(text, to: $0.pick) } ?? false)
             // The writer's next letters may have gone to the app while the mark waited. They stand
             // between the pick's space and here: they are taken out with it and typed again, or the
@@ -3128,6 +3250,13 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     // MARK: - Presentation
 
     private func show(_ next: Showing, for text: String) {
+        var next = next
+        if let frozen = frozenCaret.milliseconds(at: DispatchTime.now().uptimeNanoseconds, with: text) {
+            stripUse.note(fieldFrozenFor: frozen)
+        }
+        if next.isStale, let place = frozenCaret.caretRect(for: text, at: DispatchTime.now().uptimeNanoseconds) {
+            next.caretRect = place
+        }
         // A strip still held back for the model's answer was for an earlier text. Drawn when its
         // wait ran out, it replaced the strip for the next word after a pick with the completions
         // of the word just picked, and a Tab on those typed nothing.
@@ -3169,6 +3298,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
     }
 
+    /// How much text stood behind the caret at the last read, without the line breaks that end the field.
+    private var lengthBehindTheCaretAtTheLastRead: Int?
+
     /// With the text unknown (a click, an arrow, another field) and a burst typed since, two
     /// reads that grow by the keys of that burst tell what the text is
     /// (`TextFromKeys.catchUp`). The next key then has its strip, and a word finished in the
@@ -3181,10 +3313,23 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         finishEditCheckTheKeysCannotTell()
         guard let context, context.focusChangeSequence == field?.sequence, context.selection.length == 0,
               editToCheck == nil else { return }
-        if keys.catchUp(with: context.precedingText) {
+        let behind = context.trailingText.utf16.count - context.trailingText.reversed().prefix(while: \.isNewline).count
+        // Typing leaves the text behind the caret as long as it was. A caret that moves on makes it shorter.
+        let hasOnlyMoved = lengthBehindTheCaretAtTheLastRead.map { behind < $0 } ?? false
+        lengthBehindTheCaretAtTheLastRead = behind
+        // Asked only until a read has shown what Return did: later the start of the text cannot go missing.
+        if textBeforeUnconfirmedReturn != nil || keys.text == nil, keys.loseTheStart(shownIn: context.precedingText) {
+            lastCaretRect = context.caretRect
+        } else if keys.catchUp(
+            with: context.precedingText, isAtTheEnd: isFromBeforeTheMoveIfOld(context), hasOnlyMoved: hasOnlyMoved
+        ) {
             lastCaretRect = context.caretRect
         } else if textBeforeUnconfirmedReturn == nil, !isComposingIME() {
-            keys.doubt(with: context.precedingText)
+            if keys.followTheApp(shownBy: context.precedingText) {
+                lastCaretRect = context.caretRect
+            } else {
+                keys.doubt(with: context.precedingText)
+            }
         }
     }
 
@@ -3228,6 +3373,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // property tells its subscribers before it changes.
         let readable = snapshot.context.flatMap { $0.isSecure ? nil : $0 }
         enterField(sequence: readable?.focusChangeSequence, element: readable?.elementIdentifier)
+        if let readable { noteCaret(in: readable) }
+        confirmTheEditShown(by: readable)
         settleKeys(onQuietRead: readable)
         catchUpWithTheKeys(on: readable)
         placeTheNewLine(on: readable)

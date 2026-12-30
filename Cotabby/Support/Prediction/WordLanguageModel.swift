@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 /// File overview:
@@ -294,7 +295,7 @@ nonisolated final class LanguageModelLexicon: Sendable {
         }
         let lower = estimate(lowerSpelling)
         let capital = estimate(capitalSpelling)
-        return Probabilities(lower: lower, capital: capital, combined: zip(lower, capital).map(Self.logSum))
+        return Probabilities(lower: lower, capital: capital, combined: Self.logSums(lower, capital))
     }
 
     /// Replaces the estimate in `probabilities` with the model's own numbers for every word whose
@@ -336,8 +337,31 @@ nonisolated final class LanguageModelLexicon: Sendable {
         isSpaced ? (spacedLower, spacedCapital) : (bareLower, bareCapital)
     }
 
+    /// `logSum` of each pair, with Accelerate's sweeps over whole arrays. One word at a time, the
+    /// exponential and the logarithm of 85,000 words were most of what an answer cost on top of the
+    /// model's own pass, on the slow cores this work is given.
+    static func logSums(_ first: [Float], _ second: [Float]) -> [Float] {
+        let count = vDSP_Length(first.count)
+        var length = Int32(first.count)
+        var high = [Float](repeating: 0, count: first.count), rest = high
+        vDSP_vmax(first, 1, second, 1, &high, 1, count)
+        vDSP_vmin(first, 1, second, 1, &rest, 1, count)
+        rest.withUnsafeMutableBufferPointer { rest in
+            guard let base = rest.baseAddress else { return }
+            // `vsub` takes away its first argument from its second.
+            vDSP_vsub(high, 1, base, 1, base, 1, count)
+            vvexpf(base, base, &length)
+            vvlog1pf(base, base, &length)
+            high.withUnsafeMutableBufferPointer { high in
+                // Neither spelling can be written: infinity less infinity above is no number.
+                for index in 0..<high.count where high[index] > -.infinity { high[index] += base[index] }
+            }
+        }
+        return high
+    }
+
     /// log(e^a + e^b) without leaving log space, which keeps tiny probabilities exact.
-    private static func logSum(_ first: Float, _ second: Float) -> Float {
+    static func logSum(_ first: Float, _ second: Float) -> Float {
         let high = max(first, second)
         return high == -.infinity ? high : high + log1p(exp(min(first, second) - high))
     }

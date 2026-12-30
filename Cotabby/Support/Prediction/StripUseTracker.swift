@@ -62,6 +62,9 @@ nonisolated struct StripUse: Equatable, Sendable {
         /// answer a read in time and the field was kept all the same (`UnansweredReadGrace`).
         /// Each one used to take the strip down.
         var missed = 0
+        /// The longest the app had shown nothing new while the writer typed on (`FrozenCaret`). Nil when
+        /// it kept up, and in records from before this was kept.
+        var frozen: Int?
     }
 
     struct Draw: Equatable, Sendable, Codable {
@@ -124,6 +127,13 @@ nonisolated struct StripUseTracker {
     mutating func note(modelPassTook milliseconds: Int) {
         var slowest = timing ?? .init()
         slowest.model = max(slowest.model, milliseconds)
+        timing = slowest
+    }
+
+    /// The app had shown nothing new for `milliseconds` while the current word was typed.
+    mutating func note(fieldFrozenFor milliseconds: Int) {
+        var slowest = timing ?? .init()
+        slowest.frozen = max(slowest.frozen ?? 0, milliseconds)
         timing = slowest
     }
 

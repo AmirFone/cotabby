@@ -79,10 +79,11 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
             if let slot = use.pickedSlot { object["picked"] = slot }
             if !use.draws.isEmpty { object["draws"] = use.draws.map { ["t": $0.typed, "w": $0.shown] as [String: Any] } }
             if let timing = use.timing {
-                object["lag"] = [
-                    "key": timing.key, "strip": timing.strip, "read": timing.read, "model": timing.model,
-                    "missed": timing.missed
+                var lag = [
+                    "key": timing.key, "strip": timing.strip, "read": timing.read, "model": timing.model, "missed": timing.missed
                 ]
+                lag["frozen"] = timing.frozen
+                object["lag"] = lag
             }
             if let preview = use.preview {
                 object["preview"] = ["w": preview.word, "share": preview.share, "own": preview.own, "spread": preview.spread]
@@ -172,7 +173,7 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
         let timing = (json["lag"] as? [String: Int]).map {
             StripUse.Timing(
                 key: $0["key"] ?? 0, strip: $0["strip"] ?? 0, read: $0["read"] ?? 0, model: $0["model"] ?? 0,
-                missed: $0["missed"] ?? 0
+                missed: $0["missed"] ?? 0, frozen: $0["frozen"]
             )
         }
         var use = StripUse(
