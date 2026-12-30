@@ -9,6 +9,10 @@ import CoreGraphics
 /// the first word of the block got a capital (`def` became `Def`). So the answer counts only when the
 /// text found there holds the word. When it does not, the pieces of text that do are looked at.
 ///
+/// The same goes for code found there. A word typed in the middle of a line under a block had the
+/// caret's place on the block for one read, and its fix was offered and not made. But changing code
+/// is worse than leaving a slip, so any code that holds the word keeps the answer "code".
+///
 /// Pure: `AXHelper` reads the pieces, this says which one the caret is in.
 nonisolated enum DrawnCodeAtCaret {
     /// A piece of text the app draws in one style.
@@ -21,13 +25,15 @@ nonisolated enum DrawnCodeAtCaret {
     /// - Parameters:
     ///   - word: the last letters before the caret, as last read; empty when there are none.
     ///   - hit: the piece at the caret's place, if that place is on a piece of text at all.
-    ///   - others: the field's pieces that hold `word`. Asked for only when `hit` does not.
+    ///   - others: the field's pieces that hold `word`. Asked for only when `hit` does not hold it.
     ///   - caret: the caret's frame as last read, in the coordinates of the pieces.
     static func isCode(word: String, hit: Piece?, others: () -> [Piece], caret: CGRect) -> Bool {
-        if let hit, hit.isCode || word.isEmpty || hit.text.contains(word) { return hit.isCode }
+        if let hit, word.isEmpty || hit.text.contains(word) { return hit.isCode }
         guard !word.isEmpty else { return false }
+        let holding = others().filter { $0.text.contains(word) }
+        if hit?.isCode == true { return holding.isEmpty || holding.contains(where: \.isCode) }
         // The same word can stand in the prose as well. The text moved by a line or two, so the nearest is meant.
-        let nearest = others().filter { $0.text.contains(word) }.min { abs($0.frame.midY - caret.midY) < abs($1.frame.midY - caret.midY) }
+        let nearest = holding.min { abs($0.frame.midY - caret.midY) < abs($1.frame.midY - caret.midY) }
         return nearest?.isCode ?? false
     }
 }

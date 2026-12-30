@@ -39,4 +39,30 @@ final class DrawnCodeAtCaretTests: XCTestCase {
         XCTAssertFalse(DrawnCodeAtCaret.isCode(word: "total", hit: nil, others: { [] }, caret: caret(y: 700)))
         XCTAssertFalse(DrawnCodeAtCaret.isCode(word: "", hit: nil, others: { [] }, caret: caret(y: 700)))
     }
+
+    func test_theCaretsPlaceIsOnTheCodeAbove_theWordIsProse() {
+        // #given a word typed in the prose under a block while the caret's place was read a line too high
+        let code = piece("let total = sum(rows)", y: 801, isCode: true)
+        let prose = piece("it should work and realy they did", y: 760, isCode: false)
+
+        // #then the code there does not hold the word, the prose does, and its fix is made
+        XCTAssertFalse(DrawnCodeAtCaret.isCode(word: "realy", hit: code, others: { [prose] }, caret: caret(y: 801)))
+    }
+
+    func test_theCaretsPlaceIsOnOtherCode_andCodeHoldsTheWord_isCode() {
+        // #given the word in the code as well as in the prose
+        let first = piece("let total = sum(rows)", y: 801, isCode: true), second = piece("retrun total", y: 780, isCode: true)
+        let prose = piece("the word is retrun", y: 795, isCode: false)
+
+        // #then nothing in code is changed for a word that may be there, however near the prose is
+        XCTAssertTrue(DrawnCodeAtCaret.isCode(word: "retrun", hit: first, others: { [prose, second] }, caret: caret(y: 801)))
+    }
+
+    func test_theCaretsPlaceIsOnCode_andTheWordIsNotFound_isCode() {
+        // #given code at the caret's place and the word nowhere, as when the app has not drawn it yet
+        let code = piece("let total", y: 801, isCode: true)
+
+        // #then the place is all there is to go by
+        XCTAssertTrue(DrawnCodeAtCaret.isCode(word: "retrun", hit: code, others: { [] }, caret: caret(y: 801)))
+    }
 }

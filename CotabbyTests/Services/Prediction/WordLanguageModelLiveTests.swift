@@ -40,6 +40,21 @@ final class WordLanguageModelLiveTests: XCTestCase {
         XCTAssertGreaterThan(likelier, usual)
     }
 
+    func test_afterASmileyOrABacktick_noRareNamesLeadTheAnswer() throws {
+        // #given text after which the model expects a sign and not a word
+        let service = try makeService()
+        for text in ["We tell them because it works :D ", "and then we:) ", "See you there :) ", "Look at (the first one) ", "It was fine and r"] {
+            // #when it is asked for the next word
+            let scores = try XCTUnwrap(answer(service, for: text))
+            let prefix = text.hasSuffix(" r") ? "r" : ""
+            let best = scores.best(prefix: prefix, limit: 5).map(\.word)
+
+            // #then the strip is not filled with names that only share a bare space
+            let names: Set = ["raphael", "ives", "ellington", "iva", "iberia"]
+            XCTAssertTrue(names.isDisjoint(with: best), "\(text): \(best)")
+        }
+    }
+
     /// Asks until the service has an answer for `text`, the way the strip does: ask, get nil, be
     /// called back, ask again.
     private func answer(_ service: WordLanguageModelService, for text: String, timeout: TimeInterval = 30) -> LanguageModelScores? {

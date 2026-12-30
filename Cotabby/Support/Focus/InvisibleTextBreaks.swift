@@ -38,6 +38,7 @@ import Foundation
 /// Pure and tiny: called once per field read by `FocusSnapshotResolver`.
 nonisolated enum InvisibleTextBreaks {
     private static let filler = String(repeating: "\u{2060}", count: 7)
+    private static let smiley = "\u{2060}\n\n"
     private static let joiners: Set<Unicode.Scalar> = ["\u{2060}", "\u{FEFF}"]
     ///
     /// U+FFFC, which stands in for a mention chip or an inline picture, is not among them: see
@@ -58,6 +59,34 @@ nonisolated enum InvisibleTextBreaks {
         bundleIdentifier?.hasPrefix("com.microsoft.teams") == true
     }
 
+    /// `text` with the smileys Teams drew in the middle of a line made plain spaces, as many as they take.
+    ///
+    /// A smiley is a picture there, told as a joiner and two line breaks. Read so, the word behind it began a
+    /// line: `we tell them :) because` got a capital B, and the strip had lost the sentence. But a new line
+    /// typed behind a smiley is told with the very same two breaks (`One :)`, Return, `two`), and has to stay
+    /// one. What follows tells them apart: in the same line that is the space behind the smiley, the
+    /// next smiley, or the editor's filler that holds the caret there. A smiley that begins its line is left,
+    /// since the word behind it begins the sentence all the same.
+    private static func withSmileysInTheirLine(_ text: String) -> String {
+        guard text.contains(smiley) else { return text }
+        let told = Array(text.unicodeScalars), drawn = Array(smiley.unicodeScalars)
+        var line = String.UnicodeScalarView()
+        var place = 0
+        while place < told.count {
+            let behind = place + drawn.count
+            if behind < told.count, told[place..<behind].elementsEqual(drawn),
+               let before = line.last, before != "\n",
+               told[behind] == " " || spaces.contains(told[behind]) || joiners.contains(told[behind]) {
+                line.append(contentsOf: drawn.map { _ in " " })
+                place = behind
+            } else {
+                line.append(told[place])
+                place += 1
+            }
+        }
+        return String(line)
+    }
+
     /// `text` with every invisible break replaced; the same string when it has none (the common
     /// case, checked first so a field without them costs one scan and no copy).
     static func readable(_ text: String, joinersEndLines: Bool) -> String {
@@ -69,7 +98,7 @@ nonisolated enum InvisibleTextBreaks {
         let joiner: Unicode.Scalar = joinersEndLines ? "\n" : " "
         var scalars = String.UnicodeScalarView()
         scalars.reserveCapacity(text.unicodeScalars.count)
-        for scalar in text.unicodeScalars {
+        for scalar in (joinersEndLines ? withSmileysInTheirLine(text) : text).unicodeScalars {
             if joiners.contains(scalar) {
                 scalars.append(joiner)
             } else if spaces.contains(scalar) {

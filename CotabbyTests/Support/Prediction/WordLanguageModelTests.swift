@@ -293,6 +293,35 @@ final class WordLanguageModelTests: XCTestCase {
         XCTAssertEqual(exp(answer.logProbability(of: "contribution") ?? 0), 0.3, accuracy: 0.001)
     }
 
+    func test_aBareSpaceNext_isNotSharedAmongTheFewWordsItIsAPieceOf() {
+        // #given a model that writes one rare name as a space and the name, and every other word as one piece
+        var pieces = Self.pieces
+        pieces[" "] = [16]
+        pieces[" ellery"] = [16, 17]
+        let lexicon = LanguageModelLexicon(entries: [("ellery", 1), ("went", 500), ("the", 9_499)], pieces: { pieces[$0] ?? [] })
+
+        // #when it expects a bare space, as in front of a smiley or a sign, and hardly a word
+        let answer = scores(lexicon, [16: 0.5, 5: 0.01])
+
+        // #then the name is as unlikely as it is rare, and does not lead the strip
+        XCTAssertEqual(exp(answer.logProbability(of: "ellery") ?? 0), 0.5 / 10_000, accuracy: 0.00001)
+        XCTAssertEqual(answer.best(prefix: "", limit: 1).map(\.word), ["went"])
+    }
+
+    func test_aBareSpaceNext_theExactPassStillReadsTheNameItself() {
+        // #given the same model
+        var pieces = Self.pieces
+        pieces[" "] = [16]
+        pieces[" ellery"] = [16, 17]
+        let lexicon = LanguageModelLexicon(entries: [("ellery", 1), ("went", 9_999)], pieces: { pieces[$0] ?? [] })
+
+        // #when the pass behind the space finds the name likely
+        let refined = refine(scores(lexicon, [16: 0.5]), piece: 16, next: [17: 0.8], endProbability: 0.1)
+
+        // #then it has the model's own number
+        XCTAssertEqual(exp(refined.logProbability(of: "ellery") ?? 0), 0.4, accuracy: 0.001)
+    }
+
     func test_capitalizedSpelling_isAddedToTheLowercaseOne() {
         // #given a sentence start, where the model expects `The` far more than `the`
         let lexicon = makeLexicon()

@@ -560,7 +560,7 @@ struct AXTextGeometryResolver {
         let normalizedRuns = runTexts.map(normalizedForMatching)
         let caret = min(max(caretOffset, 0), parent.length)
 
-        let anchored = anchoredRunRanges(normalizedRuns: normalizedRuns, parent: parent)
+        let anchored = anchoredRunRanges(normalizedRuns: normalizedRuns, parent: parent, caret: caret)
         guard !anchored.isEmpty else {
             guard runsEndWithTheText else { return legacyCumulativePlacement(runTexts: runTexts, caretOffset: caret) }
             // Only the last pieces were read, so their lengths are counted back from the end.
@@ -576,11 +576,13 @@ struct AXTextGeometryResolver {
     /// Anchors each run's text inside the parent value. Pass one accepts only boundary-clean
     /// matches, in order. Pass two retries the rejected runs with a plain search, but only inside
     /// the window between their nearest anchored neighbors, where a fused match cannot land in the
-    /// wrong region. Returns the anchored (runIndex, range) pairs in document order.
+    /// wrong region. Pass three finds the run of the caret's line when that line was edited since
+    /// (`editedRun`). Returns the anchored runs in document order.
     private static func anchoredRunRanges(
         normalizedRuns: [String],
-        parent: NSString
-    ) -> [(runIndex: Int, range: NSRange)] {
+        parent: NSString,
+        caret: Int
+    ) -> [AnchoredRun] {
         var matchedRanges = [NSRange?](repeating: nil, count: normalizedRuns.count)
 
         var searchLocation = 0
@@ -612,9 +614,66 @@ struct AXTextGeometryResolver {
             }
         }
 
-        return matchedRanges.enumerated().compactMap { index, range in
-            range.map { (index, $0) }
+        if let edited = editedRun(at: caret, normalizedRuns: normalizedRuns, matchedRanges: matchedRanges, parent: parent) {
+            matchedRanges[edited.index] = edited.range
         }
+
+        return matchedRanges.enumerated().compactMap { index, range in
+            range.map { AnchoredRun(runIndex: index, range: $0, runLength: normalizedRuns[index].utf16.count) }
+        }
+    }
+
+    /// Where a run's text stands in the parent value. `runLength` is the length of the run itself,
+    /// which its frame was measured with; the range is longer or shorter once the line was edited.
+    private struct AnchoredRun {
+        let runIndex: Int
+        let range: NSRange
+        let runLength: Int
+    }
+
+    /// The run the caret's line was before an edit in the middle of it, and that line's range, or nil.
+    ///
+    /// The runs are kept for a moment while the text is read at every key. A letter typed at the end
+    /// of a line leaves the kept run a part of the text, and it is still found. One typed in the
+    /// middle does not, and the run was skipped: the caret then stood at the end of the line above
+    /// for that read, the word strip jumped there, and a slip under a code block was taken for code
+    /// and left unfixed. An edit leaves what stands before and behind it as it was, so a line that
+    /// begins and ends like the run, for at least half of it, is that run.
+    ///
+    /// Only the caret's line is compared: a long text can have hundreds of runs, and this is done at
+    /// every key.
+    private static func editedRun(
+        at caret: Int, normalizedRuns: [String], matchedRanges: [NSRange?], parent: NSString
+    ) -> (index: Int, range: NSRange)? {
+        let previous = matchedRanges.lastIndex { $0.map { $0.location + $0.length <= caret } ?? false }
+        let next = matchedRanges.firstIndex { $0.map { $0.location >= caret } ?? false }
+        let first = previous.map { $0 + 1 } ?? 0, last = next ?? matchedRanges.count
+        // A run found around the caret needs no guess, and leaves none between its neighbours.
+        guard first < last, matchedRanges[first..<last].allSatisfy({ $0 == nil }) else { return nil }
+        let lowest = previous.flatMap { matchedRanges[$0] }.map { $0.location + $0.length } ?? 0
+        let highest = next.flatMap { matchedRanges[$0] }?.location ?? parent.length
+        var start = caret, end = caret
+        while start > lowest, !isNewline(parent.character(at: start - 1)) { start -= 1 }
+        while end < highest, !isNewline(parent.character(at: end)) { end += 1 }
+        let line = parent.substring(with: NSRange(location: start, length: end - start))
+
+        let best = (first..<last)
+            .map { (index: $0, shared: unitsShared(normalizedRuns[$0], line)) }
+            .max { $0.shared < $1.shared }
+        guard let best, best.shared >= 3, best.shared * 2 >= normalizedRuns[best.index].utf16.count else { return nil }
+        return (best.index, NSRange(location: start, length: end - start))
+    }
+
+    /// How many units two texts have in common at their beginnings and their ends together.
+    private static func unitsShared(_ one: String, _ other: String) -> Int {
+        let one = Array(one.utf16), other = Array(other.utf16)
+        let before = zip(one, other).prefix { $0 == $1 }.count
+        let behind = zip(one.dropFirst(before).reversed(), other.dropFirst(before).reversed()).prefix { $0 == $1 }.count
+        return before + behind
+    }
+
+    private static func isNewline(_ unit: unichar) -> Bool {
+        UnicodeScalar(unit).map(CharacterSet.newlines.contains) ?? false
     }
 
     /// Maps the caret offset onto the anchored runs: inside a range is proportional, inside a
@@ -624,7 +683,7 @@ struct AXTextGeometryResolver {
     /// by the unmatched trailing characters when they are extrapolable (see
     /// `CaretRunPlacement.trailingGapCharacters`).
     private static func placementAmongAnchors(
-        _ anchored: [(runIndex: Int, range: NSRange)],
+        _ anchored: [AnchoredRun],
         caret: Int,
         mode: CaretRunMappingMode,
         parent: NSString
@@ -648,8 +707,10 @@ struct AXTextGeometryResolver {
                 return CaretRunPlacement(runIndex: entry.runIndex, fraction: 0, mode: mode)
             }
             if caret <= entry.range.location + entry.range.length {
-                let fraction = entry.range.length > 0
-                    ? CGFloat(caret - entry.range.location) / CGFloat(entry.range.length)
+                // Of the run and not of the range: the frame still shows the run as it was, and the
+                // letters before an edit stand where they stood.
+                let fraction = entry.runLength > 0
+                    ? min(1, CGFloat(caret - entry.range.location) / CGFloat(entry.runLength))
                     : 1
                 return CaretRunPlacement(runIndex: entry.runIndex, fraction: fraction, mode: mode)
             }

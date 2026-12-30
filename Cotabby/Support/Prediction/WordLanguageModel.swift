@@ -159,6 +159,11 @@ nonisolated struct LanguageModelContext: Equatable, Sendable {
 /// words starting with the same piece. For a one-piece word the share is close to 1 and the number
 /// is nearly the model's own.
 ///
+/// One piece is shared by what is in no dictionary: the bare space. The model expects it in front of a
+/// smiley, a sign or more spaces, and it is also how it cuts a few rare names (a space, then `raphael`). They
+/// were given all of it between them, and stood in the strip behind every `:)`, and behind an `r`. For these
+/// the share is how common the word is among all words.
+///
 /// **Exact for a piece that matters.** Once the letters typed narrow the field to words that share
 /// a first piece (`shin`, `shins`, `shiny`), commonness is the wrong tie-break: after `my` the
 /// writer means `shins`. One more pass, with that piece added to the text, gives the probability of
@@ -218,6 +223,10 @@ nonisolated final class LanguageModelLexicon: Sendable {
         for (index, entry) in sorted.enumerated() { indexByWord[entry.word] = Int32(index) }
         self.indexByWord = indexByWord
 
+        let space = pieces(" ")
+        let bareSpace = space.count == 1 ? space[0] : nil
+        let allUses = sorted.reduce(0) { $0 + max($1.count, 1) }
+
         func spelling(_ write: (String) -> String) -> Spelling {
             let cut = sorted.map { pieces(write($0.word)) }
             let first = cut.map { $0.first ?? -1 }
@@ -231,6 +240,7 @@ nonisolated final class LanguageModelLexicon: Sendable {
                 pairTotals[pair(index), default: 0] += max(entry.count, 1)
                 byFirst[first[index], default: []].append(Int32(index))
             }
+            if let bareSpace, firstTotals[bareSpace] != nil { firstTotals[bareSpace] = allUses }
             var share = [Float](repeating: -.infinity, count: sorted.count)
             var pairShare = [Float](repeating: -.infinity, count: sorted.count)
             for (index, entry) in sorted.enumerated() where first[index] >= 0 {

@@ -292,4 +292,86 @@ final class CaretRunPlacementTests: XCTestCase {
 
         XCTAssertEqual(result?.trailingGapCharacters, 0)
     }
+
+    // MARK: - Typing in the middle of a line
+
+    /// The pieces of text are kept for a moment while the text itself is read at every key, so the
+    /// piece being typed into is one key old. The code line above it must not be taken for it.
+    private static let codeLine = "let total = sum(rows)"
+    private static let proseAsLastSeen = "The code above should work and they did not find anything"
+
+    private func placement(prose: String, caretAfter letters: String, runs: [String]) -> AXTextGeometryResolver.CaretRunPlacement? {
+        let start = "It is fine.\n" + Self.codeLine + "\n"
+        return AXTextGeometryResolver.caretRunPlacement(
+            runTexts: runs, parentText: start + prose, caretOffset: (start + letters).utf16.count
+        )
+    }
+
+    func test_placement_wordTypedInTheMiddleOfALine_staysInThatLine() throws {
+        // #given a word typed into the prose under a code line, and the pieces as they were before it
+        let runs = ["It is fine.", Self.codeLine, Self.proseAsLastSeen]
+        let letters = "The code above should work and realy "
+
+        // #when the caret is placed
+        let placed = try XCTUnwrap(placement(prose: letters + "they did not find anything", caretAfter: letters, runs: runs))
+
+        // #then it is in the prose, as many letters in as were typed
+        XCTAssertEqual(placed.runIndex, 2)
+        XCTAssertEqual(placed.fraction, CGFloat(letters.count) / CGFloat(Self.proseAsLastSeen.count), accuracy: 0.001)
+    }
+
+    func test_placement_wordReplacedInTheMiddleOfALine_staysInThatLine() throws {
+        // #given a slip in the middle that was just fixed, and the piece that still has the slip
+        let runs = ["It is fine.", Self.codeLine, "The code abvoe should work", "it is done"]
+        let letters = "The code above "
+
+        // #when the caret is placed behind the fix
+        let placed = try XCTUnwrap(placement(prose: letters + "should work\nit is done", caretAfter: letters, runs: runs))
+
+        // #then it is in that line and not in one of its neighbours
+        XCTAssertEqual(placed.runIndex, 2)
+        XCTAssertEqual(placed.fraction, 15.0 / 26.0, accuracy: 0.001)
+    }
+
+    func test_placement_lettersDeletedInTheMiddleOfALine_staysInThatLine() throws {
+        // #given a word taken out of the middle
+        let runs = ["It is fine.", Self.codeLine, Self.proseAsLastSeen]
+        let letters = "The code above should "
+
+        // #when the caret is placed where the word was
+        let placed = try XCTUnwrap(placement(prose: letters + "and they did not find anything", caretAfter: letters, runs: runs))
+
+        // #then it is in the prose
+        XCTAssertEqual(placed.runIndex, 2)
+        XCTAssertEqual(placed.fraction, CGFloat(letters.count) / CGFloat(Self.proseAsLastSeen.count), accuracy: 0.001)
+    }
+
+    func test_placement_aPieceThatIsNotInTheText_isStillLeftOut() throws {
+        // #given a piece the text does not hold, such as a hint the app draws in the box
+        let runs = ["It is fine.", Self.codeLine, "Press Return to send"]
+        let prose = "The code above should work"
+
+        // #when the caret is placed at the end of the text
+        let placed = try XCTUnwrap(placement(prose: prose, caretAfter: prose, runs: runs))
+
+        // #then that piece is not taken for the line being typed
+        XCTAssertEqual(placed.runIndex, 1)
+        XCTAssertEqual(placed.mode, .partiallyAligned)
+    }
+
+    func test_placement_hundredsOfPiecesThatDoNotMatch_costNoWait() {
+        // #given a long text none of whose pieces is found, as after a paste the app has not drawn yet
+        let runs = (0..<300).map { "old line \($0) " + String(repeating: "x", count: 60) }
+        let parent = (0..<300).map { "new text \($0) " + String(repeating: "y", count: 60) }.joined(separator: "\n")
+
+        // #when the caret is placed at its end, as it is at every key
+        let started = ContinuousClock.now
+        for _ in 0..<5 {
+            _ = AXTextGeometryResolver.caretRunPlacement(runTexts: runs, parentText: parent, caretOffset: parent.utf16.count)
+        }
+        let withThem = ContinuousClock.now - started
+
+        // #then it takes far less than a key (the limit is loose: this is an unoptimized build)
+        XCTAssertLessThan(withThem / 5, .milliseconds(150))
+    }
 }

@@ -127,4 +127,43 @@ final class InvisibleTextBreaksTests: XCTestCase {
         XCTAssertEqual(InvisibleTextBreaks.readable(Character("a")), "a")
         XCTAssertEqual(InvisibleTextBreaks.readable(Character("👩\u{200D}💻")), "👩\u{200D}💻")
     }
+
+    // MARK: - A smiley drawn in the line
+
+    /// A chat app draws a smiley as a picture, and tells it as a joiner and two line breaks. The texts are
+    /// as the app told them, with other words in them.
+    private let smiley = "\u{2060}\n\n"
+    private let filler = String(repeating: "\u{2060}", count: 7)
+
+    private func read(_ text: String) -> String {
+        let read = InvisibleTextBreaks.readable(text, joinersEndLines: true)
+        XCTAssertEqual(read.utf16.count, text.utf16.count, "every position stays where it was")
+        return read
+    }
+
+    func test_aSmileyInASentence_doesNotEndTheLine() {
+        // #given a sentence that goes on behind a smiley, just typed and as told a moment later
+        for text in ["We tell them \(smiley)\(filler)\u{A0}", "We tell them \(smiley)\u{A0}", "We tell them \(smiley)\(filler)"] {
+            // #then no line ends there, and the next word is given no capital
+            XCTAssertFalse(read(text).contains(where: \.isNewline), text.debugDescription)
+            XCTAssertFalse(SentenceCapitalization.isSentenceStart(read(text)), text.debugDescription)
+        }
+    }
+
+    func test_twoSmileysInASentence_doNotEndTheLine() {
+        XCTAssertFalse(read("it works \(smiley)\u{A0}\(smiley)\u{A0}and").contains(where: \.isNewline))
+        XCTAssertFalse(read("it works \(smiley)\(smiley)\u{A0}and").contains(where: \.isNewline))
+    }
+
+    func test_aLineThatEndsInASmiley_stillEnds() {
+        // #given a new line typed behind a smiley, which the app tells with the same two breaks
+        XCTAssertTrue(SentenceCapitalization.isSentenceStart(read("See you there \(smiley)")))
+        XCTAssertTrue(read("See you there \(smiley)two").hasSuffix("\ntwo"))
+        XCTAssertTrue(read("See you there \(smiley)\(smiley)two").hasSuffix("\ntwo"))
+    }
+
+    func test_aSmileyThatBeginsALine_leavesTheNextWordItsCapital() {
+        XCTAssertTrue(SentenceCapitalization.isSentenceStart(read("six\n\(smiley)\(filler)\u{A0}")))
+        XCTAssertTrue(SentenceCapitalization.isSentenceStart(read("\(smiley)\u{A0}")))
+    }
 }
