@@ -60,6 +60,48 @@ final class WordLanguageModelReadinessTests: XCTestCase {
         XCTAssertFalse(service.isReady(forTextBefore: "She said thsi "))
     }
 
+    func test_theFirstWordOfAMessage_isReadyHoweverMuchWasWrittenSince() throws {
+        // #given an empty box answered once, and more texts since than answers are kept for
+        let service = try makeService()
+        wait(until: { service.scores(forTextBefore: "") != nil })
+        for count in 1...12 { draw(String(repeating: "she said ", count: count), showing: [], on: service) }
+
+        // #then the next empty box has its answer at once: it is the same one every time
+        XCTAssertTrue(service.isReady(forTextBefore: ""))
+        XCTAssertNotNil(service.scores(forTextBefore: "s"))
+    }
+
+    func test_aMarkBehindAWord_hasTheStripAfterItsSpaceReady() throws {
+        for mark in [".", ",", "?", "!", ":", ";"] {
+            // #given a sentence that has just got its mark
+            let service = try makeService()
+            draw("She said that", showing: ["that"], on: service)
+            service.prepare(forTextBefore: "She said that" + mark, shown: [])
+
+            // #then the answer for the word after it is worked out before the Space
+            wait(until: { service.isReady(forTextBefore: "She said that" + mark + " ") })
+        }
+    }
+
+    func test_aNameNoListHas_hasTheNextStripReady() throws {
+        // #given letters no word in the list begins with, and nothing on the strip
+        let service = try makeService()
+        draw("She said Zorvak", showing: [], on: service)
+
+        // #then the text with the name as typed is ready before its Space
+        wait(until: { service.isReady(forTextBefore: "She said Zorvak ") })
+    }
+
+    func test_lettersThatMayStillBecomeAWord_areNotReadAsOne() throws {
+        // #given the first letters of a word in the list
+        let service = try makeService()
+        draw("She said wal", showing: ["walk"], on: service)
+        wait(until: { service.isReady(forTextBefore: "She said walk ") })
+
+        // #then no work goes into the letters as they stand
+        XCTAssertFalse(service.isReady(forTextBefore: "She said wal "))
+    }
+
     func test_aMoveToAnotherMessage_hasItsTextReadBeforeTheFirstLetter() throws {
         // #given a model at work in one field
         let service = try makeService()
@@ -87,6 +129,24 @@ final class WordLanguageModelReadinessTests: XCTestCase {
 
         // #then the strip that waits for the answer hears of it
         wait(until: { redraws == 1 })
+    }
+
+    func test_theMacWakesOrIsUnlocked_theModelIsWoken_howeverShortItsClockSaysTheRestWas() throws {
+        for event in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            // #given a model that ran just before the Mac slept: its clock stands still in the meantime
+            let profiler = InferenceProfiler(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+            let service = try makeService(profiler: profiler), mac = NotificationCenter()
+            service.wakeWithTheMac(mac)
+            draw("She said ", showing: [], on: service)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            let runs = profiler.runCount()
+
+            // #when the writer comes back to the Mac, without a click in any field
+            mac.post(name: event, object: nil)
+
+            // #then the model runs once before they type
+            wait(until: { profiler.runCount() == runs + 1 })
+        }
     }
 
     func test_aModelThatHasJustRun_isNotWoken() throws {

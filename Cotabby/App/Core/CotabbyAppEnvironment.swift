@@ -68,6 +68,7 @@ final class CotabbyAppEnvironment {
         settings: SuggestionSettingsModel, memory: PersonalCorrectionMemory
     ) {
         strip.onWriterReturned = { model.wake() }
+        model.wakeWithTheMac()
         strip.onCaretAtRest = { model.getReady(forTextBefore: $0) }
         spelling.onFixForeseen = { model.getReady(forTextAfterFix: $0) }
         // Two look-ups in tables, asked for each letter; the engine's own fixes come by `onFixForeseen`.
@@ -719,6 +720,7 @@ final class CotabbyAppEnvironment {
             },
             idle: inlinePanelIdle
         )
+        wordLanguageModel.isWritersOwnWord = { personalVocabulary.preferredCasing(of: $0) != nil || myWords.contains($0) }
         Self.keepTheModelReady(
             wordLanguageModel, strip: wordPredictionController, spelling: suggestionCoordinator,
             settings: suggestionSettings, memory: personalCorrectionMemory

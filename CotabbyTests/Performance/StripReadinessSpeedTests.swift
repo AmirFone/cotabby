@@ -12,7 +12,22 @@ final class StripReadinessSpeedTests: XCTestCase {
     Can you check whether the new version is already on the server? If it is not there yet we can wait until tomorrow.
     """
 
-    func test_speed_stripReadyAtTheSpace() throws {
+    /// Short messages as they go into a chat box, each into an emptied one, with names and marks in them.
+    private static let messages = [
+        "Morning, did the import finish?", "Yes, Zorvak looked at it. The totals are right now.", "Great, thanks!",
+        "Can you ask Quillon about the new tables? They were empty on Friday, but nobody told us.",
+        "Sure. Quillon is out today, so Zorvak will check them.", "Ok, then we wait. Tell me when it is done, please.",
+        "It is done. Three tables had old dates, the rest was fine.", "Perfect, see you tomorrow!"
+    ]
+
+    func test_speed_stripReadyAtTheSpace() throws { try measure([Self.text], as: "strip ready at the Space") }
+
+    func test_speed_stripReadyInShortMessages() throws { try measure(Self.messages, as: "strip ready in short messages") }
+
+    /// `TEST_RUNNER_KEY_MS=80` types faster than the 150 ms a key the published numbers are for.
+    private static let key = (ProcessInfo.processInfo.environment["KEY_MS"].flatMap(Double.init) ?? 150) / 1_000
+
+    private func measure(_ messages: [String], as name: String) throws {
         guard let path = ProcessInfo.processInfo.environment["WORD_LM_FILE"] else {
             throw XCTSkip("Set TEST_RUNNER_WORD_LM_FILE to run against a real model")
         }
@@ -39,12 +54,20 @@ final class StripReadinessSpeedTests: XCTestCase {
         while service.scores(forTextBefore: "I ") == nil, Date() < loaded { pause(0.02) }
 
         var typed = "", ready = 0, picks = 0, finished = 0
-        for (index, word) in Self.text.split(separator: " ").map(String.init).enumerated() {
+        for (index, word) in messages.flatMap({ [""] + $0.split(separator: " ").map(String.init) }).enumerated() {
+            // The message before was sent: the box is empty, and the first letter wants a strip.
+            if word.isEmpty {
+                typed = ""
+                finished += 1
+                if service.scores(forTextBefore: typed) != nil { ready += 1 }
+                pause(0.3)
+                continue
+            }
             var picked = false
             for letter in word {
                 typed.append(letter)
                 let shown = words(for: typed)
-                pause(0.15)
+                pause(Self.key)
                 // Every third word is taken from the strip as soon as it leads there.
                 let letters = typed.reversed().prefix { $0.isLetter }.count
                 if index % 3 == 0, letters > 0, letters < word.count, shown.first == word {
@@ -57,7 +80,7 @@ final class StripReadinessSpeedTests: XCTestCase {
             finished += 1
             _ = words(for: typed)
             if !service.isAnswerPending(forTextBefore: typed) { ready += 1 }
-            pause(picked ? 0.25 : 0.15)
+            pause(picked ? Self.key + 0.1 : Self.key)
         }
         pause(0.3)
         profiler.waitUntilWritten()
@@ -65,7 +88,7 @@ final class StripReadinessSpeedTests: XCTestCase {
             .compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
             .filter { $0["event"] as? String == "pass" && $0["kind"] as? String != "load" && ($0["decodes"] as? Int ?? 0) > 0 } ?? []
         let busy = runs.compactMap { $0["total"] as? Double }.reduce(0, +)
-        print("SPEED strip ready at the Space: \(ready) of \(finished) (\(picks) picked)")
+        print("SPEED \(name): \(ready) of \(finished) (\(picks) picked)")
         print("SPEED model runs: \(runs.count), busy \(Int(busy)) ms, \(String(format: "%.1f", Double(runs.count) / Double(finished))) a word")
         XCTAssertGreaterThan(ready, 0)
     }

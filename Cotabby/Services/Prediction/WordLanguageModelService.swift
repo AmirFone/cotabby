@@ -1,3 +1,5 @@
+import AppKit
+import Combine
 import Foundation
 import Logging
 
@@ -180,7 +182,7 @@ final class WordLanguageModelService {
 
     /// Loads the model ahead of the first word, so that word does not pay for the load.
     func warmUp() {
-        request(LanguageModelContext.Key(text: myWords?.modelLine ?? "", isSpaced: false))
+        request(emptyText)
     }
 
     /// The writer is back (a click, another field, another app) and may be about to type. A model that has
@@ -191,6 +193,26 @@ final class WordLanguageModelService {
         lastAskedAt = ModelWork.now()
         worker.request(.wake) { _ in .warmUp }
     }
+
+    /// Wakes the model with the Mac or its screen: a writer who comes back to a caret that never moved clicks
+    /// nowhere before typing. However long the rest was by `ModelWork.now`, whose clock stands still while the
+    /// Mac sleeps.
+    func wakeWithTheMac(_ center: NotificationCenter = NSWorkspace.shared.notificationCenter) {
+        let events = [
+            NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification
+        ]
+        macWakes = Publishers.MergeMany(events.map { center.publisher(for: $0) })
+            // They come together. One run is enough, and it is not worth waiting for the last of them.
+            .throttle(for: .seconds(5), scheduler: DispatchQueue.main, latest: false)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.lastAskedAt = 0
+                    self?.wake()
+                }
+            }
+    }
+
+    private var macWakes: AnyCancellable?
 
     private static let restWorthWakingFrom: UInt64 = 20_000_000_000
     private var lastAskedAt: UInt64 = 0
@@ -256,27 +278,41 @@ final class WordLanguageModelService {
     /// habits and their slips count there and not here). Over two recorded days these two would have
     /// had the next strip ready for 81 words in 100, where the one guess had it for 62.
     func prepare(forTextBefore fieldText: String, shown words: [String]) {
+        // Behind a mark there are no letters to finish, only the Space to come.
+        if let mark = fieldText.last, Self.marksBeforeASpace.contains(mark), fieldText.dropLast().last?.isLetter == true {
+            return getReady(forTextAfterFix: fieldText + " ")
+        }
         guard preparation.isToBeSent else { return }
         let text = textRead(forTextBefore: fieldText)
         if let latest, let context = modelContext(forTextBefore: fieldText), context.key == latest.key, !context.prefix.isEmpty {
             preparation.ahead = Self.textsAhead(
                 textBefore: text, typed: context.prefix, shown: words, scores: latest, preface: myWords?.modelLine ?? "",
-                wordAfterItsSpace: wordAfterItsSpace
+                wordAfterItsSpace: wordAfterItsSpace, isOwnWord: isWritersOwnWord
             )
         }
         sendPreparation()
     }
 
+    private static let marksBeforeASpace: Set<Character> = [".", ",", "?", "!", ":", ";"]
+
+    /// Whether a word that is in no list is one the writer uses: their names and work terms. Nil asks nobody.
+    var isWritersOwnWord: ((String) -> Bool)?
+
     /// The texts to read ahead for `typed` at the end of `text`, likeliest first.
+    ///
+    /// The word as typed counts when it can be finished: it is in the list, it is the writer's own
+    /// (`isOwnWord`), or no word in the list begins with it, so nothing else will come of it. Such names were
+    /// left out, and after a word that never stood on the strip the next one was late in one of three.
     static func textsAhead(
         textBefore text: String, typed: String, shown words: [String], scores: LanguageModelScores, preface: String = "",
-        wordAfterItsSpace: ((_ typed: String, _ textBefore: String) -> String?)? = nil
+        wordAfterItsSpace: ((_ typed: String, _ textBefore: String) -> String?)? = nil, isOwnWord: ((String) -> Bool)? = nil
     ) -> [LanguageModelContext.Key] {
-        let before = Self.text(text, withoutLast: typed)
+        let before = Self.text(text, withoutLast: typed), lowercased = typed.lowercased()
         var endings: [String] = []
         if let becomes = wordAfterItsSpace?(typed, before) {
             endings.append(becomes)
-        } else if scores.lexicon.index(of: typed.lowercased()) != nil {
+        } else if scores.lexicon.index(of: lowercased) != nil || scores.lexicon.range(ofPrefix: lowercased).isEmpty
+            || isOwnWord?(typed) == true {
             endings.append(typed)
         }
         if let first = words.first { endings.append(first) }
@@ -393,8 +429,13 @@ final class WordLanguageModelService {
     private func keep(_ scores: LanguageModelScores) {
         known.removeAll { $0.key == scores.key }
         known.append(scores)
-        if known.count > Self.answersKept { known.removeFirst(known.count - Self.answersKept) }
+        while known.count > Self.answersKept, let oldest = known.firstIndex(where: { $0.key != emptyText }) { known.remove(at: oldest) }
     }
+
+    /// What the model is asked in an empty box. Its answer is the same every time and is never let go:
+    /// the first word of a message was late in one of three on two recorded days, while the model worked
+    /// out again what it had said for the message before.
+    private var emptyText: LanguageModelContext.Key { LanguageModelContext.Key(text: myWords?.modelLine ?? "", isSpaced: false) }
 
     /// What became of an answer, for the inference profile (`InferencePassLine.fate`). It says how
     /// much of the model's work anybody read: a `late` answer cost a whole pass and was thrown away.
