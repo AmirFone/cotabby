@@ -1151,6 +1151,7 @@
 		F28293E59121DBD6241BA551 /* EmojiPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 871C7A27BAB5A510273D0A19 /* EmojiPickerView.swift */; };
 		F2919788D0F55970FCCCA8BD /* FocusSessionScopedCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43EBAC4CC8B8B8266F3E4DA1 /* FocusSessionScopedCache.swift */; };
 		F29F427D5565FCD5E54C376C /* SurfaceContextCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EFC3DDE7528C434BB3446C4 /* SurfaceContextCache.swift */; };
+		F30AC8785C980C6C5954A4D2 /* FocusedInputPollingSignatureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24FDBA52AECB52849234B2AD /* FocusedInputPollingSignatureTests.swift */; };
 		F32559EB4BE478324CA18B96 /* EmojiQueryRunTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 626861231138509BCD7BB6EA /* EmojiQueryRunTests.swift */; };
 		F35738A5EFCE7C2A737F08C9 /* EmojiPickerModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68ADAFFD5031EBFA70CD62BB /* EmojiPickerModelsTests.swift */; };
 		F38776739B0987C0E3F2D343 /* SettingsSearchRankerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95C62A4403E4815004C6FCB8 /* SettingsSearchRankerTests.swift */; };
@@ -1323,6 +1324,7 @@
 		22FA75F9AD318B9084B23ECF /* PostExhaustionAcceptanceState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostExhaustionAcceptanceState.swift; sourceTree = "<group>"; };
 		230D7E2D74E8589534EEE4BF /* technical_words_en.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = technical_words_en.txt; sourceTree = "<group>"; };
 		238DF9B4241D69B9E52FDD7E /* doc-06-arrows.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "doc-06-arrows.txt"; sourceTree = "<group>"; };
+		24FDBA52AECB52849234B2AD /* FocusedInputPollingSignatureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusedInputPollingSignatureTests.swift; sourceTree = "<group>"; };
 		2559228BB102022DC48193D9 /* AboutPaneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutPaneView.swift; sourceTree = "<group>"; };
 		2576B762374F4D3CD8347AD4 /* WelcomeKeybindStepView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeKeybindStepView.swift; sourceTree = "<group>"; };
 		25C4859A89B59938DB905377 /* SuggestionCoordinatorLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuggestionCoordinatorLifecycleTests.swift; sourceTree = "<group>"; };
@@ -3844,6 +3846,7 @@
 				B9BD4D94E361394D2D4852F2 /* Caching */,
 				897C557169095366F8CD23F6 /* Chromium */,
 				68DEAC120C5364786CEE3502 /* Resolution */,
+				24FDBA52AECB52849234B2AD /* FocusedInputPollingSignatureTests.swift */,
 			);
 			path = Focus;
 			sourceTree = "<group>";
@@ -5322,6 +5325,7 @@
 				CEB972329AA694F8483433C2 /* FocusSnapshotResolverSelectionTests.swift in Sources */,
 				0FAF4AB4C91E4FB8C65B48A0 /* FocusSnapshotResolverTextWindowTests.swift in Sources */,
 				C6EE8C731928DB2A26945127 /* FocusTrackingModelTests.swift in Sources */,
+				F30AC8785C980C6C5954A4D2 /* FocusedInputPollingSignatureTests.swift in Sources */,
 				5F2BFD0D7718CC774F03FBE0 /* FoundationModelAvailabilityServiceTests.swift in Sources */,
 				AC3A30CDDFE6ED0A0D87005F /* FoundationModelDriftEvalTests.swift in Sources */,
 				618D4034FFE4F4DF908510BF /* FrontAppSpeedTests.swift in Sources */,

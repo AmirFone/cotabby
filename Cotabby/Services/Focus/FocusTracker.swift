@@ -485,11 +485,14 @@ final class FocusTracker {
         }
 
         let nextSignature = FocusedInputPollingSignature(context: context)
-        guard nextSignature != lastFocusedInputSignature else {
+        let isSameField = lastFocusedInputSignature.map(nextSignature.isSameField(as:)) ?? false
+        // Kept up to date in the same field too: a field that drifts is compared with where it was
+        // a moment ago, not with where it began.
+        lastFocusedInputSignature = nextSignature
+        guard !isSameField else {
             return FocusCaptureResult(snapshot: firstPassSnapshot, didChangeFocusedInput: false)
         }
 
-        lastFocusedInputSignature = nextSignature
         focusChangeSequence += 1
 
         let finalSnapshot = snapshotResolver.resolveSnapshot(
@@ -632,50 +635,41 @@ private struct FocusCaptureResult {
 /// Stable-enough identity for one focused input as observed by polling.
 ///
 /// Text, selection, and caret position are deliberately excluded. Those can change inside the same
-/// field and should not restart the visual-context session. The input frame is preferred over the
-/// AX element id because AX identifiers are derived from Core Foundation object identity, which can
-/// be recycled by macOS.
-private struct FocusedInputPollingSignature: Equatable {
-    let bundleIdentifier: String
-    let processIdentifier: Int32
-    let role: String
-    let subrole: String?
-    let fieldAnchor: FieldAnchor
+/// field and should not restart the visual-context session.
+///
+/// A field has two names, and neither is enough alone. Its frame changes while the writer types: a
+/// message box grows a line, and a web notes app whose page is one text area (Onesheet) grows with every row
+/// and moves for half a second when a section opens. Its AX identifier is derived from Core
+/// Foundation object identity, which macOS can recycle, and some hosts hand out a new element for a
+/// field that stays where it is. So the same frame is the same field, and so is the same identifier
+/// as long as the field still overlaps where it was.
+///
+/// Internal rather than private so the rule can be tested without a live Accessibility element.
+struct FocusedInputPollingSignature {
+    private let bundleIdentifier: String
+    private let processIdentifier: Int32
+    private let role: String
+    private let subrole: String?
+    private let elementIdentifier: String
+    private let frame: CGRect?
 
     init(context: FocusedInputSnapshot) {
         bundleIdentifier = context.bundleIdentifier
         processIdentifier = context.processIdentifier
         role = context.role
         subrole = context.subrole
-        fieldAnchor = FieldAnchor(
-            inputFrame: context.inputFrameRect,
-            fallbackElementIdentifier: context.elementIdentifier
-        )
-    }
-}
-
-private extension FocusedInputPollingSignature {
-    struct FieldAnchor: Equatable {
-        let roundedInputFrame: RoundedRect?
-        let fallbackElementIdentifier: String?
-
-        init(inputFrame: CGRect?, fallbackElementIdentifier: String) {
-            roundedInputFrame = inputFrame.map { RoundedRect(rect: $0) }
-            self.fallbackElementIdentifier = roundedInputFrame == nil ? fallbackElementIdentifier : nil
+        elementIdentifier = context.elementIdentifier
+        frame = context.inputFrameRect.map {
+            CGRect(x: $0.minX.rounded(), y: $0.minY.rounded(), width: $0.width.rounded(), height: $0.height.rounded())
         }
     }
 
-    struct RoundedRect: Equatable {
-        let minX: Int
-        let minY: Int
-        let width: Int
-        let height: Int
-
-        init(rect: CGRect) {
-            minX = Int(rect.minX.rounded())
-            minY = Int(rect.minY.rounded())
-            width = Int(rect.width.rounded())
-            height = Int(rect.height.rounded())
-        }
+    func isSameField(as earlier: Self) -> Bool {
+        guard bundleIdentifier == earlier.bundleIdentifier, processIdentifier == earlier.processIdentifier,
+              role == earlier.role, subrole == earlier.subrole else { return false }
+        let isSameElement = elementIdentifier == earlier.elementIdentifier
+        // An app too busy to tell a frame has not moved its field.
+        guard let frame, let earlierFrame = earlier.frame else { return isSameElement }
+        return frame == earlierFrame || isSameElement && frame.intersects(earlierFrame)
     }
 }
