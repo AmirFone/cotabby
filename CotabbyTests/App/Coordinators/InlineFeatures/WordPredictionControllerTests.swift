@@ -3870,6 +3870,102 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertTrue(harness.controller.isBehindTheKeys("I want to "))
     }
 
+    func test_boxGoneForOneRead_thenACaretALetterBack_noEditIsCountedOnThatRead() {
+        // #given a slip typed in a reply box that is no text field for one read, before the last letter
+        let harness = makeHarness(precedingText: "we have beginin")
+        harness.controller.start()
+        harness.note("we have beginin")
+        harness.focus.loseTheField()
+        _ = harness.controller.observe(Self.typed("g"))
+        harness.focus.publish(precedingText: "we have begining", focusChangeSequence: 1)
+        harness.note("we have begining")
+
+        // #when the next read has the caret from before that letter
+        harness.focus.publish(precedingText: "we have beginin", focusChangeSequence: 1, trailingText: "g")
+        harness.note("we have beginin")
+
+        // #then nothing is fixed on it: a letter too few would go (`bbegin in`)
+        XCTAssertFalse(harness.controller.canPlaceAnEdit(on: "we have beginin"))
+        XCTAssertNotEqual(harness.controller.textAfterKeys(typing: " "), "we have beginin ")
+
+        // #and the read that has every letter is the text again
+        harness.focus.publish(precedingText: "we have begining", focusChangeSequence: 1)
+        XCTAssertEqual(harness.controller.textAfterKeys(typing: " "), "we have begining ")
+    }
+
+    func test_lineDeleted_andTheNextTypedInASlowApp_noEditIsCountedOnAnOldRead() {
+        // #given a line deleted with Command+Delete, and the next typed before the app shows its first word
+        let harness = makeHarness(precedingText: "an old line")
+        harness.controller.start()
+        harness.note("an old line")
+        _ = harness.controller.observe(Self.key(51, flags: .maskCommand))
+        "under from".forEach { _ = harness.controller.observe(Self.typed(String($0))) }
+        for read in ["unde", "under"] { harness.focus.publish(precedingText: read, focusChangeSequence: 1) }
+
+        // #when a read has the caret a letter back from there
+        harness.focus.publish(precedingText: "unde", focusChangeSequence: 1, trailingText: "r")
+        harness.note("unde")
+
+        // #then the text is not that read with the next key behind it, and no edit is counted on it (`underUnder`)
+        XCTAssertFalse(harness.controller.canPlaceAnEdit(on: "unde"))
+        XCTAssertNotEqual(harness.controller.textAfterKeys(typing: " "), "unde ")
+    }
+
+    func test_theTextIsFoundAgainWhileTheWriterPauses_theStripIsDrawnThen() {
+        // #given letters typed after the box was gone for one read, in an app that is behind
+        let harness = makeHarness(precedingText: "I ")
+        harness.controller.start()
+        harness.note("I ")
+        harness.focus.loseTheField()
+        "want to g".forEach { _ = harness.controller.observe(Self.typed(String($0))) }
+        XCTAssertTrue(harness.panel.isHidden)
+
+        // #when two reads tell what the text is, and the last one has the caret a letter back
+        for read in ["I want t", "I want to", "I want to g"] { harness.focus.publish(precedingText: read, focusChangeSequence: 1) }
+        harness.focus.publish(precedingText: "I want to ", focusChangeSequence: 1, trailingText: "g")
+        harness.note("I want to ")
+
+        // #then the writer looks at the strip for what they typed, and need not press a key for it
+        XCTAssertFalse(harness.panel.isHidden)
+        XCTAssertEqual(harness.panel.words.first, "go")
+        XCTAssertEqual(harness.controller.textAfterKeys(typing: ""), "I want to g")
+    }
+
+    func test_twoDeletesInASlowApp_aCaretALetterBackIsNotTheFirstOfThem() {
+        // #given Delete pressed behind `other. ` in an app that has not acted on it, and a read with the caret a
+        // letter back: before the caret it has just what the Delete leaves, and the space still stands behind it
+        let harness = makeHarness(precedingText: "weird \nother. ")
+        harness.controller.start()
+        harness.note("weird \nother. ")
+        _ = harness.controller.observe(Self.backspace)
+        harness.focus.publish(precedingText: "weird \nother.", focusChangeSequence: 1, trailingText: " ")
+        XCTAssertTrue(harness.controller.isBehindTheKeys("weird \nother."))
+        harness.note("weird \nother.")
+
+        // #when Delete is pressed again, and the app still shows the text from before both
+        _ = harness.controller.observe(Self.backspace)
+        harness.focus.publish(precedingText: "weird \nother. ", focusChangeSequence: 1)
+        harness.note("weird \nother. ")
+
+        // #then that is an old text: a capital counted on it went two letters too far (`weirdOther. `)
+        XCTAssertFalse(harness.controller.canPlaceAnEdit(on: "weird \nother. "))
+        XCTAssertEqual(harness.controller.textAfterKeys(typing: ""), "weird \nother")
+    }
+
+    func test_aDeleteTheAppHasActedOn_isTheTextNow() {
+        // #given
+        let harness = makeHarness(precedingText: "so other. ", trailingText: "then")
+        harness.controller.start()
+        harness.note("so other. ")
+        _ = harness.controller.observe(Self.backspace)
+
+        // #when the read shows the space gone
+        harness.focus.publish(precedingText: "so other.", focusChangeSequence: 1, trailingText: "then")
+
+        // #then
+        XCTAssertFalse(harness.controller.isBehindTheKeys("so other."))
+    }
+
     func test_quietFieldNotReadSinceTheKey_isReadBeforeItIsTrusted() {
         // #given a key that changed the text, on a Mac too busy to read the field after it
         let harness = makeHarness(precedingText: "I want it")

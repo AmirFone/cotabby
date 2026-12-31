@@ -117,7 +117,7 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         let stillToShow = self.text == nil
             ? text.map(statesStillToShow(behind:)) ?? []
             : Self.statesFromTheFirstVisit(to: text, in: earlier, textNow: self.text)
-        if text.map(holds) != true { typedTail = "" }
+        if text.map(holds) != true { typedTail = text.map(typedSinceUnknown(shownBy:)) ?? "" }
         if text != nil {
             unknown = Unknown()
         } else if let last = self.text {
@@ -272,6 +272,12 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         guard let current = text, !holds(read), !isEarlierState(read), !typedTail.isEmpty else { return }
         // The app showing a key or two that are still on their way here contradicts nothing.
         for count in 1 ... Self.mostKeysDuringOneRead where Self.isSameText(String(read.dropLast(count)), current) { return }
+        // Nor does the text without the last few letters typed: an app that has shown them all and tells its caret
+        // from before the last one. Given up for that, the text stayed unknown, and the strip away, until the next
+        // key, since a writer who pauses to look at the strip gives no other read.
+        if (1 ..< max(typedTail.count, 1)).contains(where: { Self.isSameText(read, String(current.dropLast($0))) }) {
+            return remember(read)
+        }
         let typed = typedTail, doubted = Doubted(text: current, earlier: earlier, typed: typedTail)
         settle(on: nil)
         unknown.typed = typed
@@ -368,12 +374,32 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
         // of their own: `to`, `tom` with `more` typed since.
         guard !unknown.anyReadCanBeFromBefore || shown >= Self.fewestLettersAmongOlderReads else { return false }
         statesPassed(from: String(typed[..<shown]), shownBy: read).forEach { remember($0) }
-        text = read + String(typed[shown...])
-        unknown = Unknown()
+        findAgain(as: read + String(typed[shown...]))
         return true
     }
 
     private static let fewestLettersAmongOlderReads = 3
+
+    /// The text is known again, and what the keys typed while it was not stays known as typed.
+    ///
+    /// These letters are what an old read is held against once the states are gone (`doubt`). They used to be
+    /// dropped here. A box that was no text field for one read came back as `begining`, the next read had the
+    /// caret one letter back, and nothing said that letter had been typed: the text became `beginin`, and the
+    /// fix for it deleted one letter too few (`bbegin in`).
+    private mutating func findAgain(as found: String) {
+        // An app that draws `> ` as a quote takes it out of the text: only what it shows of the keys counts.
+        let shown = zip(found.reversed(), unknown.typed.reversed()).prefix { one, other in
+            one == other || Self.plain(Substring(String(one))) == Self.plain(Substring(String(other)))
+        }
+        typedTail = String(unknown.typed.suffix(shown.count))
+        text = found
+        unknown = Unknown()
+    }
+
+    /// The letters typed since the text became unknown, when `read` ends with all of them.
+    private func typedSinceUnknown(shownBy read: String) -> String {
+        text == nil && Self.ends(read, with: unknown.typed) ? unknown.typed : ""
+    }
 
     /// `catchUp` for an app that changed what was typed first: the read before need not end
     /// with the keys it showed, only this one has to be it with the next keys added. The states
@@ -381,8 +407,7 @@ nonisolated struct TextFromKeys: Equatable, Sendable {
     private mutating func catchUp(withTheStartRewritten typed: [Character], read: String, before: String) -> Bool {
         let shownCounts = Self.countsShown(of: typed, in: read, after: before, whateverTheStart: true)
         guard shownCounts.count == 1, let shown = shownCounts.first else { return false }
-        text = read + String(typed[shown...])
-        unknown = Unknown()
+        findAgain(as: read + String(typed[shown...]))
         return true
     }
 

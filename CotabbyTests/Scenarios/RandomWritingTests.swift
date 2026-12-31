@@ -425,6 +425,101 @@ extension SuggestionCoordinatorSpellingModelTests {
     /// The same sessions in apps that stop reporting for a second or two at a time as well.
     func test_randomWriting_inAppsThatFreeze_neverHarmsTheText_andAlwaysRecovers() async throws { try await writeAtRandom(appsFreeze: true) }
 
+    /// Random session 100317, read by read: the box was no text field for one read before the last letter of a
+    /// slip, and the last read before the Space had the caret from before that letter.
+    func test_replyBoxGoneForOneRead_thenACaretALetterBack_theSlipIsNotFixedALetterShort() async throws {
+        // #given
+        let texts = await textsLeft { writer, gap in
+            let field = writer.field
+            await writer.type("We have beginin")
+            await writer.settle()
+            field.tellsOnlyWhenAsked = true
+            field.tellThereIsNoTextField()
+            field.tell(before: "We have beginin")
+            await writer.type("g", then: .milliseconds(1))
+            field.tell(before: "We have begining")
+            try? await Task.sleep(for: gap)
+            field.tell(before: "We have beginin", after: "g")
+            try? await Task.sleep(for: .milliseconds(70))
+
+            // #when
+            await writer.type(" ")
+        }
+
+        // #then not `We have bbegin in `
+        XCTAssertEqual(texts.subtracting(["We have begining ", "We have beginning "]), [])
+    }
+
+    /// Random session 15, read by read: a line deleted and the next typed into an app six keys behind, with a read
+    /// between two others that is older than both. Text stands behind the caret.
+    func test_lineDeleted_andTheNextTypedInASlowApp_theFirstWordsCapitalIsNotTypedOverTheSecond() async throws {
+        // #given
+        let texts = await textsLeft { writer, gap in
+            let field = writer.field
+            let above = "See you there\n", behind = " as before"
+            field.set(before: above + "An old line", after: behind)
+            await writer.settle()
+            try? await Task.sleep(for: .milliseconds(450))
+            field.tellsOnlyWhenAsked = true
+            await writer.deleteLine()
+            await writer.type("under ")
+            for (reads, key) in [(["", "u"], "f"), (["", "un"], "r"), (["und"], "o"), (["unde"], "m"), (["under", "unde", "under"], " ")] {
+                reads.forEach { field.tell(before: above + $0, after: behind) }
+                await writer.type(key, then: key == " " ? gap : writer.pace)
+            }
+
+            // #when
+            field.tell(before: above + "under ", after: behind)
+            try? await Task.sleep(for: .milliseconds(70))
+        }
+
+        // #then not `underUnder `
+        XCTAssertEqual(texts.subtracting(["See you there\nunder from ", "See you there\nUnder from "]), [])
+    }
+
+    /// Random session 15, read by read: two Deletes in an app that is behind, and a read between them with the caret
+    /// a letter back, which looks like the first Delete done.
+    func test_twoDeletes_withACaretALetterBackBetweenThem_noCapitalIsTypedOverTheLineAbove() async throws {
+        // #given
+        let texts = await textsLeft { writer, gap in
+            let field = writer.field
+            field.set(before: "It was weird \nother. ", after: "")
+            await writer.clickAtTheEnd()
+            field.tellsOnlyWhenAsked = true
+            await writer.backspace()
+            field.tell(before: "It was weird \nother.", after: " ")
+            try? await Task.sleep(for: gap)
+
+            // #when
+            await writer.backspace()
+            field.tell(before: "It was weird \nother. ")
+            try? await Task.sleep(for: .milliseconds(70))
+        }
+
+        // #then not `It was weirdOther. `
+        XCTAssertEqual(texts, ["It was weird \nother"])
+    }
+
+    /// What `write` leaves in the field for each gap between two of its reads: which of them Cotabby acts on
+    /// depends on the milliseconds between them.
+    private func textsLeft(_ write: @escaping @MainActor (SimulatedWriter, Duration) async -> Void) async -> Set<String> {
+        await withTaskGroup(of: String?.self) { group in
+            for milliseconds in stride(from: 0, through: 120, by: 4) {
+                guard let writer = try? makeWriter(session: .steady) else { XCTFail("no writer"); continue }
+                group.addTask { @MainActor in
+                    writer.pace = .milliseconds(70)
+                    await write(writer, .milliseconds(milliseconds))
+                    writer.field.tellsOnlyWhenAsked = false
+                    await writer.settle()
+                    await writer.settle()
+                    writer.stop()
+                    return writer.field.before
+                }
+            }
+            return await group.reduce(into: []) { texts, text in if let text { texts.insert(text) } }
+        }
+    }
+
     private func writeAtRandom(appsFreeze: Bool = false) async throws {
         let environment = ProcessInfo.processInfo.environment
         let first = environment["COTABBY_SEED"].flatMap(UInt64.init)

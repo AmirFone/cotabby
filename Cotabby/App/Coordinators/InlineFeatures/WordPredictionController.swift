@@ -536,6 +536,30 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         return read + context.trailingText == whole
     }
 
+    /// The field as last read when the last key changed the text, while that read did not show the key yet.
+    private var readAtTheLastEdit: (before: String, after: String)?
+
+    /// Whether `read` is the field from before the last key that changed it, told with the caret somewhere else.
+    ///
+    /// A reply box now and then tells the caret from before the last key. With `other. ` in the box and
+    /// a Delete on its way, such a read is `other.`, just what the Delete leaves. It was taken for the app having
+    /// caught up, and the states before it were let go. After a second Delete the old `other. ` was then
+    /// news, and its capital was typed over the line above (`weirdOther. `). The space still behind the caret is what
+    /// tells: a key that changes the text changes the whole of it, and a caret that moves does not.
+    private func showsNothingOfTheLastEdit(_ read: String) -> Bool {
+        guard let old = readAtTheLastEdit, read.utf8.count != old.before.utf8.count,
+              let context = focusModel.snapshot.context, context.precedingText == read,
+              read.utf8.count + context.trailingText.utf8.count == old.before.utf8.count + old.after.utf8.count else { return false }
+        return read + context.trailingText == old.before + old.after
+    }
+
+    private func noteReadAtTheLastEdit(_ event: CapturedInputEvent) {
+        readAtTheLastEdit = nil
+        guard event.kind == .textMutation, keys.text != nil, let read = focusModel.snapshot.context,
+              read.selection.length == 0, !keys.holds(read.precedingText) else { return }
+        readAtTheLastEdit = (read.precedingText, read.trailingText)
+    }
+
     /// Return is followed as if it emptied the field, so the states the keys remember from the line
     /// above lack the text over that line, and a read of them is not known for one
     /// (`TextFromKeys.isEarlierState`). Two lines typed quickly into an app 400 ms behind: the read
@@ -560,7 +584,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // is not going to (the app took the key for something else), and the field is then right
         // and the keys are wrong.
         if isWithinTheLongestLag, keys.isEarlierState(precedingText) || keys.isShortOfTheKeys(precedingText)
-            || isFromBeforeTheNewLine(precedingText) || showsNothingTypedYet(precedingText) { return true }
+            || isFromBeforeTheNewLine(precedingText) || showsNothingTypedYet(precedingText)
+            || showsNothingOfTheLastEdit(precedingText) { return true }
         // Within that moment an old state is waited out as it is, so a freeze only has to be looked for after it.
         return !isWithinTheLongestLag && isFrozen(at: precedingText)
             || isStillAsBeforeTheMove(precedingText) || hasShownNothingSinceTheLastEdit
@@ -822,6 +847,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
 
     private func forgetTextFromKeys() {
         shownBeforeHeard = ""
+        readAtTheLastEdit = nil
         wordTypedAtTheCaret = ""
         spaceTypedInFrontOfText = false
         // The next key is no longer "the key after the pick" either.
@@ -1236,6 +1262,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         if let unsettled = editToCheck { finishCheck(of: unsettled, as: "unverified") }
         lastNotedText = ""
         keys.loseTheField()
+        readAtTheLastEdit = nil
         lastCaretRect = nil
         frozenCaret = FrozenCaret()
         caretRectInTheEmptyField = nil
@@ -1580,6 +1607,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // expected to hold moves on with the key.
         awaited?.showing.isStale = true
         noteInTheKeys(event)
+        noteReadAtTheLastEdit(event)
         noteWordTypedAtTheCaret(event)
         if keys.text == nil { settleOnTheFieldOnceQuiet() }
         if event.kind == .textMutation { lastTypingKeyUptime = DispatchTime.now().uptimeNanoseconds }
@@ -3364,6 +3392,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
             with: context.precedingText, isAtTheEnd: isFromBeforeTheMoveIfOld(context), hasOnlyMoved: hasOnlyMoved
         ) {
             lastCaretRect = context.caretRect
+            drawTheStripForTheTextFound()
         } else if textBeforeUnconfirmedReturn == nil, !isComposingIME() {
             if keys.followTheApp(shownBy: context.precedingText) {
                 lastCaretRect = context.caretRect
@@ -3371,6 +3400,15 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
                 keys.doubt(with: context.precedingText)
             }
         }
+    }
+
+    /// The strip for a text that was unknown while its keys were typed. No key drew one, and it used to wait for the
+    /// next key or for a read with every letter. A writer who pauses to look at the strip gives no next key, and
+    /// an app whose last read has the caret a letter back never gives that read: no strip came at all.
+    private func drawTheStripForTheTextFound() {
+        guard showing == nil, awaited == nil, isWithinTheLongestLag, !isKeyHeldDown, !isSpellingPending(),
+              let text = keys.text else { return }
+        showNextWord(afterFix: text)
     }
 
     /// The read that shows what Return did, where it added a line (`TextFromKeys.placeNewLine`).

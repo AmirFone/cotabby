@@ -140,8 +140,27 @@ final class SimulatedField: SuggestionFocusProviding, SuggestionInserting {
         history = [(0, State())]
     }
 
+    /// No read tells anything but what a test gives to `tell`, for a failure that needs its reads in one order.
+    var tellsOnlyWhenAsked = false
+
+    /// One read of the field as `before` and `after`, whatever it holds.
+    func tell(before: String, after: String = "") {
+        snapshot = shown(State(before: before, after: after))
+        note("told …\(before.suffix(16).debugDescription)")
+        subject.send(snapshot)
+    }
+
+    /// One read that finds no text field.
+    func tellThereIsNoTextField() {
+        snapshot = FocusSnapshot(
+            applicationName: snapshot.applicationName, bundleIdentifier: snapshot.bundleIdentifier,
+            capability: .unsupported("not a text field just now"), context: nil
+        )
+        subject.send(snapshot)
+    }
+
     func refreshNow() {
-        guard ProcessInfo.processInfo.systemUptime >= frozenUntil else { return }
+        guard !tellsOnlyWhenAsked, ProcessInfo.processInfo.systemUptime >= frozenUntil else { return }
         shownUntil = max(shownUntil, ProcessInfo.processInfo.systemUptime - lagNow)
         let asOf = shownUntil
         while history.count > 1, history[1].since <= asOf { history.removeFirst() }
@@ -149,11 +168,7 @@ final class SimulatedField: SuggestionFocusProviding, SuggestionInserting {
         reads += 1
         if habits.contains(.answersSlowly) { usleep(25_000) }
         if habits.contains(.flickers), reads % 20 == 0 {
-            snapshot = FocusSnapshot(
-                applicationName: snapshot.applicationName, bundleIdentifier: snapshot.bundleIdentifier,
-                capability: .unsupported("not a text field just now"), context: nil
-            )
-            return subject.send(snapshot)
+            return tellThereIsNoTextField()
         }
         let next = self.shown(shown.state)
         guard snapshot.context?.precedingText != next.context?.precedingText
@@ -474,6 +489,14 @@ final class SimulatedWriter {
     }
 
     // MARK: - Keys
+
+    /// One key and a pause of its own behind it.
+    func type(_ character: String, then pause: Duration) async {
+        let usual = pace
+        pace = pause
+        await type(character)
+        pace = usual
+    }
 
     func type(_ text: String) async {
         for character in text {

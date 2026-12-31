@@ -875,6 +875,54 @@ final class TextFromKeysTests: XCTestCase {
         XCTAssertFalse(keys.isShortOfTheKeys("house time, adr"))
     }
 
+    func test_aReadALetterBack_afterTheFieldWasGoneForAMoment_isNotTheText() {
+        // #given a box that was no text field for one read, and shows the whole word again
+        var keys = typed("beginin", after: "we have ")
+        keys.loseTheField()
+        keys.apply { $0 + "g" }
+        keys.settle(on: "we have begining")
+
+        // #when the next read tells the caret from before the last key
+        keys.doubt(with: "we have beginin")
+
+        // #then no edit is counted on it
+        XCTAssertEqual(keys.text, "we have begining")
+        XCTAssertTrue(keys.isEarlierState("we have beginin"))
+    }
+
+    func test_aReadALetterBack_afterTwoReadsToldTheText_isNotTheText() {
+        // #given a line deleted with a shortcut, and two reads that show how far the app has got
+        var keys = typed("old", after: "")
+        keys.apply(keepingStatesWhenUnknown: true) { _ in nil }
+        for letter in "under fr" { keys.apply { $0 + String(letter) } }
+        XCTAssertFalse(keys.catchUp(with: "un"))
+        XCTAssertTrue(keys.catchUp(with: "und"))
+
+        // #when the next read tells the caret from before the last letter shown
+        keys.doubt(with: "un")
+
+        // #then
+        XCTAssertEqual(keys.text, "under fr")
+        XCTAssertTrue(keys.isEarlierState("un"))
+    }
+
+    func test_theAppTookAMarkOutOfTheLine_onlyTheLettersItShowsAreHeldAgainstLaterReads() {
+        // #given `> quit me` typed into an app that draws the `> ` as a quote, and two reads that tell the text
+        var keys = typed("old", after: "")
+        keys.apply { _ in nil }
+        for letter in "> quit me" { keys.apply { $0 + String(letter) } }
+        XCTAssertFalse(keys.catchUp(with: "above\nqui"))
+        XCTAssertTrue(keys.catchUp(with: "above\nquit"))
+        XCTAssertEqual(keys.text, "above\nquit me")
+
+        // #when the box is gone for one read
+        keys.loseTheField()
+
+        // #then the read with all the app will ever show has caught up
+        XCTAssertFalse(keys.isShortOfTheKeys("above\nquit me"))
+        XCTAssertTrue(keys.isShortOfTheKeys("above\nquit m"))
+    }
+
     func test_aContradictingReadWithEveryLetterTyped_isTheText() {
         // #given
         var keys = typed("adr", after: "the old line ")
