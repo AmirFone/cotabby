@@ -70,6 +70,7 @@ final class CotabbyAppEnvironment {
         strip.onWriterReturned = { model.wake() }
         model.wakeWithTheMac()
         strip.onCaretAtRest = { model.getReady(forTextBefore: $0) }
+        strip.onPickForeseen = { model.getReady(forTextAfterFix: $0) }
         spelling.onFixForeseen = { model.getReady(forTextAfterFix: $0) }
         // Two look-ups in tables, asked for each letter; the engine's own fixes come by `onFixForeseen`.
         model.wordAfterItsSpace = { [weak settings] typed, textBefore in
@@ -734,6 +735,7 @@ final class CotabbyAppEnvironment {
         suggestionCoordinator.profiler = inferenceProfiler
         wordPredictionController.onStripUse = { use in
             inferenceProfiler.noteWord(use)
+            wordLanguageModel.noteFinished(use.word)
             // The two-word preview's silent trial: what it would have shown after this word,
             // written beside it, so a week of the record says whether it is worth showing.
             trainingLog.noteStrip(use) { use in

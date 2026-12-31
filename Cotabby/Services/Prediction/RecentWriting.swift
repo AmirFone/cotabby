@@ -42,6 +42,8 @@ final class RecentWriting {
         didSet { lastPreamble = nil }
     }
     private var length = 0
+    /// A finished text was added, so what the model reads before a field may be another.
+    var onAdded: (() -> Void)?
     /// The last answer of `preamble`, with the finished text it was for. One prediction asks
     /// three times, and every letter of a word asks about the same finished text: each time
     /// was a search for every kept text inside the field's text.
@@ -65,6 +67,7 @@ final class RecentWriting {
         }
         texts.append(text)
         length += text.utf8.count + 1
+        defer { onAdded?() }
         guard length > Self.maximumCharacters else { return }
         while length > Self.charactersKeptAfterTrim, texts.count > 1 {
             length -= texts.removeFirst().utf8.count + 1

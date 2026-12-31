@@ -1703,6 +1703,38 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(harness.inserter.insertedChunks, ["be "])
     }
 
+    func test_aBoxReadEmptyRightAfterReturn_isSaidToBeWhereTheCaretRests() {
+        // #given a message being typed
+        let harness = makeHarness(precedingText: "I want to go")
+        harness.note("I want to go")
+        var rests: [String] = []
+        harness.controller.onCaretAtRest = { rests.append($0) }
+
+        // #when Return sends it and the app shows its box empty at once
+        _ = harness.controller.observe(Self.key(36))
+        harness.focus.setPrecedingText("")
+        harness.controller.noteFieldHasNoText()
+
+        // #then the empty box is what the model is made ready for, not the message that was there
+        XCTAssertEqual(rests, [""])
+    }
+
+    func test_rightArrow_saysWhatTheTextWillBeWithTheWordItRings() {
+        // #given a strip for the first letters of a word, its second word another
+        let harness = makeHarness(precedingText: "I want to g")
+        harness.note("I want to g")
+        guard harness.panel.words.count > 1 else { return XCTFail("the strip needs a second word") }
+        let second = harness.panel.words[1]
+        var foreseen: [String] = []
+        harness.controller.onPickForeseen = { foreseen.append($0) }
+
+        // #when Right moves to it
+        _ = harness.controller.observe(Self.key(124))
+
+        // #then the text the pick will leave is told before the pick, so its next strip can be ready
+        XCTAssertEqual(foreseen, ["I want to " + second + " "])
+    }
+
     func test_letterTypedAfterTheHighlightMoved_letsTheNextStripReplaceTheArrowedOne() {
         // #given the highlight moved to `be`, and a model still working on the next text
         var isReady = false

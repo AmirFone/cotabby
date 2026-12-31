@@ -396,6 +396,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
     var onWriterReturned: (() -> Void)?
     /// The caret came to rest somewhere with nothing typed there yet, with this text before it.
     var onCaretAtRest: ((_ textBefore: String) -> Void)?
+    /// The arrows put the ring on a word: the text as Tab would leave it. Only the strip's first word is
+    /// read ahead with the letters, and after a pick of another the next strip was late 63 times in 68.
+    var onPickForeseen: ((_ textAfterThePick: String) -> Void)?
     /// Invoked after a picked word has been typed, so the suggestion pipeline re-reads the field.
     var onCommitted: (() -> Void)?
     /// Invoked when a held key has been let go, so the field is read once and the strip drawn
@@ -800,6 +803,9 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         }
         guard !isBehindTheKeys("") else { return }
         keys.settle(on: "")
+        // The text is known now, so the wait that ends in `settleKeys` has nothing left to say, and an empty
+        // box was the one place where the caret could come to rest untold.
+        if emptyRead != nil, isEnabled() { onCaretAtRest?("") }
         // The field has said the line is gone. Kept, the line went on turning away the caret
         // of every read that was a start of it, and the next message often starts the same.
         textBeforeUnconfirmedReturn = nil
@@ -2132,6 +2138,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         arrowedSlot = next
         isOnTheFirstWordByWrapping = delta > 0 && next < current
         panel.setSelectedIndex(next)
+        onPickForeseen?(shownText.dropLast(showing?.prediction.prefix.count ?? 0) + words[next] + " ")
     }
 
     /// Tab or Return on the highlighted word.

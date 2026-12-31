@@ -5,7 +5,7 @@ import XCTest
 /// out, a word picked, a word fixed, a pause, and a move to another message.
 @MainActor
 final class WordLanguageModelReadinessTests: XCTestCase {
-    private func makeService(profiler: InferenceProfiler? = nil) throws -> WordLanguageModelService {
+    private func makeService(profiler: InferenceProfiler? = nil, recentWriting: RecentWriting? = nil) throws -> WordLanguageModelService {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
@@ -13,7 +13,7 @@ final class WordLanguageModelReadinessTests: XCTestCase {
         try TinyModelFile.write(to: model)
         try "she 90\nsaid 80\nthat 100\nhe 95\nshine 30\nshiny 13\nwalk 40\nwalked 30\nthe 200\nthis 90\n"
             .write(to: list, atomically: true, encoding: .utf8)
-        return WordLanguageModelService(modelURL: model, wordListURLs: [list], profiler: profiler)
+        return WordLanguageModelService(modelURL: model, wordListURLs: [list], recentWriting: recentWriting, profiler: profiler)
     }
 
     private func wait(until isDone: () -> Bool, line: UInt = #line) {
@@ -100,6 +100,62 @@ final class WordLanguageModelReadinessTests: XCTestCase {
 
         // #then no work goes into the letters as they stand
         XCTAssertFalse(service.isReady(forTextBefore: "She said wal "))
+    }
+
+    func test_aShortFormUsedBefore_hasTheNextStripReady() throws {
+        // #given `sh`, no word but the start of some, which the writer ended a word with once
+        let service = try makeService()
+        service.noteFinished("sh")
+        draw("She said sh", showing: ["shine"], on: service)
+
+        // #then the text with it as typed is ready before its Space, beside the one for the strip's word
+        wait(until: { service.isReady(forTextBefore: "She said sh ") && service.isReady(forTextBefore: "She said shine ") })
+    }
+
+    func test_oneLetterUsedAsAWord_isNotReadAheadAtEveryWordItBegins() throws {
+        // #given one letter that stood alone once
+        let service = try makeService()
+        service.noteFinished("w")
+        draw("She said w", showing: ["walk"], on: service)
+        wait(until: { service.isReady(forTextBefore: "She said walk ") })
+
+        // #then no work goes into it
+        XCTAssertFalse(service.isReady(forTextBefore: "She said w "))
+    }
+
+    func test_theMessageJustSent_isReadBeforeTheNextOneIsBegun() throws {
+        // #given an empty box whose answer is ready
+        let recent = RecentWriting(), service = try makeService(recentWriting: recent)
+        recent.add("he said that")
+        draw("She said ", showing: [], on: service)
+        service.getReady(forTextBefore: "")
+        wait(until: { service.isReady(forTextBefore: "") })
+        var redraws = 0
+        service.onReady = { redraws += 1 }
+
+        // #when the message sent before it joins what the model reads, a moment after Return
+        recent.add("she walked that")
+
+        // #then the box is made ready again with no key pressed, and no strip was told to draw itself
+        wait(until: { service.isReady(forTextBefore: "") })
+        XCTAssertEqual(redraws, 0)
+        XCTAssertNotNil(service.scores(forTextBefore: "s"))
+    }
+
+    func test_aSentenceLearnedWhileTheStripWaits_doesNotLeaveItWaiting() throws {
+        // #given a strip that waits for the first answer of a message
+        let recent = RecentWriting(), service = try makeService(recentWriting: recent)
+        draw("She said ", showing: [], on: service)
+        var answers: [Bool] = []
+        service.onReady = { answers.append(service.scores(forTextBefore: "s") != nil) }
+        XCTAssertNil(service.scores(forTextBefore: "s"))
+
+        // #when the message before it joins what the model reads
+        recent.add("she walked that")
+
+        // #then the first the strip hears is the answer for the text as it is now read
+        wait(until: { !answers.isEmpty })
+        XCTAssertEqual(answers.first, true)
     }
 
     func test_aMoveToAnotherMessage_hasItsTextReadBeforeTheFirstLetter() throws {

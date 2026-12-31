@@ -96,6 +96,7 @@ final class WordLanguageModelService {
         )
         self.recentWriting = recentWriting
         self.myWords = myWords
+        recentWriting?.onAdded = { [weak self] in self?.getReadyAgain() }
         worker.onPassTimed = { [weak self] milliseconds in self?.notePass(milliseconds) }
     }
 
@@ -221,12 +222,29 @@ final class WordLanguageModelService {
     /// out now: the first word in another field or message has the most to read, up to 200 ms of it, and
     /// used to start with the first letter.
     func getReady(forTextBefore fieldText: String) {
+        lastAsked = (fieldText, false)
         guard isAnswering, let key = modelContext(forTextBefore: fieldText)?.key, latest?.key != key else { return }
         readiedFor = key
         request(key)
     }
 
     private var readiedFor: LanguageModelContext.Key?
+    /// The field's text the model was last asked about, and whether a strip was waiting for the answer.
+    private var lastAsked: (fieldText: String, isForTheStrip: Bool)?
+
+    /// A finished text joined what the model reads before the field: the answer in hand is for the page
+    /// without it, so the one for the page as it is now is worked out before the next letter asks.
+    ///
+    /// A message joins a quarter of a second after it is sent, when the empty box has been read already.
+    /// The first letter of the next message then paid for reading the one before, 70 to 200 ms. Of the 83
+    /// such waits of two recorded days 35 can be placed in the text, 23 of them at a message's first word.
+    private func getReadyAgain() {
+        guard isAnswering, let lastAsked, let key = modelContext(forTextBefore: lastAsked.fieldText)?.key,
+              latest?.key != key else { return }
+        // A strip still waiting for the old page's answer would draw for that, ask again and wait once more.
+        if lastAsked.isForTheStrip, latest?.key != awaited { awaited = key } else { readiedFor = key }
+        request(key)
+    }
 
     /// The word being typed is a slip and will be fixed at its Space: the answer for the text with the fix
     /// is worked out ahead like one for a word on the strip.
@@ -237,11 +255,31 @@ final class WordLanguageModelService {
         sendPreparation()
     }
 
+    /// The writer finished `word`, as typed. One that no list has, but that begins a word in the list, is
+    /// remembered, so that the text after it is read ahead the next time its letters are typed.
+    ///
+    /// Such short forms (`qa`, `hr`) are not told from the beginning of a longer word, and the strip after
+    /// one was late 86 times in 94 on two recorded days. Few are used once: reading ahead for those used
+    /// before has 57 in 100 ready, for one more text at every twentieth word. Not single letters, which
+    /// begin too many words.
+    func noteFinished(_ word: String) {
+        let word = word.lowercased()
+        guard word.count > 1, latest?.lexicon.index(of: word) == nil else { return }
+        shortForms.removeAll { $0 == word }
+        shortForms.append(word)
+        if shortForms.count > Self.shortFormsKept { shortForms.removeFirst() }
+    }
+
+    /// In memory only, the newest last.
+    private var shortForms: [String] = []
+    private static let shortFormsKept = 50
+
     /// The model's answer for the text before the caret, when it is the one already worked out.
     /// Otherwise nil, and the answer is requested: `onReady` fires when it is there. With letters
     /// typed, the exact numbers for the words those letters single out are requested too, once.
     func scores(forTextBefore fieldText: String) -> LanguageModelScores? {
         let text = textRead(forTextBefore: fieldText)
+        lastAsked = (fieldText, true)
         guard let context = modelContext(forTextBefore: fieldText) else { return nil }
         guard let latest, latest.key == context.key else {
             awaited = context.key
@@ -300,7 +338,8 @@ final class WordLanguageModelService {
         if let latest, let context = modelContext(forTextBefore: fieldText), context.key == latest.key, !context.prefix.isEmpty {
             preparation.ahead = Self.textsAhead(
                 textBefore: text, typed: context.prefix, shown: words, scores: latest, preface: myWords?.modelLine ?? "",
-                wordAfterItsSpace: wordAfterItsSpace, isOwnWord: isWritersOwnWord
+                wordAfterItsSpace: wordAfterItsSpace,
+                isOwnWord: { [shortForms, isWritersOwnWord] in shortForms.contains($0.lowercased()) || isWritersOwnWord?($0) == true }
             )
         }
         sendPreparation()

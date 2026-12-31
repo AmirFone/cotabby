@@ -7,14 +7,16 @@ import XCTest
 /// The dictionary is the one in the app bundle the tests run inside.
 @MainActor
 final class WordLanguageModelLiveTests: XCTestCase {
-    private func makeService(myWords: MyWords? = nil) throws -> WordLanguageModelService {
+    private func makeService(myWords: MyWords? = nil, recentWriting: RecentWriting? = nil) throws -> WordLanguageModelService {
         let environment = ProcessInfo.processInfo.environment
         guard let model = environment["WORD_LM_FILE"] else {
             throw XCTSkip("Set TEST_RUNNER_WORD_LM_FILE to run against a real model")
         }
         let wordLists = WordLanguageModelService.bundledWordListURLs()
         XCTAssertEqual(wordLists.count, 3, "the dictionary, the supplement and the software terms should all be in the bundle")
-        return WordLanguageModelService(modelURL: URL(fileURLWithPath: model), wordListURLs: wordLists, myWords: myWords)
+        return WordLanguageModelService(
+            modelURL: URL(fileURLWithPath: model), wordListURLs: wordLists, recentWriting: recentWriting, myWords: myWords
+        )
     }
 
     func test_myWords_areReadFirst_andMakeTheirWordsLikelier() throws {
@@ -281,6 +283,28 @@ final class WordLanguageModelLiveTests: XCTestCase {
         // #then the next word's answer is there on the first ask, with nothing to wait for
         XCTAssertEqual(atOnce?.key.text, "Yesterday we walked")
         XCTAssertFalse(service.isAnswerPending(forTextBefore: "Yesterday we walked "))
+    }
+
+    func test_aConversation_hasTheFirstStripOfEveryMessageReady() throws {
+        // #given a chat box that is empty again after each message, read while the caret rests in it
+        let recent = RecentWriting(), service = try makeService(recentWriting: recent)
+        let messages = [
+            "the build is green again after the last change", "can you look at the page for the new team",
+            "I will send the numbers before the meeting", "we should move the date to next week",
+            "the second test still fails on my machine", "thanks for the quick look at this"
+        ]
+        XCTAssertNotNil(answer(service, for: "The first message "))
+        for message in messages {
+            service.getReady(forTextBefore: "")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+
+            // #when the message just sent joins what the model reads, and the next one is begun a second later
+            recent.add(message)
+            RunLoop.main.run(until: Date().addingTimeInterval(1))
+
+            // #then the first letter waits for nothing
+            XCTAssertNotNil(service.scores(forTextBefore: "t"), "after: \(message)")
+        }
     }
 
     func test_lookAhead_givesTheSameWordsAsReadingTheTextDirectly() throws {
