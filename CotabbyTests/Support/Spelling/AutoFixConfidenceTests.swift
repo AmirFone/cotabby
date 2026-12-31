@@ -260,4 +260,34 @@ final class ProperNounCandidateTests: XCTestCase {
 
         XCTAssertFalse(ranked.contains { $0.signals.isProperNoun })
     }
+
+    // MARK: - What the sentence adds
+
+    func test_share_isNearlyAllForTheOnlyWordThatFits() {
+        // #given `tvble` after "for that": the nearest word is also the only one likely there
+        let share = AutoFixInContext.shareOfTheFirst(scores: [1.8, 0.9, 0.8], likelihoods: [-2.6, -8.6, -7.6])
+
+        XCTAssertGreaterThanOrEqual(share, AutoFixInContext.leastShare)
+    }
+
+    func test_share_isSmallWhereAnotherCandidateFitsBetter() {
+        // #given `foerm` after "flights to the city": the nearest word is `form`, the one that fits is `for`
+        let share = AutoFixInContext.shareOfTheFirst(scores: [1.4, 1.0, 0.9], likelihoods: [-9.5, -9.7, -5.3])
+
+        XCTAssertLessThan(share, 0.5)
+    }
+
+    func test_share_countsAWordTheModelDoesNotKnowAsUnlikely() {
+        // #given a first candidate no list has, and a second one that is common
+        let unknown = AutoFixInContext.shareOfTheFirst(scores: [1.0, 1.0], likelihoods: [nil, -4])
+        let alone = AutoFixInContext.shareOfTheFirst(scores: [1.0, 1.0], likelihoods: [-4, nil])
+
+        XCTAssertLessThan(unknown, 0.01)
+        XCTAssertGreaterThan(alone, 0.99)
+    }
+
+    func test_share_ofNothing_isNothing() {
+        XCTAssertEqual(AutoFixInContext.shareOfTheFirst(scores: [], likelihoods: []), 0)
+        XCTAssertEqual(AutoFixInContext.shareOfTheFirst(scores: [1], likelihoods: []), 0)
+    }
 }

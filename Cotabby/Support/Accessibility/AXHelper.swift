@@ -506,15 +506,16 @@ enum AXHelper {
 
     private static let markerRangeForElementAttribute = "AXTextMarkerRangeForUIElement" as CFString
 
-    /// The caret of a web field put where it is in the field's text (`CaretAmongBlocks`); nil where the app
-    /// told it right or cannot be asked.
+    /// The two versions of a web field's text by which its caret is put where it is (`CaretAmongBlocks`): the
+    /// one the caret is counted in, and the one shown. Nil where the caret is told at the end, or the app
+    /// cannot be asked.
     ///
     /// Asked only when the caret told is short of the end of the text, which it is in every such field, and
     /// in no field where the writer types on at the end. It then takes three more requests, some 0.4 ms in
     /// the chat app this is for.
-    static func caretAmongBlocks(
+    static func textsAroundCaret(
         _ caret: Int, on element: AXUIElement, parameterizedAttributes: Set<String>
-    ) -> Int? {
+    ) -> (counted: String, shown: String)? {
         guard parameterizedAttributes.contains(markerRangeForElementAttribute as String),
               parameterizedAttributes.contains(stringForMarkerRangeAttribute as String),
               let length = intValue(for: kAXNumberOfCharactersAttribute as CFString, on: element),
@@ -522,7 +523,7 @@ enum AXHelper {
               let whole = copyOpaqueParameterized(markerRangeForElementAttribute, parameter: element, on: element),
               let counted = stringForMarkerRange(whole, on: element),
               let shown = stringValue(for: kAXValueAttribute as CFString, on: element) else { return nil }
-        return CaretAmongBlocks.offset(caret, in: counted, shownAs: shown)
+        return (counted, shown)
     }
 
     /// Longer than any message, short enough to be walked at every read.

@@ -270,6 +270,19 @@ final class WordLanguageModelService {
         return latest
     }
 
+    /// The model's natural logarithm of how likely each of `words` is right after `fieldText`, nil for a word it
+    /// does not know. Nil altogether unless the answer for that text is already here: nothing is asked of
+    /// the model, whose next run belongs to the strip.
+    func likelihoodsInHand(of words: [String], afterText fieldText: String) -> [Double?]? {
+        guard let key = modelContext(forTextBefore: fieldText)?.key,
+              let scores = latest?.key == key ? latest : known.last(where: { $0.key == key }) else { return nil }
+        return words.map { word in
+            let lowercased = word.lowercased()
+            let own = scores.textWords(prefix: lowercased).first { $0.word == lowercased }?.logProbability
+            return [scores.logProbability(of: lowercased), own].compactMap { $0 }.max().map(Double.init)
+        }
+    }
+
     /// The strip for `fieldText` shows `words`. Gets the answers ready for the texts the writer may be
     /// about to reach: the word as typed (or as its space will leave it), and the first word of the
     /// strip, which is what Tab types.

@@ -192,6 +192,77 @@ final class SuggestionCoordinatorSpellingModelTests: XCTestCase {
         XCTAssertEqual(together, alone)
     }
 
+    // MARK: - What the sentence adds
+
+    /// Answers like the strip's language model: `fitting` likely, every other word not.
+    private func likely(_ fitting: String) -> (_ textBefore: String, _ words: [String]) -> [Double?]? {
+        { _, words in words.map { $0.lowercased() == fitting ? -2 : -12 } }
+    }
+
+    func test_slipTheJudgeOnlyOffers_isFixedWhereTheSentenceLeavesOneReading() throws {
+        // #given a slip the trained judge finds likely and not certain
+        let text = "please revirw "
+        let rig = try makeRig(text: text)
+        let (alone, confidence) = engineDecision(for: text, in: rig, word: "revirw")
+        let threshold = try XCTUnwrap(rig.coordinator.autoFixModel).threshold
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(confidence), AutoFixInContext.leastConfidence)
+        XCTAssertLessThan(try XCTUnwrap(confidence), threshold)
+        if case .applyCorrection = alone { return XCTFail("The judge fixes this alone now; pick a slip it only offers") }
+
+        // #when the strip's model finds that word likely there, and no other candidate
+        rig.coordinator.wordLikelihoods = likely("review")
+        let (together, _) = engineDecision(for: text, in: rig, word: "revirw")
+
+        // #then it is fixed, like a slip the judge is certain of
+        XCTAssertEqual(together, .applyCorrection(word: "revirw", correctedWord: "review"))
+    }
+
+    func test_slipTheSentenceReadsAnotherWay_staysOnTheBar_inTheSameOrder() throws {
+        // #given the same slip
+        let text = "please revirw "
+        let rig = try makeRig(text: text)
+        let (alone, _) = engineDecision(for: text, in: rig, word: "revirw")
+
+        // #when the model finds none of the first candidate, or has no answer ready
+        rig.coordinator.wordLikelihoods = { _, words in words.indices.map { $0 == 0 ? -14 : -3 } }
+        let (doubted, _) = engineDecision(for: text, in: rig, word: "revirw")
+        rig.coordinator.wordLikelihoods = { _, _ in nil }
+        let (unanswered, _) = engineDecision(for: text, in: rig, word: "revirw")
+
+        // #then the bar is the one it was
+        XCTAssertEqual(doubted, alone)
+        XCTAssertEqual(unanswered, alone)
+    }
+
+    func test_theSentence_neverSettlesAShortSlip_orOneThatLooksLikeAName() throws {
+        // #given a slip of three letters, and a capitalized word in the middle of a sentence
+        for (text, word) in [("I see tle ", "tle"), ("we asked Revirw ", "Revirw")] {
+            let rig = try makeRig(text: text)
+            let (alone, _) = engineDecision(for: text, in: rig, word: word)
+
+            // #when the model finds the first candidate likely
+            rig.coordinator.wordLikelihoods = { _, words in words.indices.map { $0 == 0 ? -1 : -12 } }
+            let (together, _) = engineDecision(for: text, in: rig, word: word)
+
+            // #then nothing changes
+            XCTAssertEqual(together, alone, word)
+        }
+    }
+
+    func test_theSentence_isAskedAboutTheTextBeforeTheSlip() throws {
+        // #given a slip at the end of a sentence
+        let text = "please revirw "
+        let rig = try makeRig(text: text)
+        var asked: [String] = []
+        rig.coordinator.wordLikelihoods = { before, _ in asked.append(before); return nil }
+
+        // #when it is judged
+        _ = engineDecision(for: text, in: rig, word: "revirw")
+
+        // #then the model is asked for the place of the slip, which is what the strip asked before its first letter
+        XCTAssertEqual(asked, ["please "])
+    }
+
     func test_misspellingAfterADot_isOfferedAndNeverTypedUnasked() async throws {
         // #given a table name with a slip in its second word, finished with a space; the same slip
         // as a word of its own is one the engine fixes without asking

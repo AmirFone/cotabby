@@ -107,10 +107,22 @@ final class SimulatedField: SuggestionFocusProviding, SuggestionInserting {
 
     /// A quoted message as Teams tells it: the text shown, and the text its caret is counted in. A box that
     /// was emptied once has no joiner behind the quote any more.
-    private static let quotes: [(shown: String, counted: String)] = [
-        ("SAM RIVERA\n12/29/26 8:40 PM\n\nsee you there\n\u{2060}", "SAM RIVERA12/29/26 8:40 PM\u{FFFC}see you there\u{2060}"),
-        ("SAM RIVERA\n12/29/26 8:40 PM\n\nsee you there\n", "SAM RIVERA12/29/26 8:40 PM\u{FFFC}see you there")
+    /// `uncounted`: how many characters of `counted` the caret's count passes over, besides the placeholder.
+    private static let quotes: [(shown: String, counted: String, uncounted: Int)] = [
+        ("SAM RIVERA\n12/29/26 8:40 PM\n\nsee you there\n\u{2060}", "SAM RIVERA12/29/26 8:40 PM\u{FFFC}see you there\u{2060}", 0),
+        ("SAM RIVERA\n12/29/26 8:40 PM\n\nsee you there\n", "SAM RIVERA12/29/26 8:40 PM\u{FFFC}see you there", 0),
+        (cutQuote("\n12/30/26 9:56 AM\n\n") + "\n\u{2060}", cutQuote("12/30/26 9:56 AM\u{FFFC}") + "\u{2060}", 1),
+        (cutQuote("\n12/30/26 9:56 AM\n\n") + "\n", cutQuote("12/30/26 9:56 AM\u{FFFC}"), 1)
     ]
+
+    /// A long message quoted, which the app cuts to two lines on the screen.
+    private static func cutQuote(_ time: String) -> String {
+        "SAM RIVERA" + time + "The trouble is that only a handful of files (around 10) have that label. "
+            + "I would like to add it …through the settings, but I think it would take more over…"
+    }
+    /// With `quotesAMessage`: the message quoted is a long one, which the app cuts.
+    var quotesALongMessage = false
+    private let caretShortfall = CaretShortfall()
     private var timesEmptied = 0
     private var frozenUntil: TimeInterval = 0
     /// The last edit by Cotabby arrived without one of its Backspaces.
@@ -293,7 +305,7 @@ final class SimulatedField: SuggestionFocusProviding, SuggestionInserting {
 
     /// The text around the caret as Cotabby makes it out from what the app tells.
     private func underAQuote(before: String, selected: String, after: String) -> (before: String, after: String) {
-        let quote = Self.quotes[timesEmptied % 2]
+        let quote = Self.quotes[(quotesALongMessage ? 2 : 0) + timesEmptied % 2]
         // It tells one break for a blank line in the reply.
         let (before, after) = (Self.withSingleBreaks(before), Self.withSingleBreaks(after))
         let shown = quote.shown + before + selected + after
@@ -301,9 +313,10 @@ final class SimulatedField: SuggestionFocusProviding, SuggestionInserting {
         // The breaks typed into the reply are counted, those between the blocks of the quote are not.
         let countedBefore = quote.counted.filter { $0 != "\u{FFFC}" } + before
         let isBehind = reads % 15 == 14 && !before.isEmpty
-        let told = (countedBefore as NSString).length - (isBehind ? 1 : 0)
+        let told = (countedBefore as NSString).length - quote.uncounted - (isBehind ? 1 : 0)
         let counted = quote.counted + before + after
-        let caret = min(CaretAmongBlocks.offset(told, in: counted, shownAs: shown) ?? told, (shown as NSString).length)
+        let placed = min(CaretAmongBlocks.offset(told, in: counted, shownAs: shown) ?? told, (shown as NSString).length)
+        let caret = caretShortfall.corrected(placed, in: shown)
         let read = InvisibleTextBreaks.readable(shown, joinersEndLines: true) as NSString
         return (read.substring(to: caret), read.substring(from: caret))
     }

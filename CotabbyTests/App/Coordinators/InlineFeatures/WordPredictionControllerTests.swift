@@ -2718,6 +2718,54 @@ final class WordPredictionControllerTests: XCTestCase {
         XCTAssertEqual(notes.map(\.how), ["wordFinished"])
     }
 
+    /// The strip for the letters of `text` on screen, and the one for after its space held back for the model.
+    private func makeHarnessWithTheNextStripHeldBack(
+        after text: String, trailingText: String = "", dictionary: Set<String>, model: [String: Float], slips: [String: String] = [:]
+    ) -> Harness {
+        let pending = StripCommitCounter()
+        let harness = makeHarness(
+            precedingText: text, trailingText: trailingText,
+            languageModel: { $0 == text ? LanguageModelFixture.scores(textBefore: text, model) : nil },
+            isLanguageModelPending: { _ in pending.value > 0 }, dictionary: dictionary, slips: slips
+        )
+        harness.note(text)
+        pending.value = 1
+        return harness
+    }
+
+    func test_spaceAndTabInOneMotionOnASlip_typeTheWordTheStripStoodOn() {
+        // #given `lonf`, which no list has, with `longer` first on its strip
+        let harness = makeHarnessWithTheNextStripHeldBack(
+            after: "I want to lonf", dictionary: ["longer"], model: ["longer": 0.6], slips: ["lonf": "longer"]
+        )
+        XCTAssertEqual(harness.panel.words.first, "longer")
+
+        // #when Space and Tab come before the strip for the next word
+        _ = harness.controller.observe(Self.typed(" ", keyCode: 49))
+        XCTAssertTrue(harness.controller.observe(Self.key(48)))
+        flushMainQueue()
+
+        // #then the slip and its space give way to the word the writer was looking at
+        XCTAssertEqual(harness.inserter.replacements.map(\.text), ["longer "])
+        XCTAssertEqual(harness.inserter.replacements.map(\.deleteCount), ["lonf ".count])
+    }
+
+    func test_spaceAndTabInOneMotionOnARealWord_leaveItAlone() {
+        // #given `long`, a word, with `longer` on its strip as well
+        let harness = makeHarnessWithTheNextStripHeldBack(
+            after: "I want to long", dictionary: ["long", "longer"], model: ["longer": 0.6, "long": 0.1]
+        )
+        XCTAssertTrue(harness.panel.words.contains("longer"))
+
+        // #when Space and Tab come before the strip for the next word
+        _ = harness.controller.observe(Self.typed(" ", keyCode: 49))
+        _ = harness.controller.observe(Self.key(48))
+        flushMainQueue()
+
+        // #then the word stays as it was finished
+        XCTAssertTrue(harness.typedNothing)
+    }
+
     func test_clickWhileAStripIsHeldBackForTheModel_dropsThatStrip() {
         // #given no strip on screen and one held back for the language model's answer
         let harness = makeHarness(precedingText: "I want to ", isLanguageModelPending: { _ in true })
@@ -3093,6 +3141,7 @@ final class WordPredictionControllerTests: XCTestCase {
         isAnotherPanelUp: @escaping () -> Bool = { false },
         idle: InlinePanelIdleTimer? = nil,
         dictionary: Set<String> = [],
+        slips: [String: String] = [:],
         pickFollow: TimeInterval = 5,
         learnDelay: TimeInterval = 0,
         isNeverSuggested: @escaping (String) -> Bool = { _ in false }
@@ -3109,6 +3158,7 @@ final class WordPredictionControllerTests: XCTestCase {
             personal: { _ in nil },
             languageModel: languageModel
         )
+        sources.fuzzyCompletions = { prefix, _ in slips[prefix].map { [$0] } ?? [] }
         sources.generalCount = { dictionary.contains($0) ? 1 : 0 }
         sources.isKnownWord = { dictionary.contains($0) }
         sources.isNeverSuggested = isNeverSuggested

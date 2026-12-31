@@ -50,6 +50,9 @@ struct FocusSnapshotResolver {
     /// `SurfaceContextCache` for why the value is frozen for the whole field session.
     private let surfaceContextCache = SurfaceContextCache()
 
+    /// What the app in front leaves out of its caret's count, learned while the writer types.
+    private let caretShortfall = CaretShortfall()
+
     init(geometryResolver: AXTextGeometryResolver? = nil) {
         self.geometryResolver = geometryResolver ?? AXTextGeometryResolver()
     }
@@ -832,10 +835,20 @@ struct FocusSnapshotResolver {
         // With a quoted message in the box, a web chat app tells the caret some characters too early.
         // A selection is left as told: nothing is typed or drawn from one.
         let nativeSelection = toldSelection.map { told in
-            guard told.length == 0, let caret = AXHelper.caretAmongBlocks(
+            guard told.length == 0 else { return told }
+            guard let texts = AXHelper.textsAroundCaret(
                 told.location, on: element, parameterizedAttributes: supportedParameterizedAttributes
-            ) else { return told }
-            return NSRange(location: caret, length: 0)
+            ) else {
+                caretShortfall.startOver()
+                return told
+            }
+            let caret = CaretAmongBlocks.offset(told.location, in: texts.counted, shownAs: texts.shown) ?? told.location
+            // Learned only in the app that is known to tell its caret short. Elsewhere text that grows behind
+            // the caret can be the editor's own (a completion it shows in grey).
+            guard InvisibleTextBreaks.joinersEndLines(bundleIdentifier: bundleIdentifier) else {
+                return NSRange(location: caret, length: 0)
+            }
+            return NSRange(location: caretShortfall.corrected(caret, in: texts.shown), length: 0)
         }
 
         // Chromium/WebKit contenteditables (Gmail body, Slack/Notion/Discord web, ClickUp chat)

@@ -31,7 +31,7 @@ import Foundation
 /// engines rank badly and dyslexic writers produce often.
 nonisolated enum KnownMisspellings {
     private static let contractions: [String: String] = [
-        "dont": "don't", "doesnt": "doesn't", "didnt": "didn't", "cant": "can't", "couldnt": "couldn't",
+        "dont": "don't", "doesnt": "doesn't", "didnt": "didn't", "cant": "can't", "wont": "won't", "couldnt": "couldn't",
         "wouldnt": "wouldn't", "shouldnt": "shouldn't", "isnt": "isn't", "arent": "aren't",
         "wasnt": "wasn't", "werent": "weren't", "havent": "haven't", "hasnt": "hasn't", "hadnt": "hadn't",
         "mustnt": "mustn't", "neednt": "needn't", "aint": "ain't",

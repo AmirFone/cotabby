@@ -164,6 +164,8 @@ final class SuggestionCoordinator: ObservableObject {
     var autoFixModel: TreeEnsembleModel?
     /// The second judge, trained with finger slips as well; see `TypoGateInputs.secondOpinion`.
     var keyboardFixModel: TreeEnsembleModel?
+    /// What the word strip's language model makes of a slip's candidates; see `TypoGateInputs.opinionOfTheSentence`.
+    var wordLikelihoods: ((_ textBefore: String, _ words: [String]) -> [Double?]?)?
     /// The American spelling of words written two ways, when this Mac's region uses it.
     var americanSpellings: AmericanSpellings?
     /// What the spelling engine decided about a word, with its candidates and confidence, at the

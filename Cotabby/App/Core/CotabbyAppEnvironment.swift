@@ -720,6 +720,9 @@ final class CotabbyAppEnvironment {
             },
             idle: inlinePanelIdle
         )
+        suggestionCoordinator.wordLikelihoods = { [weak wordLanguageModel] in
+            wordLanguageModel?.likelihoodsInHand(of: $1, afterText: $0)
+        }
         wordLanguageModel.isWritersOwnWord = { personalVocabulary.preferredCasing(of: $0) != nil || myWords.contains($0) }
         Self.keepTheModelReady(
             wordLanguageModel, strip: wordPredictionController, spelling: suggestionCoordinator,

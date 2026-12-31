@@ -1083,6 +1083,7 @@ extension SuggestionCoordinator {
             confidence: inputs.autoFixConfidence(typed).map { ($0 * 1000).rounded() / 1000 },
             before: StripUseTracker.sentenceSoFar(before)
         )
+        record.fit = inputs.fitInSentence(typed).map { ($0 * 1000).rounded() / 1000 }
         if let habit = inputs.habit(for: typed) {
             record.habit = habit.how
             record.uses = habit.uses
@@ -1303,6 +1304,7 @@ extension SuggestionCoordinator {
             personalWords: personalVocabulary.map { vocabulary in { vocabulary.matches(for: $0) } },
             autoFixModel: autoFixModel,
             keyboardFixModel: keyboardFixModel,
+            wordLikelihoods: wordLikelihoods,
             wrongWordModel: wrongWordModel,
             americanSpellings: americanSpellings,
             technicalTerms: technicalTerms,

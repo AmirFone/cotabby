@@ -28,8 +28,14 @@ final class SentenceProofreadingTests: XCTestCase {
         XCTAssertEqual(KnownMisspellings.fix(for: "im"), "I'm")
     }
 
+    func test_wont_isWontWithoutItsApostrophe() {
+        // The word `wont` (a habit) is left to books: in recorded days it was "won't" every time.
+        XCTAssertEqual(KnownMisspellings.fix(for: "wont"), "won't")
+        XCTAssertEqual(KnownMisspellings.fix(for: "Wont"), "Won't")
+    }
+
     func test_knownMisspellings_neverTouchesRealWordsOrSlang() {
-        for word in ["gonna", "wanna", "wont", "lets", "well", "its", "sed", "strait", "which", "with", "planed", "siting", "sez", "larf", "tuf"] {
+        for word in ["gonna", "wanna", "lets", "well", "its", "sed", "strait", "which", "with", "planed", "siting", "sez", "larf", "tuf"] {
             XCTAssertNil(KnownMisspellings.fix(for: word), word)
         }
     }

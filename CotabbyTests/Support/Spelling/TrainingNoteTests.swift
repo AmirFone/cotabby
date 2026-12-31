@@ -251,6 +251,19 @@ final class TrainingNoteTests: XCTestCase {
         XCTAssertEqual(json["habit"] as? String, "settled")
     }
 
+    func test_decision_keepsHowWellTheFixFitTheSentence() throws {
+        // #given a decision the sentence was asked about
+        var record = SpellingDecisionRecord(typed: "tvble", action: "fixed", candidates: [], confidence: 0.8, before: "for that")
+        record.fit = 0.997
+
+        // #when it is written and read back
+        let data = try JSONSerialization.data(withJSONObject: TrainingLogEvent.decision(record).json)
+        let read = try XCTUnwrap(TrainingLogEvent(json: try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])))
+
+        // #then the number is there
+        XCTAssertEqual(read, .decision(record))
+    }
+
     func test_oldDecisionLine_withoutHabitKeys_stillDecodes() {
         // #given a decision line written before the habit fields existed
         let json: [String: Any] = [

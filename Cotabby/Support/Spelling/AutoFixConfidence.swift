@@ -196,3 +196,39 @@ nonisolated enum AutoFixFeatures {
         max(0, (logCount ?? 6) - 6)
     }
 }
+
+/// Whether the sentence settles a fix the trained judge finds likely but would only offer.
+///
+/// Why it exists: the judge knows spelling and word pairs, and hardly anything about the sentence. A slip
+/// with one obvious reading there (`for that tvble` → table) stood on the bar with the right word
+/// first, waiting for a pick. The word strip's language model has by then worked out how likely
+/// every word is at that place, for the strip before the word's first letter. Read against each other,
+/// the candidates' likelihoods say how much room the sentence leaves for a second reading.
+///
+/// It never picks a word: the order stays the judge's, and where the sentence prefers another candidate the
+/// bar is shown as before. Measured on 16 recorded days of one writer, 2,312 offers: 148 become
+/// fixes, 58 of the 60 with a known outcome the right ones, as many in a hundred as the judge gets alone.
+/// The strip's first word agreeing with the bar's was tried first and was right only nine times in ten.
+nonisolated enum AutoFixInContext {
+    /// Below this the judge itself doubts the word, and a sentence can make a wrong one look right.
+    static let leastConfidence = 0.3
+    /// Three letters are one slip away from too many words that fit anywhere (`tle`: the, let, tale).
+    static let fewestLetters = 4
+    /// The share of all candidates together that the first has to have.
+    static let leastShare = 0.985
+    /// What a step of the ranker's score weighs against a step of likelihood.
+    private static let scoreWeight = 2.0
+    /// For a candidate the model does not know: as unlikely as the rare words it does know.
+    private static let unknownWord = -16.0
+
+    /// The first candidate's share, 0...1, when how near a candidate is to the letters typed (`scores`) and
+    /// how well it fits the sentence (`likelihoods`, natural logarithms) are taken together.
+    static func shareOfTheFirst(scores: [Double], likelihoods: [Double?]) -> Double {
+        guard !scores.isEmpty, scores.count == likelihoods.count else { return 0 }
+        let weights = zip(scores, likelihoods).map { scoreWeight * $0 + ($1 ?? unknownWord) }
+        // Against the largest, so that no exponential vanishes.
+        let largest = weights.max() ?? 0
+        let shares = weights.map { exp($0 - largest) }
+        return shares[0] / shares.reduce(0, +)
+    }
+}

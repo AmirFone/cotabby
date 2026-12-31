@@ -2148,11 +2148,14 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         // pick tells those apart from letters typed before it (see `type`).
         let keysAtTheKey = keysSeen
         let prefixAtTheKey = showing?.prediction.prefix
+        let isOnASlip = lettersAtTheKey != nil && showing?.prediction.isPrefixNoWord == true
         isPickQueuedForTheNextTurn = true
         return claim(event) {
             self.isPickQueued = false
             self.isPickQueuedForTheNextTurn = false
-            self.commit(word: word, tab: TabAtTheKey(letters: lettersAtTheKey, keysSeen: keysAtTheKey, prefix: prefixAtTheKey))
+            self.commit(word: word, tab: TabAtTheKey(
+                letters: lettersAtTheKey, keysSeen: keysAtTheKey, prefix: prefixAtTheKey, isOnASlip: isOnASlip
+            ))
         }
     }
 
@@ -2318,6 +2321,8 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         /// the first word). A pick that finds more of them by the time it runs typed over a key
         /// that came after it.
         let prefix: String?
+        /// The letters in `letters` are no word (`NextWordPrediction.isPrefixNoWord`).
+        var isOnASlip = false
 
         static let none = TabAtTheKey(letters: nil, keysSeen: nil, prefix: nil)
     }
@@ -2365,6 +2370,7 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
                 // has something true to pick. The second is recorded apart, to learn how often a
                 // writer presses Space and Tab faster than the next strip is drawn.
                 let finishedSince = lettersAtTheKey?.isEmpty == false && current.prediction.prefix.isEmpty
+                if finishedSince, !keyFollowedTheTab, tab.isOnASlip, typeOverTheFinishedSlip(word, tab: tab, fromKeys: fromKeys) { return }
                 let reason: PickMiss = keyFollowedTheTab ? .keyFollowed : (finishedSince ? .wordFinished : .wordGone)
                 notePickMiss(reason, word: word)
                 return
@@ -2385,6 +2391,33 @@ final class WordPredictionController: WordPredictionPresenting, InlineCapturePar
         case let reason?:
             miss(reason, word: word)
         }
+    }
+
+    /// Space and Tab pressed in one motion on a slip: `word` stood first on the strip for its letters, and
+    /// the strip for the next word had not been drawn yet. Types it over the slip and its space.
+    ///
+    /// The Tab used to be taken and nothing typed, since the word had been finished. But the only strip the
+    /// writer had seen was the slip's, with the ring on this word, and they typed the slip again and pressed the
+    /// same two keys again. A finished word that is a word stays as it is: there, nobody asked for another.
+    ///
+    /// - Returns: false when the field does not end in that slip and one space, or the edit was refused.
+    private func typeOverTheFinishedSlip(_ word: String, tab: TabAtTheKey, fromKeys: Bool) -> Bool {
+        guard let current = showing, let letters = tab.letters else { return false }
+        let slip = shownText.suffix(letters.count + 1)
+        guard slip.last == " ", slip.dropLast().lowercased() == letters.lowercased(),
+              shownText.dropLast(slip.count).last.map(Self.isWordCharacter) != true else { return false }
+        // The strip as it would stand if the space were one of the letters: the pick then deletes both.
+        var overTheSlip = Showing(
+            prediction: NextWordPrediction(prefix: String(slip), words: [word]),
+            caretRect: current.caretRect, focusChangeSequence: current.focusChangeSequence
+        )
+        overTheSlip.isStale = current.isStale
+        showing = overTheSlip
+        guard commit(word, fromKeys: fromKeys) == nil else {
+            showing = current
+            return false
+        }
+        return true
     }
 
     /// - Parameter before: the text in front of the word, like a `pickMiss` carries: the export

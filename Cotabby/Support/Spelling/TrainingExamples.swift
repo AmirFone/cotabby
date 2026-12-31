@@ -69,6 +69,7 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
             if let habit = record.habit { object["habit"] = habit }
             if let uses = record.uses { object["uses"] = uses }
             if let rival = record.rival { object["rival"] = rival }
+            if let fit = record.fit { object["fit"] = fit }
             if record.midWord { object["midWord"] = true }
             return object
         case let .strip(use):
@@ -204,6 +205,7 @@ nonisolated enum TrainingLogEvent: Equatable, Sendable {
         record.habit = json["habit"] as? String
         record.uses = json["uses"] as? Int
         record.rival = json["rival"] as? Int
+        record.fit = (json["fit"] as? NSNumber)?.doubleValue
         record.midWord = json["midWord"] as? Bool ?? false
         return record
     }
@@ -347,6 +349,9 @@ nonisolated struct SpellingDecisionRecord: Equatable, Sendable {
     var habit: String?
     var uses: Int?
     var rival: Int?
+    /// The first candidate's share by the sentence (`AutoFixInContext`), where that was asked: with
+    /// `confidence` it tells a fix the sentence settled from one the judge made alone.
+    var fit: Double?
     /// True when the word was judged while it was still being typed, false at the space after
     /// it. The two behave very differently (a fix inside a word is undone far more often), and
     /// until this was written they could only be told apart by guessing from the text.
@@ -469,6 +474,8 @@ nonisolated struct TrainingExample: Codable, Equatable, Sendable {
         var after: Int?
         var uses: Int?
         var rival: Int?
+        /// `decision`: the first candidate's share by the sentence, where it was asked (`AutoFixInContext`).
+        var fit: Double?
     }
 
     /// Which build and models wrote the example.
@@ -949,6 +956,7 @@ nonisolated enum TrainingExampleBuilder {
                     step.habit = decision.habit
                     step.uses = decision.uses
                     step.rival = decision.rival
+                    step.fit = decision.fit
                     step.midWord = decision.midWord ? true : nil
                     placed.append((detail.place, step))
                 } else if let note = detail.note {

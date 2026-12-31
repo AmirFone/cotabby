@@ -943,6 +943,20 @@ final class NextWordPredictorTests: XCTestCase {
         XCTAssertTrue(NextWordPredictor.isOfferedBack("its", sources: sourcesKnowing(["its"])), "a real word stays offered")
     }
 
+    func test_contractionWithoutItsApostrophe_isNoSuggestion_whileTheWordIsTyped() {
+        // #given `won` typed, which `wont` and `won't` both begin with, and the model preferring the slip
+        let text = "And it won"
+        let model = LanguageModelFixture.scores(textBefore: text, ["wont": 0.6, "won't": 0.3, "won": 0.05])
+        let known = sourcesKnowing(["wont", "won't", "won"], languageModel: model)
+
+        // #when predicting
+        let words = NextWordPredictor.predict(textBefore: text, sources: known)?.words ?? []
+
+        // #then Tab types the word and never the slip
+        XCTAssertEqual(words.first, "won't")
+        XCTAssertFalse(words.contains("wont"))
+    }
+
     func test_typedWordTheTextCapitalizesAsAName_isStillShownAsTyped() {
         // #given a text whose model answer spells `Will` as a name, and `will` typed in full
         let text = "I want to go. I will"

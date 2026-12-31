@@ -32,7 +32,7 @@ extension SuggestionCoordinatorSpellingModelTests {
     /// test nothing: the app's own waits for the field are 10 to 30 ms, so a key every 5 ms means
     /// the field is never read at all.
     enum Session: String, CaseIterable {
-        case steady, fast, slowApp, unevenApp, freezingApp, quotedReply
+        case steady, fast, slowApp, unevenApp, freezingApp, quotedReply, cutQuoteReply
 
         var pace: Duration { self == .fast ? .milliseconds(35) : .milliseconds(70) }
         var readLag: TimeInterval { self == .slowApp || self == .freezingApp ? 0.12 : 0 }
@@ -75,7 +75,8 @@ extension SuggestionCoordinatorSpellingModelTests {
         writer.pace = session.pace
         writer.field.readLag = session.readLag
         if session == .freezingApp { writer.field.habits.insert(.freezes) }
-        if session == .quotedReply { writer.field.habits.insert(.quotesAMessage) }
+        if session == .quotedReply || session == .cutQuoteReply { writer.field.habits.insert(.quotesAMessage) }
+        writer.field.quotesALongMessage = session == .cutQuoteReply
         if !session.unevenLags.isEmpty { writer.field.unevenLags = session.unevenLags }
         return writer
     }
@@ -149,6 +150,26 @@ extension SuggestionCoordinatorSpellingModelTests {
         print("DOC \(document.name) [\(session)] letters \(writer.lettersInsideAWord) with nothing up \(writer.lettersWithNothingUp)")
         if ProcessInfo.processInfo.environment["COTABBY_DOCUMENT"] != nil { print("NOTHING UP AT \(writer.placesWithNothingUp)") }
         writer.stop()
+    }
+
+    func test_everyReadOfAReplyToACutQuote_isTheTextTyped() async throws {
+        for session in [Session.quotedReply, .cutQuoteReply] {
+            // #given a reply to a message, a long one the app cuts to two lines, in an app that is not late
+            let writer = try makeWriter(session: session)
+            await writer.clickAtTheEnd()
+
+            // #when words are typed, with a slip among them, and the writer stops
+            for typed in ["would", "would it be posible", "to ", "remove this"] {
+                await writer.type(typed == "would it be posible" ? " it be posible " : typed)
+                await writer.settle()
+
+                // #then the field reads as what the keys left, with nothing behind the caret
+                let context = try XCTUnwrap(writer.field.snapshot.context)
+                XCTAssertTrue(context.precedingText.hasSuffix(writer.field.text), "\(session): \(context.precedingText.suffix(30))")
+                XCTAssertEqual(context.trailingText, "", "\(session)")
+            }
+            XCTAssertEqual(writer.field.text, "Would it be possible to remove this", "\(session)")
+        }
     }
 
     func test_slipInAQuoteTheAppDrewFromTheTypedMark_isFixed() async throws {
@@ -377,5 +398,6 @@ extension SuggestionCoordinatorSpellingModelTests {
     func test_documentsTypedIntoAnUnevenApp_endAsMeant() async throws { try await typeAllDocuments(.unevenApp) }
     func test_documentsTypedIntoASlowApp_endAsMeant() async throws { try await typeAllDocuments(.slowApp) }
     func test_documentsTypedAsAReplyWithAQuote_endAsMeant() async throws { try await typeAllDocuments(.quotedReply) }
+    func test_documentsTypedAsAReplyToACutQuote_endAsMeant() async throws { try await typeAllDocuments(.cutQuoteReply) }
     func test_documentsTypedIntoAnAppThatFreezes_endAsMeant() async throws { try await typeAllDocuments(.freezingApp) }
 }

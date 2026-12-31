@@ -45,6 +45,11 @@ struct SpellingEngineDependencies {
     var autoFixModel: TreeEnsembleModel?
     /// The judge trained with finger slips as well; nil leaves the first judge alone.
     var keyboardFixModel: TreeEnsembleModel?
+    /// How likely the word strip's language model finds each of `words` right after `textBefore`, as
+    /// natural logarithms, nil for a word it does not know. Answered from what the model has already
+    /// worked out, never by running it, since the fix is typed at the key; nil when it has nothing
+    /// for that text (`WordLanguageModelService.likelihoodsInHand`).
+    var wordLikelihoods: ((_ textBefore: String, _ words: [String]) -> [Double?]?)?
     /// The trained wrong-word judge for the sentence pass; nil falls back to the listed confusables.
     var wrongWordModel: TreeEnsembleModel?
     /// Set where the writer spells the American way: fixes come in that spelling (`neighbur` →
@@ -95,6 +100,7 @@ final class TypoGateInputs {
     /// The evidence behind the last local ranking of each finished word, for `autoFixConfidence`.
     private var rankedByFinishedWord: [String: [RankedSpellingCandidate]] = [:]
     private var confidenceByFinishedWord: [String: Double] = [:]
+    private var fitByFinishedWord: [String: Double] = [:]
     /// The trained wrong-word check's answer for each word. The decision is asked for at the
     /// key and again, of these same inputs, once the field has shown the key; the check (up
     /// to eight alternatives, each scored against the sentence) ran both times for every
@@ -572,10 +578,14 @@ final class TypoGateInputs {
                 ? lhs.element.probability > rhs.element.probability
                 : lhs.offset < rhs.offset
         }
-        confidenceByFinishedWord[word] = ordered.first.map { first in
-            max(first.element.probability, secondOpinion(on: first.offset, ranked: ranked, features: features, from: model) ?? 0)
-        }
         let candidates = ordered.map(\.element.candidate)
+        confidenceByFinishedWord[word] = ordered.first.map { first in
+            [
+                first.element.probability,
+                secondOpinion(on: first.offset, ranked: ranked, features: features, from: model) ?? 0,
+                opinionOfTheSentence(on: word, candidates: candidates, judged: first.element.probability, threshold: model.threshold) ?? 0
+            ].max() ?? 0
+        }
         // Asked and not made: whatever the judge says, it is under the threshold.
         if Self.mayBeTwoWordsRunTogether(candidates) { confidenceByFinishedWord[word] = 0 }
         return candidates
@@ -631,6 +641,27 @@ final class TypoGateInputs {
         guard let best = probabilities.indices.max(by: { probabilities[$0] < probabilities[$1] }), best == first else { return nil }
         return model.threshold + (probabilities[best] - second.threshold)
     }
+
+    /// What the sentence adds for a first candidate the judge finds likely and not certain
+    /// (`AutoFixInContext`): the judge's threshold, just reached, when the strip's language model
+    /// leaves hardly any room for another candidate. Nil when it does not, or has no answer ready.
+    ///
+    /// Only just reached, so that a writer who undoes fixes, for whom the gate asks for more than the
+    /// threshold, stops getting these first.
+    private func opinionOfTheSentence(
+        on word: String, candidates: [RankedSpellingCandidate], judged: Double, threshold: Double
+    ) -> Double? {
+        guard judged < threshold, judged >= AutoFixInContext.leastConfidence, word.count >= AutoFixInContext.fewestLetters,
+              !isCapitalizedMidSentence(word), let ask = dependencies.wordLikelihoods,
+              let textBefore = CurrentWordExtractor.textBeforeTrailingWord(in: precedingText),
+              let likelihoods = ask(textBefore, candidates.map(\.candidate.term)) else { return nil }
+        let share = AutoFixInContext.shareOfTheFirst(scores: candidates.map(\.candidate.score), likelihoods: likelihoods)
+        fitByFinishedWord[word] = share
+        return share >= AutoFixInContext.leastShare ? threshold : nil
+    }
+
+    /// The first candidate's share by the sentence, where it was asked for (the training record).
+    func fitInSentence(_ word: String) -> Double? { fitByFinishedWord[word] }
 
     /// The gate's own margin for "show a list", so the two can never drift apart.
     static let leastLeadForASecondOpinion = TypoGate.Settings.baseChoiceListMaximumMargin

@@ -176,7 +176,7 @@ auto:can't	I cant |
 auto:Don't	Dont |
 auto:They're	theyre |
 auto:That's	thats |
-proceed	I wont |
+auto:won't	I wont |
 proceed	lets go |
 auto:We'll	we'll |
 bar:don't	I dont|

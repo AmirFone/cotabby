@@ -55,6 +55,24 @@ final class WordLanguageModelLiveTests: XCTestCase {
         }
     }
 
+    func test_likelihoodsInHand_tellTheWordTheSentenceMeans_andNeverRunTheModel() throws {
+        // #given the answer for a sentence, worked out for the strip before the slip was begun
+        let service = try makeService()
+        let text = "Can you see when the last row was added to that "
+        XCTAssertNil(service.likelihoodsInHand(of: ["table"], afterText: text), "nothing was worked out yet")
+        _ = try XCTUnwrap(answer(service, for: text))
+
+        // #when a slip typed there is judged (`tvble`), with two words no list has
+        let words = ["table", "title", "tubule", "qqzzy"]
+        let likelihoods = try XCTUnwrap(service.likelihoodsInHand(of: words, afterText: text))
+
+        // #then the sentence leaves room for one of them only
+        XCTAssertNil(likelihoods[3])
+        let share = AutoFixInContext.shareOfTheFirst(scores: [1.8, 0.9, 0.8, 0.5], likelihoods: likelihoods)
+        XCTAssertGreaterThanOrEqual(share, AutoFixInContext.leastShare)
+        XCTAssertNil(service.likelihoodsInHand(of: words, afterText: "Some other text "), "not asked, not known")
+    }
+
     /// Asks until the service has an answer for `text`, the way the strip does: ask, get nil, be
     /// called back, ask again.
     private func answer(_ service: WordLanguageModelService, for text: String, timeout: TimeInterval = 30) -> LanguageModelScores? {

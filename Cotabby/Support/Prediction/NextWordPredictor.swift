@@ -16,6 +16,8 @@ nonisolated struct NextWordPrediction: Equatable, Sendable {
     let prefix: String
     /// Best first, recased for where they will land.
     let words: [String]
+    /// The letters typed are no word (`lonf`): finished with a space as they are, they are a slip.
+    var isPrefixNoWord = false
 }
 
 /// The word that would be shown, dimmed, after the word Tab types: the two-word preview, in its
@@ -190,7 +192,14 @@ nonisolated enum NextWordPredictor {
     /// Extra value, in keys, of picking a commonly misspelled word: the correction avoided.
     static let hardWordBonusKeys = 3.0
     static func predict(textBefore: String, sources: Sources) -> NextWordPrediction? {
-        guard let inputs = inputs(textBefore: textBefore, sources: sources) else { return nil }
+        guard let inputs = inputs(textBefore: textBefore, sources: sources),
+              var prediction = predict(from: inputs, textBefore: textBefore, sources: sources) else { return nil }
+        // Letters that are withheld for what they say (`UnofferedWords`) are what the writer meant to type.
+        prediction.isPrefixNoWord = inputs.withheld.map { !$0.isEmpty && !UnofferedWords.contains($0) } ?? false
+        return prediction
+    }
+
+    private static func predict(from inputs: Inputs, textBefore: String, sources: Sources) -> NextWordPrediction? {
         let parsed = inputs.parsed, prefix = inputs.prefix, fuzzyWords = inputs.fuzzyWords, scores = inputs.tableScores
         let withheld = inputs.withheld
         if let languageModel = sources.languageModel(textBefore) {
